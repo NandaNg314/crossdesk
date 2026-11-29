@@ -43,17 +43,19 @@ public:
     std::lock_guard lock(mutex_);
     frame_rates_[id] = fps;
   }
-  // Shared interactive capture has two rates. Sparse and paused previews
-  // keep their own downstream cadence and do not require a 60 FPS source.
+  // Shared interactive capture uses the highest frame rate requested by any
+  // active controller. Sparse and paused previews keep their own cadence.
   int CaptureFrameRate(const std::vector<std::string>& connected) {
     std::lock_guard lock(mutex_);
+    int max_fps = 0;
     for (const auto& id : connected) {
       const auto preview = states_.find(id);
       if (preview != states_.end() && preview->second.request.fps < 60) continue;
       const auto rate = frame_rates_.find(id);
-      if (rate == frame_rates_.end() || rate->second == 60) return 60;
+      const int fps = (rate == frame_rates_.end()) ? 60 : rate->second;
+      if (fps > max_fps) max_fps = fps;
     }
-    return 30;
+    return max_fps > 0 ? max_fps : 30;
   }
   bool WantsVideo(const std::vector<std::string>& connected) {
     std::lock_guard lock(mutex_);

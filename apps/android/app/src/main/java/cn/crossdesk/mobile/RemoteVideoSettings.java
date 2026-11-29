@@ -10,11 +10,16 @@ final class RemoteVideoSettings {
         L10n.tr("始终保持较高分辨率，带宽不足时通过降低帧率来保证画面清晰度。"),
         L10n.tr("兼顾清晰度和流畅度，只在持续压力下逐步降低分辨率。")};}
     static final class Values {
-        final int quality,frameRate,preference;
-        Values(int quality,int frameRate,int preference){this.quality=quality;this.frameRate=frameRate;this.preference=preference;}
-        boolean valid(){return quality>=0&&quality<=2&&(frameRate==30||frameRate==60)&&preference>=0&&preference<=2;}
+        final int quality,frameRate,preference,maxBitrateBps;
+        Values(int quality,int frameRate,int preference){this(quality,frameRate,preference,0);}
+        Values(int quality,int frameRate,int preference,int maxBitrateBps){this.quality=quality;this.frameRate=frameRate;this.preference=preference;this.maxBitrateBps=maxBitrateBps;}
+        boolean valid(){return quality>=0&&quality<=2&&frameRate>=15&&frameRate<=240&&preference>=0&&preference<=2&&maxBitrateBps>=0&&maxBitrateBps<=100_000_000;}
         JSONObject status(long requestId,boolean accepted){
-            try{return new JSONObject().put("type",12).put("video_settings",new JSONObject().put("quality",quality).put("frame_rate",frameRate).put("preference",preference).put("request_id",requestId).put("accepted",accepted));}
+            try{
+                JSONObject vs=new JSONObject().put("quality",quality).put("frame_rate",frameRate).put("preference",preference).put("request_id",requestId).put("accepted",accepted);
+                if(maxBitrateBps>0)vs.put("max_bitrate_bps",maxBitrateBps);
+                return new JSONObject().put("type",12).put("video_settings",vs);
+            }
             catch(org.json.JSONException impossible){throw new IllegalStateException(impossible);}
         }
     }
@@ -23,13 +28,17 @@ final class RemoteVideoSettings {
     long requestId,appliedRequestId;
     RemoteVideoSettings(int preference){this(preference,1920);}
     RemoteVideoSettings(int preference,int displayLongEdge){
-        this(displayLongEdge>0&&displayLongEdge<=1280?0:1,30,preference);
+        this(displayLongEdge>0&&displayLongEdge<=1280?0:1,30,preference,0);
     }
     RemoteVideoSettings(int quality,int frameRate,int preference){
+        this(quality,frameRate,preference,0);
+    }
+    RemoteVideoSettings(int quality,int frameRate,int preference,int maxBitrateBps){
         int q=(quality>=0&&quality<=2)?quality:1;
-        int r=(frameRate==30||frameRate==60)?frameRate:30;
+        int r=(frameRate>=15&&frameRate<=240)?frameRate:30;
         int p=(preference>=0&&preference<=2)?preference:1;
-        selection=applied=new Values(q,r,p);
+        int b=(maxBitrateBps>=0&&maxBitrateBps<=100_000_000)?maxBitrateBps:0;
+        selection=applied=new Values(q,r,p,b);
     }
     void setSupported(boolean value){supported=value;if(!value){selection=applied;pending=false;failed=false;}}
     long begin(Values value){
@@ -50,9 +59,10 @@ final class RemoteVideoSettings {
                 Object value=settings.get(key);if(!(value instanceof Integer)&&!(value instanceof Long))return;
             }
             long quality=settings.getLong("quality"),rate=settings.getLong("frame_rate"),preference=settings.getLong("preference");
-            if(quality<0||quality>2||(rate!=30&&rate!=60)||preference<0||preference>2)return;
+            long bitrate=settings.optLong("max_bitrate_bps",0);
+            if(quality<0||quality>2||rate<15||rate>240||preference<0||preference>2||bitrate<0||bitrate>100_000_000)return;
             Object accepted=settings.opt("accepted");if(accepted!=null&&!(accepted instanceof Boolean))return;
-            receive(new Values((int)quality,(int)rate,(int)preference),settings.getLong("request_id"),Boolean.TRUE.equals(accepted));
+            receive(new Values((int)quality,(int)rate,(int)preference,(int)bitrate),settings.getLong("request_id"),Boolean.TRUE.equals(accepted));
         }catch(org.json.JSONException ignored){ }
     }
     void expire(long expiredId){if(pending&&expiredId==requestId){selection=applied;pending=false;failed=true;}}

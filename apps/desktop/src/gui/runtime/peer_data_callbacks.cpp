@@ -348,18 +348,25 @@ void PeerEventHandler::OnReceiveDataBuffer(
         !runtime->IsAuthorizedController(remote_id))
       return;
     const auto& settings = remote_action.vs;
-    remote_action.vs.accepted =
-        MiniRtcUpdateVideoSettings(
-            bound_peer, wire_id.data(), wire_id.size(),
-            static_cast<MiniRtcVideoQuality>(settings.quality), settings.frame_rate,
-            static_cast<MiniRtcVideoDegradationPreference>(settings.preference)) == 0;
+    bool accepted = MiniRtcUpdateVideoBitrateLimit(
+                        bound_peer, wire_id.data(), wire_id.size(),
+                        settings.max_bitrate_bps) == 0;
+    if (accepted) {
+      accepted = MiniRtcUpdateVideoSettings(
+                     bound_peer, wire_id.data(), wire_id.size(),
+                     static_cast<MiniRtcVideoQuality>(settings.quality),
+                     settings.frame_rate,
+                     static_cast<MiniRtcVideoDegradationPreference>(
+                         settings.preference)) == 0;
+    }
+    remote_action.vs.accepted = accepted;
     if (remote_action.vs.accepted)
       runtime->preview_subscriptions_.SetVideoFrameRate(remote_id, settings.frame_rate);
     LOG_INFO(
         "Video settings: source={} request={} quality={} fps={} preference={} "
-        "accepted={}",
+        "max_bitrate_bps={} accepted={}",
         source_id, settings.request_id, settings.quality, settings.frame_rate,
-        settings.preference, remote_action.vs.accepted);
+        settings.preference, settings.max_bitrate_bps, remote_action.vs.accepted);
     remote_action.type = ControlType::video_settings_status;
     const auto message = remote_action.to_json();
     PeerSendReliableDataFrameToPeer(bound_peer, message.data(), message.size(),

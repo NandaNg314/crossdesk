@@ -566,7 +566,11 @@ final class SideControlDrawer extends LinearLayout {
                 new String[]{L10n.tr("低"), L10n.tr("中"), L10n.tr("高")}, new int[]{0, 1, 2}));
         ui.gap(card, 12);
         videoRows.add(new VideoSegmentRow(card, 1, L10n.tr("画面采集帧率"),
-                new String[]{"30 fps", "60 fps"}, new int[]{30, 60}));
+                new String[]{"30", "60", "90", "120", "144"}, new int[]{30, 60, 90, 120, 144}));
+        ui.gap(card, 12);
+        videoRows.add(new VideoSegmentRow(card, 3, L10n.tr("最大码率"),
+                new String[]{L10n.tr("自动"), "10M", "20M", "35M", "50M", "80M"},
+                new int[]{0, 10_000_000, 20_000_000, 35_000_000, 50_000_000, 80_000_000}));
         ui.gap(card, 12);
         videoRows.add(new VideoSegmentRow(card, 2, L10n.tr("画面偏好"),
                 RemoteVideoSettings.preferences(), new int[]{0, 1, 2}));
@@ -1064,28 +1068,82 @@ final class SideControlDrawer extends LinearLayout {
         final int[] values;
         final LinearLayout container;
         final String[] labels;
+        final TextView customButton;
 
         VideoSegmentRow(LinearLayout parent, int field, String title, String[] labels, int[] values) {
             this.field = field;
             this.labels = labels;
             this.values = values;
-            parent.addView(darkText(title, 12, false, TEXT_SECONDARY));
+            LinearLayout header = ui.row();
+            header.setGravity(Gravity.CENTER_VERTICAL);
+            TextView titleView = darkText(title, 12, false, TEXT_SECONDARY);
+            header.addView(titleView, new LinearLayout.LayoutParams(0, -2, 1f));
+            if (field == 1 || field == 3) {
+                customButton = darkText("", 11, true, 0xFF5FA8FF);
+                customButton.setPadding(ui.dp(6), ui.dp(2), ui.dp(2), ui.dp(2));
+                customButton.setOnClickListener(v -> {
+                    if (settings.supported) promptCustomValue();
+                });
+                header.addView(customButton);
+            } else {
+                customButton = null;
+            }
+            parent.addView(header);
             ui.gap(parent, 5);
             container = ui.column();
             parent.addView(container);
             render();
         }
 
+        private void promptCustomValue() {
+            EditText input = new EditText(getContext());
+            input.setInputType(InputType.TYPE_CLASS_NUMBER);
+            boolean isFps = field == 1;
+            input.setHint(isFps ? "15 - 240" : "0 - 100 (0 = " + L10n.tr("自动") + ")");
+            int cur = isFps ? settings.selection.frameRate : settings.selection.maxBitrateBps / 1_000_000;
+            input.setText(String.valueOf(cur));
+            new AlertDialog.Builder(getContext())
+                    .setTitle(isFps ? L10n.tr("自定义采集帧率 (fps)") : L10n.tr("自定义最大码率 (Mbps)"))
+                    .setView(input)
+                    .setPositiveButton(L10n.tr("确定"), (d, w) -> {
+                        try {
+                            int v = Integer.parseInt(input.getText().toString().trim());
+                            if (isFps) {
+                                if (v >= 15 && v <= 240) actions.videoSettings(1, v);
+                            } else {
+                                if (v >= 0 && v <= 100) actions.videoSettings(3, v * 1_000_000);
+                            }
+                        } catch (NumberFormatException ignored) { }
+                    })
+                    .setNegativeButton(L10n.tr("取消"), null)
+                    .show();
+        }
+
+        int currentValue() {
+            if (field == 0) return settings.selection.quality;
+            if (field == 1) return settings.selection.frameRate;
+            if (field == 3) return settings.selection.maxBitrateBps;
+            return settings.selection.preference;
+        }
+
         int selectionIndex() {
-            int selected = field == 0 ? settings.selection.quality
-                    : field == 1 ? settings.selection.frameRate : settings.selection.preference;
+            int selected = currentValue();
             for (int i = 0; i < values.length; i++) {
                 if (values[i] == selected) return i;
             }
-            return 0;
+            return -1;
         }
 
         void render() {
+            if (customButton != null) {
+                int cur = currentValue();
+                if (field == 1) {
+                    customButton.setText(cur + " fps · " + L10n.tr("自定义"));
+                } else {
+                    customButton.setText((cur == 0 ? L10n.tr("自动") : (cur / 1_000_000) + " Mbps") + " · " + L10n.tr("自定义"));
+                }
+                customButton.setAlpha(settings.supported ? 1f : 0.45f);
+            }
             container.removeAllViews();
             container.addView(darkSegments(labels, selectionIndex(), settings.supported,
                     idx -> actions.videoSettings(field, values[idx])));

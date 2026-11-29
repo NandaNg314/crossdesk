@@ -647,7 +647,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             public void mute(){muted=!muted;if(session!=null)session.control(2,muted?0:1);controls.setMuted(muted);}
             public void mouse(){boolean relative=!preferences.getBoolean("relativeMouse",true);setRelativeMouse(relative);}
             public void displayResolution(RemoteDisplayResolutions.Mode mode){updateDisplayResolution(mode);}
-            public void videoSettings(int field,int value){RemoteVideoSettings.Values old=MainActivity.this.videoSettings.selection;updateVideoSettings(new RemoteVideoSettings.Values(field==0?value:old.quality,field==1?value:old.frameRate,field==2?value:old.preference));}
+            public void videoSettings(int field,int value){RemoteVideoSettings.Values old=MainActivity.this.videoSettings.selection;updateVideoSettings(new RemoteVideoSettings.Values(field==0?value:old.quality,field==1?value:old.frameRate,field==2?value:old.preference,field==3?value:old.maxBitrateBps));}
             public void setVideoFillScreen(boolean fill){if(video!=null)video.setFillScreen(fill);}
         });
         controls.setExpandedMouseVisibilityListener(expandedVisible->{if(video!=null)video.setForceCursorVisible(expandedVisible);});
@@ -1138,7 +1138,8 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         int q=preferences.getInt("videoQuality",defaultQuality);
         int r=preferences.getInt("videoFrameRate",30);
         int p=preferences.getInt("videoPreference",1);
-        videoSettings=new RemoteVideoSettings(q,r,p);
+        int b=preferences.getInt("videoMaxBitrateBps",0);
+        videoSettings=new RemoteVideoSettings(q,r,p,b);
     }
     private void persistVideoSettings(RemoteVideoSettings.Values values){
         if(values==null||!values.valid())return;
@@ -1146,6 +1147,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
                 .putInt("videoQuality",values.quality)
                 .putInt("videoFrameRate",values.frameRate)
                 .putInt("videoPreference",values.preference)
+                .putInt("videoMaxBitrateBps",values.maxBitrateBps)
                 .apply();
     }
     private void updateVideoSettings(RemoteVideoSettings.Values value){

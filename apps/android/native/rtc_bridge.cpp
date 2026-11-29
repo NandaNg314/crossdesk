@@ -481,7 +481,18 @@ extern "C" JNIEXPORT jboolean JNICALL JNI_METHOD(nVideoSettings)(
     JNIEnv*, jclass, jlong handle, jint quality, jint rate, jint preference, jlong request_id) {
   auto* s = From(handle);
   if (!s || !s->controller || s->stopping || request_id < 0 || request_id > UINT32_MAX) return false;
-  const auto data = android_controller::VideoSettingsMessage(quality, rate, preference, static_cast<uint32_t>(request_id));
+  const auto data = android_controller::VideoSettingsMessage(
+      quality, rate, preference, static_cast<uint32_t>(request_id), 0);
+  if (data.empty()) return false;
+  return MiniRtcSendReliableDataFrame(s->controller, data.data(), data.size(), kControlStream) == 0;
+}
+extern "C" JNIEXPORT jboolean JNICALL JNI_METHOD(nVideoSettingsEx)(
+    JNIEnv*, jclass, jlong handle, jint quality, jint rate, jint preference,
+    jint max_bitrate_bps, jlong request_id) {
+  auto* s = From(handle);
+  if (!s || !s->controller || s->stopping || request_id < 0 || request_id > UINT32_MAX) return false;
+  const auto data = android_controller::VideoSettingsMessage(
+      quality, rate, preference, static_cast<uint32_t>(request_id), max_bitrate_bps);
   if (data.empty()) return false;
   return MiniRtcSendReliableDataFrame(s->controller, data.data(), data.size(), kControlStream) == 0;
 }

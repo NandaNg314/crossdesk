@@ -27,10 +27,11 @@ inline std::string SecureAttentionMessage() {
   return action.to_json();
 }
 inline std::string VideoSettingsMessage(int quality, int frame_rate, int preference,
-                                        uint32_t request_id) {
+                                        uint32_t request_id,
+                                        int max_bitrate_bps = 0) {
   RemoteAction action{};
   action.type = video_settings;
-  action.vs = {quality, frame_rate, preference, request_id, false};
+  action.vs = {quality, frame_rate, preference, request_id, false, max_bitrate_bps};
   return action.to_json();
 }
 

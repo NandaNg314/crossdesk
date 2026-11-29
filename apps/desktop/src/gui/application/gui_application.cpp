@@ -2619,17 +2619,25 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
     SetStreamKeyboardFocus(view, true);
   });
   stream->on_change_video_settings([&view](int quality, int frame_rate_index,
-                                          int preference) {
+                                          int preference, int bitrate_index) {
+    constexpr std::array<int, 5> kFrameRates{30, 60, 90, 120, 144};
+    constexpr std::array<int, 6> kBitratesBps{0,          10'000'000,
+                                              20'000'000, 35'000'000,
+                                              50'000'000, 80'000'000};
     const auto& props = view.session;
     if (!props->peer_ ||
         props->connection_status_.load() != MiniRtcConnectionStatus::MiniRtcConnectionConnected)
       return;
+    if (frame_rate_index < 0 ||
+        frame_rate_index >= static_cast<int>(kFrameRates.size()) ||
+        bitrate_index < 0 ||
+        bitrate_index >= static_cast<int>(kBitratesBps.size()))
+      return;
     RemoteAction action{};
     action.type = ControlType::video_settings;
-    action.vs = {quality, frame_rate_index == 0 ? 30 : 60, preference};
-    if (frame_rate_index < 0 || frame_rate_index > 1 ||
-        !ValidVideoSettings(action.vs))
-      return;
+    action.vs = {quality, kFrameRates[frame_rate_index], preference, 0, false,
+                 kBitratesBps[bitrate_index]};
+    if (!ValidVideoSettings(action.vs)) return;
     {
       std::lock_guard lock(props->video_settings_mutex_);
       if (!props->video_settings_supported_) return;
@@ -4322,7 +4330,26 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
         props->video_settings_failed_
             ? localization::video_settings_failed[localization_language_index_] : ""));
     stream->set_video_quality_index(props->video_settings_.quality);
-    stream->set_frame_rate_index(props->video_settings_.frame_rate == 30 ? 0 : 1);
+    constexpr std::array<int, 5> kFrameRates{30, 60, 90, 120, 144};
+    int fps_idx = 1;
+    for (int i = 0; i < static_cast<int>(kFrameRates.size()); ++i) {
+      if (props->video_settings_.frame_rate == kFrameRates[i]) {
+        fps_idx = i;
+        break;
+      }
+    }
+    stream->set_frame_rate_index(fps_idx);
+    constexpr std::array<int, 6> kBitratesBps{0,          10'000'000,
+                                              20'000'000, 35'000'000,
+                                              50'000'000, 80'000'000};
+    int bitrate_idx = 0;
+    for (int i = 0; i < static_cast<int>(kBitratesBps.size()); ++i) {
+      if (props->video_settings_.max_bitrate_bps == kBitratesBps[i]) {
+        bitrate_idx = i;
+        break;
+      }
+    }
+    stream->set_video_bitrate_index(bitrate_idx);
     stream->set_adaptation_policy_index(props->video_settings_.preference);
   }
   view.ObserveWindowState();

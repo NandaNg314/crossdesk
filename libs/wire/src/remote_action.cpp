@@ -284,6 +284,10 @@ std::string RemoteAction::ToJson(const RemoteAction& action) {
                                   {"preference", action.vs.preference},
                                   {"request_id", action.vs.request_id},
                                   {"accepted", action.vs.accepted}};
+      if (action.vs.max_bitrate_bps > 0) {
+        object["video_settings"]["max_bitrate_bps"] =
+            action.vs.max_bitrate_bps;
+      }
       break;
     case ControlType::audio_capture:
       object["audio_capture"] = action.a;
@@ -487,18 +491,27 @@ bool RemoteAction::FromJson(const std::string& json_string,
         for (const auto* field : {"quality", "frame_rate", "preference"}) {
           if (!settings.at(field).is_number_integer()) return false;
           const auto value = settings.at(field).get<int64_t>();
-          if (value < 0 || value > 60) return false;
+          if (value < 0 || value > kMaxVideoFrameRate) return false;
         }
-        output.vs = {settings.at("quality").get<int>(),
-                     settings.at("frame_rate").get<int>(),
-                     settings.at("preference").get<int>()};
-        if (!ValidVideoSettings(output.vs)) return false;
+        int max_bitrate_bps = 0;
+        if (settings.contains("max_bitrate_bps")) {
+          const auto& bitrate = settings.at("max_bitrate_bps");
+          if (!bitrate.is_number_integer()) return false;
+          const auto value = bitrate.get<int64_t>();
+          if (value < 0 || value > kMaxVideoBitrateBps) return false;
+          max_bitrate_bps = static_cast<int>(value);
+        }
         const auto& request_id = settings.at("request_id");
         if (!request_id.is_number_integer() || request_id.get<int64_t>() < 0 ||
             request_id.get<uint64_t>() > UINT32_MAX)
           return false;
-        output.vs.request_id = request_id.get<uint32_t>();
-        output.vs.accepted = settings.value("accepted", false);
+        output.vs = {settings.at("quality").get<int>(),
+                     settings.at("frame_rate").get<int>(),
+                     settings.at("preference").get<int>(),
+                     request_id.get<uint32_t>(),
+                     settings.value("accepted", false),
+                     max_bitrate_bps};
+        if (!ValidVideoSettings(output.vs)) return false;
         break;
       }
       case ControlType::audio_capture:

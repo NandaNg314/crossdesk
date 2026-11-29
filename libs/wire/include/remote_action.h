@@ -184,20 +184,28 @@ struct PrivacyStatus {
 
 struct VideoSettings {
   int quality;     // 0: low, 1: medium, 2: high
-  int frame_rate;  // 30 or 60
+  int frame_rate;  // 15..240 (e.g. 30, 60, 90, 120, 144)
   int preference;  // 0: frame rate, 1: quality, 2: balanced
   uint32_t request_id;
   bool accepted;  // Only meaningful in video_settings_status.
+  int max_bitrate_bps;  // 0: auto, or 1..100'000'000 bps
 };
 
 struct VideoCodecStatus {
   char encoder[128];
 };
 
+inline constexpr int kMinVideoFrameRate = 15;
+inline constexpr int kMaxVideoFrameRate = 240;
+inline constexpr int kMaxVideoBitrateBps = 100'000'000;
+
 inline bool ValidVideoSettings(const VideoSettings& settings) {
   return settings.quality >= 0 && settings.quality <= 2 &&
-         (settings.frame_rate == 30 || settings.frame_rate == 60) &&
-         settings.preference >= 0 && settings.preference <= 2;
+         settings.frame_rate >= kMinVideoFrameRate &&
+         settings.frame_rate <= kMaxVideoFrameRate &&
+         settings.preference >= 0 && settings.preference <= 2 &&
+         settings.max_bitrate_bps >= 0 &&
+         settings.max_bitrate_bps <= kMaxVideoBitrateBps;
 }
 
 inline constexpr std::size_t kMaxTextInputBytes = 16 * 1024;
