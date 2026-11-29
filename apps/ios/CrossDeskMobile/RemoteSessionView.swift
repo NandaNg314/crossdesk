@@ -490,19 +490,20 @@ struct RemoteSessionView: View {
                 .frame(width: containerSize.width, height: containerSize.height)
                 .allowsHitTesting(statusMenuVisible)
 
-                CrossDeskStatusOrb(isExpanded: statusMenuVisible)
-                    .frame(width: 54, height: 54)
-                    .contentShape(Circle())
-                    .position(orbCenter)
-                    .onTapGesture {
-                        mouseInput.releaseAll()
-                        withAnimation(.spring(response: 0.24,
-                                              dampingFraction: 0.84)) {
-                            statusMenuVisible.toggle()
+                if !keyboardInputVisible {
+                    CrossDeskStatusOrb(isExpanded: statusMenuVisible)
+                        .frame(width: 54, height: 54)
+                        .contentShape(Circle())
+                        .position(orbCenter)
+                        .onTapGesture {
+                            mouseInput.releaseAll()
+                            withAnimation(.spring(response: 0.24,
+                                                  dampingFraction: 0.84)) {
+                                statusMenuVisible.toggle()
+                            }
                         }
-                    }
-                    .gesture(
-                        DragGesture(minimumDistance: 1)
+                        .gesture(
+                            DragGesture(minimumDistance: 1)
                             .updating($statusOrbDragTranslation) { value, state, _ in
                                 state = value.translation
                             }

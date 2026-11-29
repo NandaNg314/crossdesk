@@ -405,6 +405,12 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     private var videoRecoveryTask: Task<Void, Never>?
     private var videoSettingsTimeoutTask: Task<Void, Never>?
     private var displayResolutionTimeoutTask: Task<Void, Never>?
+    private var clipboardRestoreTask: Task<Void, Never>?
+    private var hostClipboardSnapshot = ""
+    private var lastImeClipboardText = ""
+    private var lastImeClipboardAt: ContinuousClock.Instant?
+    private static let savedVideoQualityKey = "crossdesk.videoQuality"
+    private static let savedVideoFrameRateKey = "crossdesk.videoFrameRate"
     private var pendingPresenceRemoteID: String?
     private var presenceProbeGeneration: UInt64 = 0
     @Published private(set) var signalConnected = false
@@ -1218,7 +1224,12 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         privacyClock = ProcessInfo.processInfo.systemUptime
         videoSettingsTimeoutTask?.cancel()
         videoSettingsTimeoutTask = nil
+        let defaults = UserDefaults.standard
+        let savedQuality = defaults.object(forKey: Self.savedVideoQualityKey) as? Int ?? 2
+        let savedFrameRate = defaults.object(forKey: Self.savedVideoFrameRateKey) as? Int ?? 60
         videoSettings = RemoteVideoSettingsState(
+            quality: savedQuality,
+            frameRate: savedFrameRate,
             preference: videoAdaptationPolicy.bridgeValue.rawValue)
     }
 
@@ -1234,6 +1245,17 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         if !videoSettings.pending {
             videoSettingsTimeoutTask?.cancel()
             videoSettingsTimeoutTask = nil
+            if !videoSettings.failed {
+                let applied = videoSettings.applied
+                let defaults = UserDefaults.standard
+                defaults.set(applied.quality, forKey: Self.savedVideoQualityKey)
+                defaults.set(applied.frameRate, forKey: Self.savedVideoFrameRateKey)
+                if let matched = VideoAdaptationPolicy.allCases.first(where: {
+                    $0.bridgeValue.rawValue == applied.preference
+                }), videoAdaptationPolicy != matched {
+                    videoAdaptationPolicy = matched
+                }
+            }
         }
     }
 
@@ -1337,7 +1359,25 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         }
         for _ in 0..<count { sendKeyStroke(0x08) }
         if !text.isEmpty {
-            if supportsTextInput {
+            let ordinaryWindowsDesktop =
+                (remotePlatform == .windows || remotePlatform == .unknown) &&
+                privacyScreen.desktopAvailable
+            if ordinaryWindowsDesktop && !isASCII {
+                clipboardRestoreTask?.cancel()
+                lastImeClipboardText = text
+                lastImeClipboardAt = presenceClock.now
+                bridge.sendClipboardText(text)
+                let snapshot = hostClipboardSnapshot
+                clipboardRestoreTask = Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: .milliseconds(25))
+                    guard let self, !Task.isCancelled, self.hasNetworkConsent, self.isConnected else { return }
+                    self.bridge.sendKeyChord(0x56, modifiers: [NSNumber(value: 17)])
+                    guard !snapshot.isEmpty else { return }
+                    try? await Task.sleep(for: .milliseconds(240))
+                    guard !Task.isCancelled, self.hasNetworkConsent, self.isConnected else { return }
+                    self.bridge.sendClipboardText(snapshot)
+                }
+            } else if supportsTextInput {
                 bridge.sendCommittedText(text)
             } else {
                 bridge.sendText(text.replacingOccurrences(of: "\r\n", with: "\n")
@@ -1668,6 +1708,12 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
 
     func rtcBridge(_ bridge: CrossDeskRTCBridge, didReceiveClipboardText text: String) {
         guard hasNetworkConsent, isConnected else { return }
+        if let at = lastImeClipboardAt,
+           presenceClock.now - at < .milliseconds(1200),
+           text == lastImeClipboardText {
+            return
+        }
+        hostClipboardSnapshot = text
         UIPasteboard.general.string = text
         clipboardStatus = NSLocalizedString("已接收远端剪贴板", comment: "")
     }

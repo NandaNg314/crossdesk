@@ -21,8 +21,11 @@ struct RemoteVideoSettingsState {
     private(set) var failed = false
     private var appliedRequestID: UInt32 = 0
 
-    init(preference: Int = 1) {
-        let settings = RemoteVideoSettings(preference: preference)
+    init(quality: Int = 2, frameRate: Int = 60, preference: Int = 1) {
+        let q = (0...2).contains(quality) ? quality : 2
+        let r = [30, 60].contains(frameRate) ? frameRate : 60
+        let p = (0...2).contains(preference) ? preference : 1
+        let settings = RemoteVideoSettings(quality: q, frameRate: r, preference: p)
         selection = settings
         applied = settings
     }

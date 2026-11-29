@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 
 struct VirtualMouseBar: View {
-    static let size = CGSize(width: 140, height: 68)
+    static let size = CGSize(width: 112, height: 54)
     let input: RemoteMouseInput
     let center: CGPoint
     let constrain: (CGPoint) -> CGPoint
@@ -17,8 +17,8 @@ struct VirtualMouseBar: View {
         VStack(spacing: 0) {
             Capsule()
                 .fill(Color.gray)
-                .frame(width: 28, height: 3)
-                .frame(width: Self.size.width, height: 20)
+                .frame(width: 24, height: 3)
+                .frame(width: Self.size.width, height: 16)
                 .contentShape(Rectangle())
                 .accessibilityLabel(NSLocalizedString("拖动虚拟鼠标", comment: ""))
                 .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
@@ -27,8 +27,8 @@ struct VirtualMouseBar: View {
             VirtualMouseKeys(input: input)
         }
         .frame(width: Self.size.width, height: Self.size.height)
-        .background(Color.white, in: RoundedRectangle(cornerRadius: 18))
-        .overlay(RoundedRectangle(cornerRadius: 18)
+        .background(Color.white, in: RoundedRectangle(cornerRadius: 15))
+        .overlay(RoundedRectangle(cornerRadius: 15)
             .strokeBorder(Color(red: 212 / 255, green: 218 / 255, blue: 226 / 255), lineWidth: 0.5)
             .allowsHitTesting(false))
         .position(translated(by: translation))
