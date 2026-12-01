@@ -700,7 +700,7 @@ int SessionDeviceManager::StartKeyboardCapturer() {
     // The native backend now owns the physical modifier edges. Release any
     // inferred Shift and reconcile window-originated keys whose release may
     // have occurred before the hook became active.
-    owner_.keyboard_.OnNativeCaptureStarted();
+    owner_.keyboard_.ReleaseInferredWindowShift();
     LOG_INFO("Start keyboard capturer with native input");
   }
   return 0;
@@ -1011,7 +1011,6 @@ void SessionDeviceManager::DrainCapturedKeyboardInput() {
     return;
   }
   for (const KeyboardInput &input : inputs.events) {
-    owner_.keyboard_.NoteNativeKey(input.key_code);
     owner_.keyboard_.SendKeyCommand(input.key_code, input.is_down,
                                     input.scan_code, input.extended);
   }

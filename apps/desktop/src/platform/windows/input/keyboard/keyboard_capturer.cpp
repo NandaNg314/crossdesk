@@ -134,13 +134,13 @@ void PlatformKeyboardCapturer::ForwardKey(int code, bool down,
   on_key_action_(code, down, scan_code, extended, user_ptr_);
 }
 
-void PlatformKeyboardCapturer::ForwardLocalModifiers() {
+void PlatformKeyboardCapturer::ForwardLocalModifiers(int skip_key) {
   // Windows already saw these presses before capture began. Forward held
   // modifiers now, but let their eventual physical releases reach Windows
   // too. Swallowing those releases would leave the controller's keys stuck.
   for (const int code : {VK_LSHIFT, VK_RSHIFT, VK_LCONTROL, VK_RCONTROL,
                          VK_LMENU, VK_RMENU, VK_LWIN, VK_RWIN}) {
-    if (!local_keys_down_[code]) continue;
+    if (code == skip_key || !local_keys_down_[code]) continue;
     // A release in another desktop can be invisible to this hook. Confirm
     // the inherited modifier before using it for a new remote shortcut.
     const auto captured = captured_keys_[code];
