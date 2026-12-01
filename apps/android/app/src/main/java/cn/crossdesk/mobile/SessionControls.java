@@ -92,6 +92,21 @@ final class SessionControls extends FrameLayout {
     private boolean mouseVisible = true, pictureInPicture, viewOnly;
     private boolean lastNotifiedExpandedMouseVisible;
     private String hostPlatform = "windows";
+    private NativeSession gameSession;
+    private RemoteVideoView gameVideo;
+    private GamePadView gamePad;
+    private boolean gameActive;
+
+    void attachGamePad(NativeSession session, RemoteVideoView video) {
+        gameSession = session;
+        gameVideo = video;
+    }
+
+    void refreshTouchCapability() {
+        if (gameVideo != null) positionMouse();
+    }
+
+    void videoBottomChanged(int bottom) {}
 
     private boolean dockRight = true;
     private boolean dockCollapsed = false;

@@ -19,8 +19,9 @@ final class RemoteMouseInput {
     private final Sender sender;
     private float x = .5f, y = .5f;
     private boolean gestureLeft, virtualLeft, virtualRight, virtualMiddle;
+    private int hardwareButtons;
     private long revision;
-    Runnable didCancel;
+    Runnable didCancel, aimVirtualPointer;
     private final List<Runnable> cancelListeners = new ArrayList<>();
     float viewportWidth, viewportHeight;
 
@@ -35,7 +36,22 @@ final class RemoteMouseInput {
     boolean hasVirtualButton() { return virtualLeft || virtualRight || virtualMiddle; }
     boolean hasAnyButton() { return gestureLeft || virtualLeft || virtualRight || virtualMiddle; }
     long revision() { return revision; }
-
+    private int buttons() {
+        return hardwareButtons | (gestureLeft || virtualLeft ? 1 : 0) | (virtualRight ? 2 : 0) | (virtualMiddle ? 4 : 0);
+    }
+    private void sendChanges(int previous) {
+        int current = buttons();
+        for (int i = 0; i < 3; i++) {
+            int bit = 1 << i;
+            if (((previous ^ current) & bit) != 0) send(2 * i + ((current & bit) != 0 ? 1 : 2), 0);
+        }
+    }
+    void hardwareButtons(int mask) {
+        int previous = buttons();
+        hardwareButtons = mask & 7;
+        sendChanges(previous);
+        notifyButtonStateChanged();
+    }
     void move(float x, float y) {
         this.x = Math.max(0, Math.min(1, x));
         this.y = Math.max(0, Math.min(1, y));
@@ -90,13 +106,14 @@ final class RemoteMouseInput {
     void gestureLeft(boolean down) {
         if (down && hasVirtualButton()) return;
         if (gestureLeft == down) return;
+        int previous = buttons();
         gestureLeft = down;
-        send(down ? 1 : 2, 0);
+        sendChanges(previous);
         notifyButtonStateChanged();
     }
 
     void click(int down, int up) {
-        if (hasVirtualButton()) return;
+        if (hasVirtualButton() || (buttons() & (1 << ((down - 1) / 2))) != 0) return;
         send(down, 0);
         send(up, 0);
     }
@@ -117,26 +134,31 @@ final class RemoteMouseInput {
             gestureLeft(false);
             revision++;
         }
-        int flag;
+        if (aimVirtualPointer != null) aimVirtualPointer.run();
+        int previous = buttons();
         if (button == BUTTON_LEFT) {
             virtualLeft = down;
-            flag = down ? 1 : 2;
         } else if (button == BUTTON_RIGHT) {
             virtualRight = down;
-            flag = down ? 3 : 4;
         } else {
             virtualMiddle = down;
-            flag = down ? 5 : 6;
         }
-        send(flag, 0);
+        sendChanges(previous);
         notifyButtonStateChanged();
     }
 
     void scroll(int direction) {
-        if (direction != 0) send(7, direction > 0 ? 1 : -1);
+        if (direction == 0) return;
+        if (aimVirtualPointer != null) aimVirtualPointer.run();
+        send(7, direction > 0 ? 1 : -1);
+    }
+    void hardwareScroll(int dx, int dy) {
+        if (dx != 0) send(8, dx);
+        if (dy != 0) send(7, dy);
     }
 
     void releaseAll() {
+        hardwareButtons(0);
         gestureLeft(false);
         virtualButton(BUTTON_LEFT, false);
         virtualButton(BUTTON_RIGHT, false);

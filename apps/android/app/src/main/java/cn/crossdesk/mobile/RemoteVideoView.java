@@ -43,8 +43,15 @@ final class RemoteVideoView extends FrameLayout implements SurfaceHolder.Callbac
     private final Cursor cursor;
     private final NativeSession session;
     final RemoteMouseInput mouseInput;
+    java.util.function.IntConsumer videoBottomChanged;
     Runnable remoteFocusChanged;
     CursorPositionListener cursorPositionListener;
+
+    void setStreamFrameRate(int fps) {}
+
+    void refreshCursorVisibility() { cursor.invalidate(); }
+
+    void inputDeviceRemoved(int id) { releaseMouse(); }
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final float density;

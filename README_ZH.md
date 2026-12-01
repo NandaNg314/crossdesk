@@ -1,7 +1,7 @@
 <div align="center">
   <img src="docs/images/crossdesk-banner.svg" width="420" alt="CrossDesk 标志：图标在左，双色文字在右" />
   <p>轻量、跨平台的远程桌面，支持电脑、浏览器、移动端和终端连接，用桌面墙集中查看与操控多台设备。</p>
-  <p><a href="https://github.com/NandaNg314/crossdesk/releases"><strong>下载 Fork 增强版</strong></a> · <a href="#fork-enhancements">增强版说明</a> · <a href="https://www.crossdesk.cn/">官方网站</a> · <a href="https://github.com/kunkundi/crossdesk/releases">上游原版</a> · <a href="#build">构建指南</a> · <a href="https://web.crossdesk.cn/">打开 Web 客户端</a> · <a href="README.md">English</a> · <a href="README_JA.md">日本語</a></p>
+  <p><a href="https://www.crossdesk.cn/">官方网站</a> · <a href="https://github.com/kunkundi/crossdesk/releases">下载客户端</a> · <a href="#build">构建指南</a> · <a href="https://web.crossdesk.cn/">打开 Web 客户端</a> · <a href="README.md">English</a> · <a href="README_RU.md">Русский</a> · <a href="README_JA.md">日本語</a></p>
 </div>
 
 <div align="center">
@@ -10,10 +10,9 @@
 
 [![Clients](https://img.shields.io/badge/client-Desktop%20%7C%20Mobile%20%7C%20Web%20%7C%20CLI-2ea44f?style=flat)](#download)
 
-[![Fork Release](https://img.shields.io/github/v/release/NandaNg314/crossdesk?include_prereleases&label=fork%20release&color=0071E3&style=flat)](https://github.com/NandaNg314/crossdesk/releases)
-[![Upstream Release](https://img.shields.io/github/v/release/kunkundi/crossdesk?style=flat&label=upstream)](https://github.com/kunkundi/crossdesk/releases)
+[![Release](https://img.shields.io/github/v/release/kunkundi/crossdesk?style=flat)](https://github.com/kunkundi/crossdesk/releases)
 [![npm](https://img.shields.io/npm/v/%40chunkdash%2Fcrossdesk-cli?style=flat)](https://www.npmjs.com/package/@chunkdash/crossdesk-cli)
-[![Build](https://img.shields.io/github/actions/workflow/status/NandaNg314/crossdesk/build.yml?branch=custom%2Fall-in-one&style=flat&label=fork%20build)](https://github.com/NandaNg314/crossdesk/actions/workflows/build.yml)
+[![Build](https://img.shields.io/github/actions/workflow/status/kunkundi/crossdesk/build.yml?style=flat&label=build)](https://github.com/kunkundi/crossdesk/actions/workflows/build.yml)
 [![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-blue?style=flat)](LICENSE)
 [![Stars](https://img.shields.io/github/stars/kunkundi/crossdesk?style=flat&label=stars)](https://github.com/kunkundi/crossdesk/stargazers)
 
@@ -29,35 +28,10 @@
   <a href="https://trendshift.io/repositories/17514?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-17514" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/17514/monthly?language=C%2B%2B" alt="kunkundi%2Fcrossdesk | Trendshift" width="250" height="55"/></a>
 </p>
 
-<a id="fork-enhancements"></a>
-
-## Fork 全特性增强版说明（All-in-One Build）
-
-> [!IMPORTANT]
-> 本仓库（[`NandaNg314/crossdesk`](https://github.com/NandaNg314/crossdesk)）基于官方上游项目 [`kunkundi/crossdesk`](https://github.com/kunkundi/crossdesk)（遵循 `GPL-3.0-only` 协议）构建与维护。
-> 默认分支 `custom/all-in-one` 集成了全部已提交至上游但尚未合入正式版的桌面端核心修复 PR，以及针对 Android 平板 / 手机控制端的类 UU 远程触控定制增强。可直接前往 [**Fork Releases 下载页**](https://github.com/NandaNg314/crossdesk/releases) 获取预编译安装包。
-
-### 集成增强与修复清单
-
-| 模块 / 平台 | 增强与修复内容 | 对应来源 |
-| --- | --- | --- |
-| **Android 控制端** | **类 UU 远程虚拟鼠标与触控交互重构**：高精矢量冰白双键滚轮鼠标面板、手指拖动鼠标面板时远端桌面指针 `1:1` 实时联动、针对 120Hz/144Hz 高刷屏调校的触控板非线性灵敏度曲线、双指轻点右键及沉浸式侧边快捷抽屉 | [`feat/android-uu-controls`](https://github.com/NandaNg314/crossdesk/tree/feat/android-uu-controls)（Fork 专属定制） |
-| **Windows 被控端** | **HDR 桌面采集与硬件色调映射**：支持 DXGI `DuplicateOutput1` 与 WGC `FP16`（scRGB / HDR10 PQ）采集、D3D11 GPU 色调映射、显示器 SDR 白电平自适应重试与输出缓存优化，解决开启系统 HDR 后远控画面过曝泛白或黑屏的问题 | [上游 PR #303](https://github.com/kunkundi/crossdesk/pull/303) |
-| **跨平台被控端** | **超 4K（`> 4096×4096`）高分屏 / 带鱼屏自动等比限幅缩放**：当采集分辨率单边超过硬件编码器上限（如 5K/6K、5120×1440、7680×2160 或多屏拼接）时，采集阶段在 GPU 侧自动等比缩放至 `4096` 以内并保持偶数对齐与鼠标坐标 `1:1` 映射，解决 NVENC/NVDEC 超限持续黑屏 | [上游 PR #316](https://github.com/kunkundi/crossdesk/pull/316) |
-| **跨平台会话输入** | **远程会话修饰键防卡死与焦点同步**：修复点击远程窗口误触发长段 `Shift` 选字、断开或切窗后本机 `Shift` 状态残留，以及快速切换窗口导致 `Esc` 变 `Win` 等修饰键错乱问题 | [上游 PR #315](https://github.com/kunkundi/crossdesk/pull/315) |
-| **跨平台会话输入** | **四向滚轮左右倾斜（横向滚动）方向修正**：统一修正 Windows / macOS / Linux 下鼠标滚轮左右拨动方向与预期相反的问题 | [上游 PR #311](https://github.com/kunkundi/crossdesk/pull/311) |
-| **桌面端设备管理** | **设备分组重命名与弹窗快捷管理**：支持设备分组重命名并自动迁移组内设备，同时在顶部分组筛选器与设备卡片“修改分组”弹窗中补齐重命名与删除入口 | [上游 PR #314](https://github.com/kunkundi/crossdesk/pull/314) |
-| **Windows 桌面端** | **开机自启静默驻留托盘增强**：增加系统托盘就绪重试及 `TaskbarCreated` 重建恢复，解决冷启动或延迟登录时托盘未就绪导致主窗口弹出的问题 | [上游 PR #312](https://github.com/kunkundi/crossdesk/pull/312) |
-| **Windows 服务与权限** | **无人值守身份目录 DACL 权限自愈**：自动检测并修复 `ProgramData\CrossDesk` 权限异常，消除后台服务与 GUI 进程读写不一致引发的闪退重启循环 | [上游 PR #310](https://github.com/kunkundi/crossdesk/pull/310) |
-
-### 分支约定与升级说明
-
-- **分支分工：** `custom/all-in-one`（默认分支）为日常自用的全特性合体分支；`mcp` 与上游 [`kunkundi/crossdesk:mcp`](https://github.com/kunkundi/crossdesk) 严格保持 `1:1` 同步；其余 `fix/*`、`feat/*` 分支保持单一职责以跟踪上游 PR。
-- **安装与升级：** Windows 安装包（`.exe`）支持在官方原版之上直接覆盖升级，完整保留设备 ID、连接密码与自建中继服务配置；Android 增强版 APK 采用独立签名，若设备已安装官方原版签名 APK，首次切换请先卸载旧版再安装，后续同源版本可直接覆盖升级。
-
 ## 特别赞助
 
 <table border="1">
+<tbody>
   <tr>
     <td align="center" valign="middle" width="160">
       <a href="https://crossdesk.hualong-ai.com/">
@@ -69,6 +43,20 @@
       <p>稳定、高效的 API 中转服务商，主营 Codex、0 注入 Kiro 与 Claude 系列模型。100% 官方源直供、不掺假、高可用，平均 SLA 高于 99.2%。计费透明，Token 级账单可逐笔核验，支持企业合同与发票。</p>
     </td>
   </tr>
+</tbody>
+<tbody>
+  <tr>
+    <td align="center" valign="middle" width="160">
+      <a href="https://zhenapi.ai/p/crossdesk">
+        <img src="apps/desktop/src/gui/ui/icons/sponsors/zhenapi.png" width="128" height="128" alt="ZhenAPI.AI 真API" />
+      </a>
+    </td>
+    <td valign="middle">
+      <p><strong><a href="https://zhenapi.ai/p/crossdesk">ZhenAPI.AI 真API</a></strong></p>
+      <p>企业级官方大模型 API 中转平台，透明，可靠，支持 Claude、Codex、GPT、Gemini 与 DeepSeek 等全系模型。100% 官方满血直供，不掺水；按量透明计费、余额永不过期，注册送体验金，支持企业合同与发票。</p>
+    </td>
+  </tr>
+</tbody>
 </table>
 
 ## 项目简介
@@ -85,7 +73,7 @@ CrossDesk 让你从电脑、浏览器、手机或终端（桌面 CLI）连接远
 - **局域网 IP 直连：** 桌面客户端和 Android、iOS、鸿蒙移动端可通过 IP、端口和六位密码连接电脑，无需云端信令服务；支持独立端口、记住密码及按模式显示近期设备。
 - **终端主控：** 在终端中通过设备 ID 观看和操控远程桌面，支持 ANSI / Kitty / Sixel 画面、局部缩放与平移、持续本地命令模式及 Pi 扩展，可单独构建。
 - **桌面墙：** 多设备实时预览、分组、放大操控、群控和批量文件分发。
-- **画面与声音：** 支持 H.264、AV1 和远端音频。原生连接双方都支持 HEVC 硬件编解码时可选择 H.265，Windows 使用 Media Foundation 或 NVIDIA 编解码器，macOS 使用 VideoToolbox，Linux 使用兼容的 NVIDIA 显卡。可在会话内调整画质、帧率和远端显示器分辨率；记住已确认的分辨率选择，最后一个控制端断开后恢复原显示模式。可用能力随平台与设备而异。
+- **画面与声音：** 桌面端默认在两端支持时优先使用 H.265，否则使用 H.264。也可选择 AV1。Windows 和启用 CUDA 的 Linux x86-64 可在兼容硬件上使用 AV1 硬编和硬解，支持的 Mac 可硬解 AV1。具备 HEVC 硬解能力的原生移动端可接收 H.265。浏览器支持被控端选用的 H.265 或 AV1 时可接收对应画面，否则回退到 H.264。会话中可开关远端声音、切换画质和远端显示器分辨率，支持高帧率的被控端最高可选 144 FPS。
 - **日常协作：** 多显示器切换、键鼠与组合键、文本剪贴板；双栏文件浏览支持目录导航、文件与文件夹双向传输、拖放和任务管理。
 - **Agent / MCP：** 通过本机 MCP 服务授权 Agent 观察和操作远端电脑，提供实时监看、人工接管、多会话、剪贴板和文件工具；可安装对应平台的 MCP 包。
 - **可信设备：** 桌面端可选开启可信设备限制，在连接密码之外校验设备身份；支持复制、粘贴配对信息，提前添加允许访问本机的设备。
@@ -95,8 +83,7 @@ CrossDesk 让你从电脑、浏览器、手机或终端（桌面 CLI）连接远
 
 ## 下载与平台支持
 
-- **下载本仓库全特性增强版：** 前往 [**NandaNg314/crossdesk Releases**](https://github.com/NandaNg314/crossdesk/releases) 下载集成上述修复与 Android 触控定制的安装包。
-- **下载官方上游原版：** 从 [官方网站](https://www.crossdesk.cn/) 或 [上游 GitHub Releases](https://github.com/kunkundi/crossdesk/releases) 下载与你的系统和 CPU 架构匹配的安装包；也可直接打开 [Web 客户端](https://web.crossdesk.cn/)。
+从 [官方网站](https://www.crossdesk.cn/) 或 [GitHub Releases](https://github.com/kunkundi/crossdesk/releases) 下载与你的系统和 CPU 架构匹配的安装包；也可直接打开 [Web 客户端](https://web.crossdesk.cn/)。
 
 | 平台 | 支持范围与安装要求 |
 | --- | --- |
@@ -170,7 +157,7 @@ cd crossdesk
 
 添加和移除会立即保存；开启限制时，**移除信任** 会断开对应设备的会话，名单为空则拒绝所有控制端。也可以从管理界面的已连接设备中添加完成身份验证的控制端。
 
-**兼容范围：** 使用支持配对的新版桌面端、iOS、Android 或鸿蒙移动端。手机和平板从“设置 → 本机配对信息”复制配对信息，再添加到被控电脑。旧客户端和当前终端 CLI 无法连接开启此限制的被控端。
+**兼容范围：** 使用支持配对的新版桌面端、iOS、Android 或鸿蒙移动端。手机和平板从“设置 → 本机配对信息”复制配对信息，再添加到被控电脑。旧客户端、当前终端 CLI 和 MCP 无法连接开启此限制的被控端。
 
 重装、清除应用数据或迁移电脑前，请先查看 [身份备份与迁移](docs/CONNECTIONS.md#backup)。仅保存 ID 和密码不足以恢复已绑定的桌面身份；更换设备身份后需要重新配对。
 
@@ -198,7 +185,7 @@ cd crossdesk
 
 ### 桌面墙（DeskHub）
 
-按分组查看多台设备，点击画面放大，再选择接管操控；支持批量连接、静音与文件分发。
+点击 **添加 → 通过设备 ID 添加** 或 **添加 → 通过 IP 添加** 将设备加入桌面墙。局域网设备填写地址和 IP 直连密码即可。按分组查看设备，点击画面可放大并接管操控，也可批量连接、静音或分发文件。
 
 <p align="center">
   <img src="docs/images/desktop-deskhub-zh.png" width="960" alt="DeskHub 桌面墙：六台设备的远程画面与管理工具栏" />
@@ -320,6 +307,8 @@ CLI 通过设备 ID 连接，暂不提供 IP 直连、音频播放、文件传�
 
 ## 移动端与鸿蒙
 
+iOS、Android 和鸿蒙手机或平板的会话悬浮菜单提供 **原生触控**。被控端支持时，可用双指直接缩放远端应用中的地图或图片。**游戏模式** 提供可自定义的摇杆和动作键。适用条件和切换方法见 [手机和平板的触控方式](docs/USER_GUIDE.md#mobile-input)。
+
 <a id="ios"></a>
 
 ### iOS / iPadOS
@@ -388,6 +377,16 @@ PC 端可控制和被控制，复用桌面界面与桌面墙；手机和平板�
   <a href="https://afdian.com/u/49d40918e87311efb07a5254001e7c00"><img src="docs/images/backers/xs-guend.png" width="48" height="48" alt="XS.GUEND" /></a>
   <a href="https://afdian.com/u/e9addbece5b211f1970052540025c377"><img src="docs/images/backers/afdian-avatar-purple.png" width="48" height="48" alt="爱发电用户_e9add" /></a>
   <a href="https://afdian.com/u/ec7329c4bc1511eda50252540025c377"><img src="docs/images/backers/afdian-avatar-yellow.png" width="48" height="48" alt="爱发电用户_ucXS" /></a>
+  <a href="https://afdian.com/u/16035876e7dd11f19a125254001e7c00"><img src="docs/images/backers/afdian-avatar-blue.png" width="48" height="48" alt="爱发电用户_Bvxr" /></a>
+  <a href="https://afdian.com/u/16e41a40e81011f1916a52540025c377"><img src="docs/images/backers/afdian-avatar-purple.png" width="48" height="48" alt="爱发电用户_YBPw" /></a>
+  <a href="https://afdian.com/u/71c92d5ea13f11ed9aa55254001e7c00"><img src="docs/images/backers/wang-songya.png" width="48" height="48" alt="汪凇涯" /></a>
+  <a href="https://afdian.com/u/6015f4c0e88011f184be525400c8052f"><img src="docs/images/backers/afdian-avatar-blue.png" width="48" height="48" alt="Google" /></a>
+  <a href="https://afdian.com/u/6d43b79ce9b411f198c952540025c377"><img src="docs/images/backers/afdian-avatar-purple.png" width="48" height="48" alt="爱发电用户_6d43b" /></a>
+  <a href="https://afdian.com/u/415f656eea1711f187dd52540025c377"><img src="docs/images/backers/afdian-avatar-purple.png" width="48" height="48" alt="爱发电用户_3kYf" /></a>
+  <a href="https://afdian.com/u/24dcb50cebc211f1a8a852540025c377"><img src="docs/images/backers/afdian-avatar-purple.png" width="48" height="48" alt="爱发电用户_24dcb" /></a>
+  <a href="https://afdian.com/u/7ce8a018ebcb11f1ad9352540025c377"><img src="docs/images/backers/afdian-avatar-purple.png" width="48" height="48" alt="爱发电用户_7ce8a" /></a>
+  <a href="https://afdian.com/u/c01fb29cc9c011efa6c052540025c377"><img src="docs/images/backers/trixie.png" width="48" height="48" alt="Trixie" /></a>
+  <a href="https://afdian.com/u/42db1258ebed11f18cfa5254001e7c00"><img src="docs/images/backers/afdian-avatar-purple.png" width="48" height="48" alt="爱发电用户_42db1" /></a>
 </p>
 
 ### 参与赞助
@@ -402,9 +401,9 @@ PC 端可控制和被控制，复用桌面界面与桌面墙；手机和平板�
 
 感谢 [HelloGitHub](https://hellogithub.com/)、[阮一峰的科技爱好者周刊](https://github.com/ruanyf/weekly) 与 [LinuxDo](https://linux.do) 社区的推荐、交流与支持。
 
-Copyright (c) 2026 JUNKUN DI. Fork 增强修改部分由 [NandaNg314](https://github.com/NandaNg314/crossdesk) 基于相同开源协议维护发布。
+Copyright (c) 2026 JUNKUN DI.
 
-CrossDesk 及本 Fork 修改版本均遵循 [GPL-3.0-only](LICENSE) 许可。隐私说明见 [隐私政策](PRIVACY.md#中文)。
+CrossDesk 使用 [GPL-3.0-only](LICENSE) 许可。隐私说明见 [隐私政策](PRIVACY.md#中文)。
 
 ### Code signing policy
 

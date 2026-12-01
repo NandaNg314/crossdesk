@@ -66,6 +66,9 @@ final class VirtualMouseBar extends FrameLayout {
     final FrameLayout collapsedButton;
     private final FrameLayout expandedShell;
     private final MouseSilhouetteView silhouetteView;
+    final int pointerLift;
+    private final Path pointer = new Path();
+    private final Paint pointerPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RemoteMouseInput input;
     private final MobileUi ui;
     private final float density;
@@ -114,6 +117,12 @@ final class VirtualMouseBar extends FrameLayout {
         super(ui.context);
         this.ui = ui;
         this.input = input;
+        this.pointerLift = ui.dp(24);
+        pointer.moveTo(0, 0);
+        pointer.lineTo(1, 16); pointer.lineTo(5, 12);
+        pointer.lineTo(9, 19); pointer.lineTo(12, 17);
+        pointer.lineTo(8, 10); pointer.lineTo(15, 10);
+        pointer.close();
         DisplayMetrics dm = ui.context.getResources().getDisplayMetrics();
         this.density = dm.density;
         float shortSideDp = Math.min(dm.widthPixels, dm.heightPixels) / Math.max(1f, density);
@@ -129,7 +138,6 @@ final class VirtualMouseBar extends FrameLayout {
         this.expandedWidthDp = bodyWidthDp + closeGapDp + closeBadgeDp;
         this.expandedHeightDp = bodyHeightDp + TOP_OVERHANG_DP;
         this.coupledOffsetXDp = compactPhone ? 10f : 12f;
-
         setMotionEventSplittingEnabled(true);
         setClipChildren(false);
         setClipToPadding(false);
@@ -230,6 +238,21 @@ final class VirtualMouseBar extends FrameLayout {
 
         input.addCancelListener(this::resetTouches);
         setContentDescription(L10n.tr("虚拟鼠标"));
+    }
+
+    void drawPointer(Canvas canvas, float tipX, float tipY) {
+        int saved = canvas.save();
+        float d = getResources().getDisplayMetrics().density;
+        canvas.translate(tipX, tipY);
+        canvas.scale(d, d);
+        pointerPaint.setStrokeWidth(1f);
+        pointerPaint.setColor(Color.BLACK);
+        pointerPaint.setStyle(Paint.Style.STROKE);
+        canvas.drawPath(pointer, pointerPaint);
+        pointerPaint.setColor(Color.WHITE);
+        pointerPaint.setStyle(Paint.Style.FILL);
+        canvas.drawPath(pointer, pointerPaint);
+        canvas.restoreToCount(saved);
     }
 
     void setPositionHost(PositionHost host) {

@@ -9,6 +9,9 @@ final class RemoteVideoSettings {
         L10n.tr("优先保持画面流畅，带宽或编码压力较大时会更积极地降低分辨率。"),
         L10n.tr("始终保持较高分辨率，带宽不足时通过降低帧率来保证画面清晰度。"),
         L10n.tr("兼顾清晰度和流畅度，只在持续压力下逐步降低分辨率。")};}
+    static boolean validFrameRate(long rate) {
+        return rate == 30 || rate == 60 || rate == 120 || rate == 144;
+    }
     static final class Values {
         final int quality,frameRate,preference,maxBitrateBps;
         Values(int quality,int frameRate,int preference){this(quality,frameRate,preference,0);}
@@ -23,7 +26,7 @@ final class RemoteVideoSettings {
             catch(org.json.JSONException impossible){throw new IllegalStateException(impossible);}
         }
     }
-    boolean supported,pending,failed;
+    boolean supported,highFrameRate,pending,failed;
     Values selection,applied;
     long requestId,appliedRequestId;
     RemoteVideoSettings(int preference){this(preference,1920);}
@@ -40,13 +43,14 @@ final class RemoteVideoSettings {
         int b=(maxBitrateBps>=0&&maxBitrateBps<=100_000_000)?maxBitrateBps:0;
         selection=applied=new Values(q,r,p,b);
     }
-    void setSupported(boolean value){supported=value;if(!value){selection=applied;pending=false;failed=false;}}
+    void setSupported(boolean value){setSupported(value,false);}
+    void setSupported(boolean value,boolean high){supported=value;highFrameRate=value&&high;if(!value){selection=applied;pending=false;failed=false;}}
     long begin(Values value){
-        if(!supported||!value.valid())return -1;
+        if(!supported||!value.valid()||(!highFrameRate&&value.frameRate>60))return -1;
         requestId=(requestId+1)&0xffffffffL;selection=value;pending=true;failed=false;return requestId;
     }
     void receive(Values value,long responseId,boolean accepted){
-        if(!supported||!value.valid()||responseId<0||responseId>0xffffffffL||(int)(requestId-responseId)<0)return;
+        if(!supported||!value.valid()||(!highFrameRate&&value.frameRate>60)||responseId<0||responseId>0xffffffffL||(int)(requestId-responseId)<0)return;
         if(accepted&&(int)(responseId-appliedRequestId)>=0){applied=value;appliedRequestId=responseId;}
         if(responseId!=requestId)return;
         pending=false;failed=!accepted;selection=applied;

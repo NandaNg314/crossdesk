@@ -1,7 +1,7 @@
 <div align="center">
   <img src="docs/images/crossdesk-banner.svg" width="420" alt="CrossDesk logo with the icon on the left and a two-tone wordmark on the right" />
   <p>A lightweight, cross-platform remote desktop for computers, browsers, mobile devices, and terminals, with DeskHub for viewing and controlling multiple desktops.</p>
-  <p><a href="https://github.com/NandaNg314/crossdesk/releases"><strong>Fork Enhanced Releases (下载增强版)</strong></a> · <a href="#fork-enhancements">Fork 说明</a> · <a href="https://www.crossdesk.cn/">Website</a> · <a href="https://github.com/kunkundi/crossdesk/releases">Upstream Releases</a> · <a href="#build">Build guide</a> · <a href="https://web.crossdesk.cn/">Open Web Client</a> · <a href="README_ZH.md">中文</a> · <a href="README_JA.md">日本語</a></p>
+  <p><a href="https://www.crossdesk.cn/">Website</a> · <a href="https://github.com/kunkundi/crossdesk/releases">Download</a> · <a href="#build">Build guide</a> · <a href="https://web.crossdesk.cn/">Open Web Client</a> · <a href="README_ZH.md">中文</a> · <a href="README_RU.md">Русский</a> · <a href="README_JA.md">日本語</a></p>
 </div>
 
 <div align="center">
@@ -10,10 +10,9 @@
 
 [![Clients](https://img.shields.io/badge/client-Desktop%20%7C%20Mobile%20%7C%20Web%20%7C%20CLI-2ea44f?style=flat)](#download)
 
-[![Fork Release](https://img.shields.io/github/v/release/NandaNg314/crossdesk?include_prereleases&label=fork%20release&color=0071E3&style=flat)](https://github.com/NandaNg314/crossdesk/releases)
-[![Upstream Release](https://img.shields.io/github/v/release/kunkundi/crossdesk?style=flat&label=upstream)](https://github.com/kunkundi/crossdesk/releases)
+[![Release](https://img.shields.io/github/v/release/kunkundi/crossdesk?style=flat)](https://github.com/kunkundi/crossdesk/releases)
 [![npm](https://img.shields.io/npm/v/%40chunkdash%2Fcrossdesk-cli?style=flat)](https://www.npmjs.com/package/@chunkdash/crossdesk-cli)
-[![Build](https://img.shields.io/github/actions/workflow/status/NandaNg314/crossdesk/build.yml?branch=custom%2Fall-in-one&style=flat&label=fork%20build)](https://github.com/NandaNg314/crossdesk/actions/workflows/build.yml)
+[![Build](https://img.shields.io/github/actions/workflow/status/kunkundi/crossdesk/build.yml?style=flat&label=build)](https://github.com/kunkundi/crossdesk/actions/workflows/build.yml)
 [![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-blue?style=flat)](LICENSE)
 [![Stars](https://img.shields.io/github/stars/kunkundi/crossdesk?style=flat&label=stars)](https://github.com/kunkundi/crossdesk/stargazers)
 
@@ -29,32 +28,10 @@
   <a href="https://trendshift.io/repositories/17514?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-17514" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/17514/monthly?language=C%2B%2B" alt="kunkundi%2Fcrossdesk | Trendshift" width="250" height="55"/></a>
 </p>
 
-<a id="fork-enhancements"></a>
-
-## Fork 全特性增强版说明 / Fork Enhanced Edition (All-in-One Build)
-
-> [!IMPORTANT]
-> 本仓库（[`NandaNg314/crossdesk`](https://github.com/NandaNg314/crossdesk)）基于官方上游 [`kunkundi/crossdesk`](https://github.com/kunkundi/crossdesk)（`GPL-3.0-only`）构建维护。完整中文文档请查看 [**README_ZH.md**](README_ZH.md)。
->
-> 默认分支 `custom/all-in-one` 集成了全部已提交上游的桌面端 Bug 修复 PR 与 Android 控制端类 UU 远程触控增强，可直接前往 [**Fork Releases 下载页**](https://github.com/NandaNg314/crossdesk/releases) 获取预编译安装包（Windows / macOS / Linux / Android）。
-
-| 模块 / Platform | 增强与修复内容 / Enhancement & Fix Summary | 来源 / Source |
-| --- | --- | --- |
-| **Android 控制端** | **类 UU 远程虚拟鼠标与触控交互重构**：高精矢量冰白双键滚轮鼠标面板、拖动面板与桌面指针 `1:1` 实时跟随、120Hz/144Hz 高刷触控板非线性灵敏度调校、双指右键与侧边快捷抽屉 | [`feat/android-uu-controls`](https://github.com/NandaNg314/crossdesk/tree/feat/android-uu-controls) |
-| **Windows 被控端** | **HDR 桌面采集与硬件色调映射**：支持 DXGI `DuplicateOutput1` 与 WGC `FP16`（scRGB / HDR10 PQ）采集、D3D11 GPU 色调映射及 SDR 白电平自适应与缓存优化，修复开启 HDR 后画面过曝泛白或黑屏 | [Upstream PR #303](https://github.com/kunkundi/crossdesk/pull/303) |
-| **跨平台被控端** | **超 4K（`> 4096×4096`）高分屏 / 带鱼屏自动等比限幅缩放**：超过硬件编码上限（如 5K/6K、5120×1440、7680×2160）时在 GPU 侧等比缩放至 `4096` 以内并保持鼠标坐标 `1:1` 映射，解决 NVENC/NVDEC 超限持续黑屏 | [Upstream PR #316](https://github.com/kunkundi/crossdesk/pull/316) |
-| **跨平台会话输入** | **远程会话修饰键防卡死与焦点同步**：修复点击远程窗口误触发 `Shift` 选字、本机 `Shift` 状态残留，以及快速切窗导致 `Esc` 变 `Win` 等修饰键错乱 | [Upstream PR #315](https://github.com/kunkundi/crossdesk/pull/315) |
-| **跨平台会话输入** | **四向滚轮左右倾斜（横向滚动）方向修正**：统一修正 Windows / macOS / Linux 鼠标滚轮左右拨动方向相反的问题 | [Upstream PR #311](https://github.com/kunkundi/crossdesk/pull/311) |
-| **桌面端设备管理** | **设备分组重命名与弹窗快捷管理**：支持设备分组重命名并迁移设备，在顶部分组筛选栏与“修改分组”弹窗补齐重命名与删除入口 | [Upstream PR #314](https://github.com/kunkundi/crossdesk/pull/314) |
-| **Windows 桌面端** | **开机自启静默驻留托盘增强**：增加系统托盘就绪重试与 `TaskbarCreated` 重建恢复，解决冷启动或延迟登录时主窗口弹出的问题 | [Upstream PR #312](https://github.com/kunkundi/crossdesk/pull/312) |
-| **Windows 服务与权限** | **无人值守身份目录 DACL 权限自愈**：自动检测并修复 `ProgramData\CrossDesk` 权限异常，消除服务与 GUI 进程读写不一致导致的闪退循环 | [Upstream PR #310](https://github.com/kunkundi/crossdesk/pull/310) |
-
-- **分支约定 (Branch Layout)：** `custom/all-in-one`（默认分支）集成全部增强特性并用于构建 [Fork Releases](https://github.com/NandaNg314/crossdesk/releases)；`mcp` 严格与上游 [`kunkundi/crossdesk:mcp`](https://github.com/kunkundi/crossdesk) 保持 `1:1` 同步；各独立 `fix/*`、`feat/*` 分支分别对应上游 PR。
-- **覆盖升级提示 (Upgrade Notes)：** Windows `.exe` 安装包支持直接在原版之上覆盖升级并保留原有设备 ID、密码与自建服务器配置；Android 增强版 APK 采用独立签名，若此前安装过官方原版签名 APK，首次切换请先卸载旧版再安装。
-
 ## Special Sponsors
 
 <table border="1">
+<tbody>
   <tr>
     <td align="center" valign="middle" width="160">
       <a href="https://crossdesk.hualong-ai.com/">
@@ -66,6 +43,20 @@
       <p>A stable, efficient API relay for Codex, zero-injection Kiro, and Claude models. HuaLongAI sources 100% of its models directly from official providers, with no substitutions. It offers high availability and reports an average SLA above 99.2%. Token-level billing lets you verify each charge. Enterprise contracts and invoices are available.</p>
     </td>
   </tr>
+</tbody>
+<tbody>
+  <tr>
+    <td align="center" valign="middle" width="160">
+      <a href="https://zhenapi.ai/p/crossdesk">
+        <img src="apps/desktop/src/gui/ui/icons/sponsors/zhenapi.png" width="128" height="128" alt="ZhenAPI.AI 真API" />
+      </a>
+    </td>
+    <td valign="middle">
+      <p><strong><a href="https://zhenapi.ai/p/crossdesk">ZhenAPI.AI 真API</a></strong></p>
+      <p>A transparent, reliable enterprise-grade LLM API relay supporting the full lineup of Claude, Codex, GPT, Gemini, DeepSeek, and more. 100% official full-power sources with zero substitutions; transparent pay-as-you-go billing with non-expiring credits, free signup trial credit, enterprise contracts, and invoices.</p>
+    </td>
+  </tr>
+</tbody>
 </table>
 
 ## Overview
@@ -82,7 +73,7 @@ CrossDesk connects your computers from desktop, browser, mobile, and terminal cl
 - **Direct IP over LAN:** connect to a desktop from Android, iOS, HarmonyOS, or another desktop using an IP address, port, and six-character password without a cloud signaling service. You can change the port, remember passwords, and view recent devices separately by mode.
 - **Terminal controller:** view and control remote desktops by device ID, with ANSI / Kitty / Sixel rendering, zoom and pan, persistent local command mode, a Pi extension, and a build independent of the desktop GUI.
 - **DeskHub:** live multi-device previews, groups, enlarged control, group input, and batch file distribution.
-- **Video and audio:** H.264 and AV1 video, hardware codecs, remote audio, and in-session quality, frame-rate, and remote display resolution controls. Native sessions can use H.265 when both peers support hardware HEVC encoding and decoding through Media Foundation or NVIDIA codecs on Windows, VideoToolbox on macOS, or NVIDIA codecs on Linux. Confirmed resolution choices are remembered; the original display mode is restored when the last controller disconnects. Capabilities depend on the platform and device.
+- **Video and audio:** The default desktop setting prefers H.265 when both peers support it and falls back to H.264. You can also select AV1. Compatible Windows and CUDA-enabled Linux x86-64 systems can encode and decode AV1 in hardware. Supported Macs can decode it in hardware. Native mobile clients with hardware HEVC decoding can receive H.265. Web controllers can receive H.265 or AV1 when the browser supports the host’s selected codec, with H.264 as the fallback. Session controls include remote audio, quality, capture rates up to 144 FPS on supported hosts, and remote display resolution.
 - **Everyday controls:** monitor switching, keyboard and mouse input, shortcuts, and text clipboard. A dual-pane file browser supports directory navigation, bidirectional file and folder transfers, drag and drop, and transfer management.
 - **Agent / MCP:** authorize an Agent through a local MCP service to observe and operate remote computers, with live monitoring, manual takeover, multiple sessions, clipboard, and file tools. Install the package for your local platform.
 - **Trusted devices:** optionally restrict desktop access to trusted device identities in addition to the connection password. Copy and paste pairing information to approve devices before they connect.
@@ -92,8 +83,7 @@ CrossDesk connects your computers from desktop, browser, mobile, and terminal cl
 
 ## Download and platform support
 
-- **Fork All-in-One Enhanced Builds:** download prebuilt installers including all fixes and Android controller enhancements from [**NandaNg314/crossdesk Releases**](https://github.com/NandaNg314/crossdesk/releases).
-- **Official Upstream Builds:** get a package matching your OS and CPU architecture from the [official website](https://www.crossdesk.cn/) or [Upstream GitHub Releases](https://github.com/kunkundi/crossdesk/releases), or open the [Web Client](https://web.crossdesk.cn/) directly.
+Get a package matching your OS and CPU architecture from the [website](https://www.crossdesk.cn/) or [GitHub Releases](https://github.com/kunkundi/crossdesk/releases), or open the [Web Client](https://web.crossdesk.cn/) directly.
 
 | Platform | Support and installation |
 | --- | --- |
@@ -167,7 +157,7 @@ Pairing information contains only the public key, device name, and ID, with no p
 
 Adding or removing a device takes effect immediately. With the restriction enabled, **Remove trust** disconnects that device’s sessions, and an empty list rejects all controllers. The dialog also lets you add connected controllers that have completed identity verification.
 
-**Compatibility:** Use a recent desktop, iOS, Android, or HarmonyOS mobile client with pairing support. On a phone or tablet, copy the pairing information under **Settings → This device’s pairing info** and add it on the host computer. Older clients and the current terminal CLI cannot connect to a host with this restriction enabled.
+**Compatibility:** Use a recent desktop, iOS, Android, or HarmonyOS mobile client with pairing support. On a phone or tablet, copy the pairing information under **Settings → This device’s pairing info** and add it on the host computer. Older clients, the current terminal CLI and MCP cannot connect to a host with this restriction enabled.
 
 Before reinstalling, clearing application data, or moving to another computer, see [identity backup and migration](docs/CONNECTIONS.md#backup) (Chinese). An ID and password alone cannot restore a bound desktop identity; a changed identity must be paired again.
 
@@ -195,7 +185,7 @@ Select the local IP, edit its port and password, and connect using the other des
 
 ### DeskHub
 
-View devices by group, click a preview to enlarge it, and take control when needed. Batch actions include connecting, muting, and sending files.
+Choose **Add → Add by device ID** or **Add → Add by IP** to build a wall of devices. For a LAN host, enter its address and direct IP password. View devices by group, click a preview to enlarge it, and take control when needed. Batch actions include connecting, muting, and sending files.
 
 <p align="center">
   <img src="docs/images/desktop-deskhub-en.png" width="960" alt="DeskHub with six remote desktops and its management toolbar" />
@@ -317,6 +307,8 @@ The service supports up to 8 concurrent device sessions, multi-display observati
 
 ## Mobile and HarmonyOS
 
+On iOS, Android and HarmonyOS phones and tablets, open the floating session menu to use **Native touch** with a compatible host. Pinching then zooms inside a remote app that supports the gesture. **Game mode** provides a configurable stick and action buttons. See [mobile input modes and host requirements](docs/USER_GUIDE_EN.md#mobile-input).
+
 <a id="ios"></a>
 
 ### iOS / iPadOS
@@ -386,6 +378,16 @@ Open **Feedback & suggestions** from the desktop main menu to export diagnostic 
   <a href="https://afdian.com/u/49d40918e87311efb07a5254001e7c00"><img src="docs/images/backers/xs-guend.png" width="48" height="48" alt="XS.GUEND" /></a>
   <a href="https://afdian.com/u/e9addbece5b211f1970052540025c377"><img src="docs/images/backers/afdian-avatar-purple.png" width="48" height="48" alt="爱发电用户_e9add" /></a>
   <a href="https://afdian.com/u/ec7329c4bc1511eda50252540025c377"><img src="docs/images/backers/afdian-avatar-yellow.png" width="48" height="48" alt="爱发电用户_ucXS" /></a>
+  <a href="https://afdian.com/u/16035876e7dd11f19a125254001e7c00"><img src="docs/images/backers/afdian-avatar-blue.png" width="48" height="48" alt="爱发电用户_Bvxr" /></a>
+  <a href="https://afdian.com/u/16e41a40e81011f1916a52540025c377"><img src="docs/images/backers/afdian-avatar-purple.png" width="48" height="48" alt="爱发电用户_YBPw" /></a>
+  <a href="https://afdian.com/u/71c92d5ea13f11ed9aa55254001e7c00"><img src="docs/images/backers/wang-songya.png" width="48" height="48" alt="汪凇涯" /></a>
+  <a href="https://afdian.com/u/6015f4c0e88011f184be525400c8052f"><img src="docs/images/backers/afdian-avatar-blue.png" width="48" height="48" alt="Google" /></a>
+  <a href="https://afdian.com/u/6d43b79ce9b411f198c952540025c377"><img src="docs/images/backers/afdian-avatar-purple.png" width="48" height="48" alt="爱发电用户_6d43b" /></a>
+  <a href="https://afdian.com/u/415f656eea1711f187dd52540025c377"><img src="docs/images/backers/afdian-avatar-purple.png" width="48" height="48" alt="爱发电用户_3kYf" /></a>
+  <a href="https://afdian.com/u/24dcb50cebc211f1a8a852540025c377"><img src="docs/images/backers/afdian-avatar-purple.png" width="48" height="48" alt="爱发电用户_24dcb" /></a>
+  <a href="https://afdian.com/u/7ce8a018ebcb11f1ad9352540025c377"><img src="docs/images/backers/afdian-avatar-purple.png" width="48" height="48" alt="爱发电用户_7ce8a" /></a>
+  <a href="https://afdian.com/u/c01fb29cc9c011efa6c052540025c377"><img src="docs/images/backers/trixie.png" width="48" height="48" alt="Trixie" /></a>
+  <a href="https://afdian.com/u/42db1258ebed11f18cfa5254001e7c00"><img src="docs/images/backers/afdian-avatar-purple.png" width="48" height="48" alt="爱发电用户_42db1" /></a>
 </p>
 
 ### Become a sponsor
@@ -400,9 +402,9 @@ If CrossDesk is useful to you, consider sponsoring its continued development, cr
 
 Thanks to [HelloGitHub](https://hellogithub.com/), [Ruanyf Weekly](https://github.com/ruanyf/weekly), and the [LinuxDo](https://linux.do) community for featuring CrossDesk and contributing feedback.
 
-Copyright (c) 2026 JUNKUN DI. Fork enhancements maintained and distributed by [NandaNg314](https://github.com/NandaNg314/crossdesk) under the same license.
+Copyright (c) 2026 JUNKUN DI.
 
-CrossDesk and all modifications in this fork are licensed under [GPL-3.0-only](LICENSE). See the [Privacy Policy](PRIVACY.md#english).
+CrossDesk is licensed under [GPL-3.0-only](LICENSE). See the [Privacy Policy](PRIVACY.md#english).
 
 ### Code signing policy
 
