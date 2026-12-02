@@ -24,12 +24,12 @@
 #include "rd_log.h"
 #include "screen_capturer.h"
 #include "stable_display_slots.h"
-#include "windows_hdr_capture.h"
 
 namespace crossdesk {
 
 class CursorFrameCompositor;
 class DxgiNv12Frames;
+class HdrToneMapper;
 class IntelCaptureDemand;
 
 class ScreenCapturerDxgi : public ScreenCapturer {
@@ -51,6 +51,8 @@ class ScreenCapturerDxgi : public ScreenCapturer {
 
   int SwitchTo(int monitor_index) override;
   int ResetToInitialMonitor() override;
+
+  bool NeedsHdrFallback() const { return hdr_fallback_required_.load(); }
 
   // Rebuild the selected output on the capture thread, never on the caller.
   void RequestTopologyRefresh() { topology_refresh_requested_.store(true); }
@@ -98,8 +100,9 @@ class ScreenCapturerDxgi : public ScreenCapturer {
   unsigned read_slot_ = 0;
   unsigned pending_readbacks_ = 0;
   std::unique_ptr<DxgiNv12Frames> gpu_frames_;
-  WindowsHdrOutputInfo hdr_info_{};
-  D3d11HdrToneMapper hdr_tone_mapper_;
+  std::unique_ptr<HdrToneMapper> hdr_tone_mapper_;
+  float hdr_white_scale_ = 0;
+  std::atomic<bool> hdr_fallback_required_{false};
   Microsoft::WRL::ComPtr<IntelCaptureDemand> intel_demand_;
   DXGI_MODE_ROTATION rotation_ = DXGI_MODE_ROTATION_IDENTITY;
   uint64_t duplication_generation_ = 0;

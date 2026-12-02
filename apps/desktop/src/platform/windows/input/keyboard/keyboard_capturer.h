@@ -17,6 +17,7 @@
 
 #include "device_controller.h"
 #include "keyboard_state.h"
+#include "windows_fullscreen_shortcut.h"
 #include "windows_raw_keyboard_guard.h"
 
 namespace crossdesk {
@@ -65,6 +66,7 @@ class PlatformKeyboardCapturer final : public KeyboardCapturer {
   HHOOK keyboard_hook_ = nullptr;
   HWINEVENTHOOK foreground_hook_ = nullptr;
   WindowsRawKeyboardGuard raw_keyboard_guard_;
+  WindowsFullscreenShortcut fullscreen_shortcut_;
   HHOOK retired_hook_ = nullptr;
   bool capture_window_focused_ = false;
   std::array<bool, 256> local_keys_down_{};

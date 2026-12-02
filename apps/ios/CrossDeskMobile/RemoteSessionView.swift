@@ -140,6 +140,7 @@ struct RemoteSessionView: View {
                         videoSize: session.displayGeometrySize,
                         nativeTouch: session.nativeTouchEnabled && !gameActive && scenePhase == .active,
                         sendTouch: { session.bridge.sendTouch(contacts: $0, display: session.selectedDisplay) },
+                        fixedPicture: session.fixedPicture,
                         virtualMousePan: mouseLayout?.pan,
                         controlMode: session.mouseControlMode,
                         remoteCursorPosition: session.remoteCursorPosition,
@@ -488,7 +489,7 @@ struct RemoteSessionView: View {
                         }
                 }
                 if let mouseLayout {
-                    VirtualMouseBar(input: mouseInput, center: mouseLayout.center)
+                    VirtualMouseBar(input: mouseInput, center: mouseLayout.center, arrowOffset: mouseLayout.arrowOffset)
                         .onAppear {
                             if mouseInput.virtualPointer == nil { mouseInput.virtualPointer = mouseLayout.target }
                         }
@@ -620,7 +621,7 @@ struct RemoteSessionView: View {
                               width: size.width, height: size.height)
         }
         return VirtualMouseLayout(video: video, controls: controlsFrame.size, keyboard: keyboard,
-                                  target: mouseInput.virtualPointer)
+                                  target: mouseInput.virtualPointer, fixedPicture: session.fixedPicture)
     }
 
     private var dockedKeyboard: some View {
@@ -1424,7 +1425,13 @@ private struct FloatingSessionMenu: View {
         }
 
         if page == .videoSettings, !session.videoSettingsFeedback.isEmpty {
-            Text(session.videoSettingsFeedback)
+            Group {
+                if session.videoSettings.failed {
+                    Button(session.videoSettingsFeedback, action: session.retryVideoSettings)
+                } else {
+                    Text(session.videoSettingsFeedback)
+                }
+            }
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -1791,12 +1798,10 @@ private struct FloatingVideoSettings: View {
             Text(title)
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            Picker(title, selection: selection) {
-                ForEach(options.indices, id: \.self) { index in
-                    Text(options[index]).tag(values[index])
-                }
+            let showSelection = session.videoSettings.pending || session.videoSettings.hasConfirmation
+            VideoSettingSegments(labels: options, selectedIndex: showSelection ? values.firstIndex(of: selection.wrappedValue) : nil) {
+                selection.wrappedValue = values[$0]
             }
-            .pickerStyle(.segmented)
             .disabled(!session.canChangeVideoSettings)
         }
     }

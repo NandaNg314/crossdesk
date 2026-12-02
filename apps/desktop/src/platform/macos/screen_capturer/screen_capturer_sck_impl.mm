@@ -19,17 +19,16 @@
 #include <IOSurface/IOSurface.h>
 #include <ScreenCaptureKit/ScreenCaptureKit.h>
 #include <chrono>
-#include <cmath>
 #include <cstring>
 #include <limits>
 #include <map>
 #include <mutex>
 #include <vector>
-#include "capture_resolution.h"
 #include "display_info.h"
 #include <display_stream_id.h>
 #include "rd_log.h"
 #include "sdr_color.h"
+#include "video_resolution_limit.h"
 #include "privacy_controller.h"
 #include "../privacy/privacy_capture_state.h"
 #include <algorithm>
@@ -818,15 +817,21 @@ void ScreenCapturerSckImpl::OnShareableContentCreated(SCShareableContent *conten
   config.colorMatrix = kCGDisplayStreamYCbCrMatrix_ITU_R_601_4;
   config.colorSpaceName = kCGColorSpaceSRGB;
   config.showsCursor = show_cursor;
-  const int raw_width = static_cast<int>(
-      std::lround(filter.contentRect.size.width * filter.pointPixelScale));
-  const int raw_height = static_cast<int>(
-      std::lround(filter.contentRect.size.height * filter.pointPixelScale));
-  const auto target = ClampCaptureResolution(raw_width, raw_height);
-  config.width = target.valid() ? static_cast<size_t>(target.width)
-                                : static_cast<size_t>(std::max(2, raw_width & ~1));
-  config.height = target.valid() ? static_cast<size_t>(target.height)
-                                 : static_cast<size_t>(std::max(2, raw_height & ~1));
+  const CGSize points = filter.contentRect.size;
+  const CGFloat scale = filter.pointPixelScale;
+  const CGFloat physical_width = points.width * scale;
+  const CGFloat physical_height = points.height * scale;
+  constexpr int kMaxDimension = std::numeric_limits<int>::max();
+  if (!(physical_width >= 2 && physical_width <= kMaxDimension &&
+        physical_height >= 2 && physical_height <= kMaxDimension)) {
+    RecoverCapture(generation, "Invalid ScreenCaptureKit display dimensions");
+    return;
+  }
+  // Ask SCK for an even NV12 surface within the same pixel budget as the encoder.
+  const auto [width, height] = minirtc::FitVideoResolution(
+      static_cast<int>(physical_width), static_cast<int>(physical_height), 0, 0);
+  config.width = width;
+  config.height = height;
   config.captureResolution = SCCaptureResolutionAutomatic;
   std::unique_lock<std::mutex> lock(lock_);
   config.minimumFrameInterval = CMTimeMake(1, fps_);
@@ -838,6 +843,13 @@ void ScreenCapturerSckImpl::OnShareableContentCreated(SCShareableContent *conten
     return;
   }
   configuration_in_flight_ = true;
+
+  if ((width != physical_width || height != physical_height) &&
+      (!applied_configuration_ || config.width != applied_configuration_.width ||
+       config.height != applied_configuration_.height)) {
+    LOG_INFO("Requesting macOS capture at {}x{} for a {}x{} display",
+             width, height, physical_width, physical_height);
+  }
 
   if (stream_) {
     SckHelper* helper = helper_;

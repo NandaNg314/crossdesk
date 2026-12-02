@@ -6,12 +6,14 @@
 #include <winrt/Windows.Graphics.Capture.h>
 
 #include <chrono>
+#include <memory>
 #include <mutex>
 
 #include "wgc_session.h"
-#include "windows_hdr_capture.h"
 
 namespace crossdesk {
+
+class HdrToneMapper;
 
 class WgcSessionImpl : public WgcSession {
   struct __declspec(uuid("A9B3D012-3DF2-4EE3-B8D1-8695F457D3C1"))
@@ -61,14 +63,8 @@ class WgcSessionImpl : public WgcSession {
   auto CreateCaptureItemForWindow(HWND hwnd);
   auto CreateCaptureItemForMonitor(HMONITOR hmonitor);
 
-  HRESULT CreateMappedTexture(ID3D11Texture2D* src_texture,
-                              unsigned int width = 0, unsigned int height = 0);
-  void RefreshHdrInfoLocked() noexcept;
-  winrt::Windows::Graphics::DirectX::DirectXPixelFormat DesiredPoolPixelFormatLocked()
-      const noexcept;
-  winrt::com_ptr<ID3D11Texture2D> ScaleOversizedTexture(
-      ID3D11Texture2D* src_texture, UINT target_width, UINT target_height);
-  void ResetVideoScalerLocked();
+  HRESULT CreateMappedTexture(ID3D11Texture2D* source);
+  winrt::Windows::Graphics::DirectX::DirectXPixelFormat CapturePixelFormat() const;
   void OnFrame(
       winrt::Windows::Graphics::Capture::Direct3D11CaptureFramePool const&
           sender,
@@ -93,10 +89,14 @@ class WgcSessionImpl : public WgcSession {
   bool is_initialized_ = false;
   bool is_running_ = false;
   bool is_paused_ = false;
+  bool restart_on_sample_ = false;
   bool last_show_cursor_ = false;
   bool frame_failure_reported_ = false;
   int applied_fps_ = 0;
   std::chrono::steady_clock::time_point repeat_after_{};
+  std::chrono::steady_clock::time_point next_hdr_check_{};
+  float hdr_white_scale_ = 0;
+  std::unique_ptr<HdrToneMapper> hdr_tone_mapper_;
   winrt::Windows::Graphics::Capture::Direct3D11CaptureFrame pending_frame_{nullptr};
 
   wgc_session_observer* observer_ = nullptr;
@@ -111,27 +111,6 @@ class WgcSessionImpl : public WgcSession {
       d3d11_direct_device_{nullptr};
   winrt::com_ptr<ID3D11DeviceContext> d3d11_device_context_{nullptr};
   winrt::com_ptr<ID3D11Texture2D> d3d11_texture_mapped_{nullptr};
-  WindowsHdrOutputCache hdr_output_cache_;
-  WindowsHdrOutputInfo hdr_info_{};
-  D3d11HdrToneMapper hdr_tone_mapper_;
-  bool pool_uses_hdr_format_ = false;
-  bool hdr_pool_unsupported_ = false;
-  ULONGLONG next_hdr_check_tick_ = 0;
-  unsigned int mapped_width_ = 0;
-  unsigned int mapped_height_ = 0;
-  winrt::com_ptr<ID3D11VideoDevice> video_device_{nullptr};
-  winrt::com_ptr<ID3D11VideoContext> video_context_{nullptr};
-  winrt::com_ptr<ID3D11VideoProcessorEnumerator> video_enumerator_{nullptr};
-  winrt::com_ptr<ID3D11VideoProcessor> video_processor_{nullptr};
-  winrt::com_ptr<ID3D11Texture2D> video_input_tex_{nullptr};
-  winrt::com_ptr<ID3D11Texture2D> video_output_tex_{nullptr};
-  winrt::com_ptr<ID3D11VideoProcessorInputView> video_input_view_{nullptr};
-  winrt::com_ptr<ID3D11VideoProcessorOutputView> video_output_view_{nullptr};
-  UINT video_src_width_ = 0;
-  UINT video_src_height_ = 0;
-  UINT video_dst_width_ = 0;
-  UINT video_dst_height_ = 0;
-  bool gpu_scale_disabled_ = false;
 
   winrt::Windows::Graphics::Capture::Direct3D11CaptureFramePool
       capture_framepool_{nullptr};

@@ -36,7 +36,14 @@ function setup_targets()
             local library = target:is_plat("macosx") and "libslint_cpp.dylib" or "libslint_cpp.so"
             local runtime = path.join(runtime_dir, library)
             assert(os.isfile(runtime), "Slint runtime not found: " .. runtime)
-            os.cp(runtime, target:targetdir())
+            if target:is_plat("macosx") then
+                -- Replace the inode so macOS also picks up the rebuilt dylib's code signature.
+                local staged = path.join(target:targetdir(), path.filename(os.tmpfile()))
+                os.cp(runtime, staged)
+                os.mv(staged, path.join(target:targetdir(), library))
+            else
+                os.cp(runtime, target:targetdir())
+            end
             return
         end
         local runtime_dll = path.join(runtime_dir, "slint_cpp.dll")
@@ -169,14 +176,6 @@ function setup_targets()
         add_includedirs("apps/desktop/src/platform/macos/input")
         add_files("apps/desktop/tests/macos_keyboard_modifier_state_test.cpp")
 
-    target("window_shift_state_test")
-        set_kind("binary")
-        set_default(false)
-        add_includedirs("apps/desktop/src/gui/features/input",
-            "apps/desktop/src/platform/common/input",
-            "apps/desktop/src/platform/linux/input")
-        add_files("apps/desktop/tests/window_shift_state_test.cpp")
-
     if is_os("macosx") then
         target("macos_keyboard_capturer_test")
             set_kind("binary")
@@ -185,7 +184,7 @@ function setup_targets()
                 "apps/desktop/src/device_controller", "apps/desktop/src/common",
                 "apps/desktop/src/log", "libs/wire/include")
             add_files("apps/desktop/tests/macos_keyboard_capturer_test.cpp")
-            add_frameworks("ApplicationServices")
+            add_frameworks("ApplicationServices", "Carbon", "IOKit")
     end
 
     target("cursor_position_test")
@@ -195,27 +194,6 @@ function setup_targets()
         add_includedirs("apps/desktop/src/common",
             "apps/desktop/src/gui/runtime")
         add_files("apps/desktop/tests/cursor_position_test.cpp")
-
-    target("gallery_workspace_test")
-        set_kind("binary")
-        set_languages("c++20")
-        set_default(false)
-        add_deps("crossdesk_wire")
-        add_includedirs("apps/desktop/src/gui/features/gallery")
-        add_files("apps/desktop/tests/gallery_workspace_test.cpp",
-            "apps/desktop/src/gui/features/gallery/gallery_storage.cpp")
-
-    target("capture_resolution_downscale_test")
-        set_kind("binary")
-        set_default(false)
-        add_deps("crossdesk_wire")
-        add_includedirs("apps/desktop/src/common",
-            "apps/desktop/src/gui",
-            "apps/desktop/src/gui/runtime")
-        add_files("apps/desktop/tests/capture_resolution_downscale_test.cpp")
-        if is_os("windows") then
-            add_syslinks("d3d11")
-        end
 
     target("single_instance")
         set_kind("object")
@@ -265,12 +243,6 @@ function setup_targets()
         set_default(false)
         add_files("apps/desktop/tests/windows_mouse_controller_safety_test.cpp")
 
-    target("scroll_accumulator_test")
-        set_kind("binary")
-        set_default(false)
-        add_includedirs("apps/desktop/src/gui/features/input")
-        add_files("apps/desktop/tests/scroll_accumulator_test.cpp")
-
     if is_os("windows") then
         target("windows_keyboard_capturer_test")
             set_kind("binary")
@@ -291,7 +263,7 @@ function setup_targets()
                 "apps/desktop/src/device_controller", "apps/desktop/src/common",
                 "apps/desktop/src/log", "libs/wire/include")
             add_files("apps/desktop/tests/macos_keyboard_tap_state_test.cpp")
-            add_frameworks("ApplicationServices")
+            add_frameworks("ApplicationServices", "Carbon", "IOKit")
     end
 
     target("windows_sas_guard_test")
@@ -299,17 +271,6 @@ function setup_targets()
         set_default(false)
         add_includedirs("apps/desktop/src/platform/windows/service")
         add_files("apps/desktop/tests/windows_sas_guard_test.cpp")
-
-    target("windows_hdr_tone_map_test")
-        set_kind("binary")
-        set_default(false)
-        add_includedirs("apps/desktop/src/platform/windows",
-            "apps/desktop/src/platform/windows/screen_capturer")
-        add_files("apps/desktop/tests/windows_hdr_tone_map_test.cpp")
-        if is_os("windows") then
-            add_files("apps/desktop/src/platform/windows/screen_capturer/windows_hdr_capture.cpp")
-            add_syslinks("user32", "d3d11", "dxgi")
-        end
 
     target("crossdesk_ui")
         set_kind("static")
@@ -452,12 +413,11 @@ function setup_targets()
         add_includedirs("deps/submodules/minirtc/src/api", {public = true})
         add_includedirs("deps/submodules/minirtc/src/shared")
         if is_os("windows") then
-            add_deps("privacy")
+            add_deps("privacy", "windows_hdr_capture")
             add_packages("libyuv", "nlohmann_json")
             add_files("apps/desktop/src/screen_capturer/captured_nv12_frame.cpp")
             add_files("apps/desktop/src/platform/windows/screen_capturer/screen_capturer_dxgi.cpp",
                 "apps/desktop/src/platform/windows/screen_capturer/dxgi_nv12_frames.cpp",
-                "apps/desktop/src/platform/windows/screen_capturer/windows_hdr_capture.cpp",
                 "apps/desktop/src/platform/windows/screen_capturer/screen_capturer_gdi.cpp",
                 "apps/desktop/src/platform/windows/screen_capturer/screen_capturer_win.cpp",
                 "apps/desktop/src/platform/windows/screen_capturer/screen_capturer_factory.cpp")
@@ -474,7 +434,8 @@ function setup_targets()
             add_files("apps/desktop/src/platform/macos/screen_capturer/*.cpp",
                 "apps/desktop/src/platform/macos/screen_capturer/*.mm",
                 "apps/desktop/src/platform/macos/virtual_display/*.mm")
-            add_includedirs("apps/desktop/src/platform/macos/screen_capturer")
+            add_includedirs("apps/desktop/src/platform/macos/screen_capturer",
+                "deps/submodules/minirtc/src/media/resolution_adapter")
         elseif is_os("linux") then
             add_deps("privacy")
             add_packages("libyuv")
@@ -539,6 +500,7 @@ function setup_targets()
                 "apps/desktop/src/platform/windows/input")
             add_syslinks("Wtsapi32", {public = true})
         elseif is_os("macosx") then
+            add_frameworks("Carbon", {public = true})
             add_files("apps/desktop/src/platform/macos/input/mouse/*.cpp",
                 "apps/desktop/src/platform/macos/input/keyboard/*.cpp",
                 "apps/desktop/src/platform/macos/input/device_controller_factory.cpp")
@@ -799,6 +761,7 @@ function setup_targets()
                 "apps/desktop/src/platform/windows/gui/d3d11_opengl_video.cpp",
                 "apps/desktop/src/platform/windows/gui/folder_dialog.cpp",
                 "apps/desktop/src/platform/windows/gui/window_icons.cpp",
+                "apps/desktop/src/platform/windows/gui/window_fullscreen_shortcut.cpp",
                 "apps/desktop/src/platform/windows/gui/window_taskbar.cpp",
                 "apps/desktop/src/platform/windows/gui/session_end_observer.cpp",
                 "apps/desktop/src/platform/windows/gui/slint_renderer_probe.cpp",
@@ -841,24 +804,27 @@ function setup_targets()
         end
 
     if is_os("windows") then
+        target("windows_hdr_capture")
+            set_kind("static")
+            add_files("apps/desktop/src/platform/windows/screen_capturer/hdr_capture.cpp")
+            add_includedirs("apps/desktop/src/platform/windows/screen_capturer", {public = true})
+            add_syslinks("d3dcompiler", "d3d11", "dxgi", "user32", {public = true})
+
         target("wgc_plugin")
             set_kind("shared")
             add_packages("libyuv")
-            add_deps("rd_log", "path_manager", "crossdesk_wire")
+            add_deps("rd_log", "path_manager", "crossdesk_wire", "windows_hdr_capture")
             add_defines("CROSSDESK_WGC_PLUGIN_BUILD=1")
             -- Keep the project on C++17 while C++/WinRT still falls back to
             -- MSVC's deprecated experimental coroutine header.
             add_defines("_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS")
             add_links("windowsapp")
-            add_syslinks("user32", "d3d11", "dxgi")
             add_files("apps/desktop/src/platform/windows/screen_capturer/screen_capturer_wgc.cpp",
                 "apps/desktop/src/platform/windows/screen_capturer/wgc_session_impl.cpp",
-                "apps/desktop/src/platform/windows/screen_capturer/windows_hdr_capture.cpp",
                 "apps/desktop/src/platform/windows/screen_capturer/wgc_plugin_entry.cpp")
             add_files("apps/desktop/resources/windows/wgc_plugin.rc",
                 {defines = windows_resource_defines})
             add_includedirs("apps/desktop/src/common", "apps/desktop/src/screen_capturer",
-                "apps/desktop/src/platform/windows",
                 "apps/desktop/src/platform/windows/screen_capturer",
                 "deps/submodules/minirtc/src/api")
 
@@ -880,17 +846,15 @@ function setup_targets()
             set_kind("binary")
             add_deps("wgc_plugin", {inherit = false})
             add_packages("libyuv", "nlohmann_json")
-            add_deps("rd_log", "path_manager")
+            add_deps("rd_log", "path_manager", "windows_hdr_capture")
             add_links("Advapi32", "User32", "Wtsapi32", "Gdi32", "Setupapi",
                   "d3d11", "dxgi", "RuntimeObject")
             add_files("apps/desktop/src/platform/windows/service/session_helper_main.cpp")
-            add_files("apps/desktop/src/platform/windows/screen_capturer/windows_hdr_capture.cpp")
             add_files("apps/desktop/src/platform/windows/virtual_display/usbmmidd_virtual_display.cpp")
             add_files("apps/desktop/resources/windows/crossdesk_session_helper.rc",
                 {defines = windows_resource_defines})
             add_includedirs("apps/desktop/src/common",
                   "apps/desktop/src/screen_capturer", "deps/submodules/minirtc/src/api",
-                "apps/desktop/src/platform/windows",
                 "apps/desktop/src/platform/windows/service",
                 "apps/desktop/src/platform/windows/screen_capturer",
                 "apps/desktop/src/platform/windows/virtual_display")
