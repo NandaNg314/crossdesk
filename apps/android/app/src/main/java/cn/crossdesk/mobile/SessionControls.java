@@ -88,7 +88,6 @@ final class SessionControls extends FrameLayout {
     private float collapsedMouseX = Float.NaN, collapsedMouseY = Float.NaN;
     private float collapsedNormX = Float.NaN, collapsedNormY = Float.NaN;
     private float lastCursorX = Float.NaN, lastCursorY = Float.NaN;
-    private boolean coupledFlipX, coupledFlipY;
     private boolean relativeMode = true;
     private boolean mouseVisible = true, pictureInPicture, viewOnly;
     private boolean lastNotifiedExpandedMouseVisible;
@@ -566,13 +565,16 @@ final class SessionControls extends FrameLayout {
             }
 
             @Override public void onCoupledDragEnd() {
-                positionMouse(true);
+                positionMouse();
             }
 
             @Override public void onStateChanged() {
+                boolean nowExpanded = bar.isExpanded();
                 settingsPrefs.edit()
-                        .putBoolean(PointerBallistics.KEY_VIRTUAL_MOUSE_EXPANDED, bar.isExpanded())
+                        .putBoolean(PointerBallistics.KEY_VIRTUAL_MOUSE_EXPANDED, nowExpanded)
                         .apply();
+                float prevX = bar.getTranslationX();
+                float prevY = bar.getTranslationY();
                 ViewGroup.LayoutParams lp = bar.getLayoutParams();
                 int nextW = ui.dp(bar.currentWidthDp());
                 int nextH = ui.dp(bar.currentHeightDp());
@@ -581,8 +583,35 @@ final class SessionControls extends FrameLayout {
                     lp.height = nextH;
                     bar.setLayoutParams(lp);
                 }
-                collapsedMouseX = Float.NaN;
-                collapsedMouseY = Float.NaN;
+                int w = getWidth();
+                int h = getHeight();
+                if (nowExpanded) {
+                    // Expanding from the collapsed mini-mouse: move the remote cursor to the
+                    // mini-mouse's current spot so the expanded mouse opens right where the user dragged it.
+                    float anchorX = !Float.isNaN(collapsedMouseX) ? collapsedMouseX : prevX;
+                    float anchorY = !Float.isNaN(collapsedMouseY) ? collapsedMouseY : prevY;
+                    if (gameVideo != null && Float.isFinite(anchorX) && Float.isFinite(anchorY) && w > 0 && h > 0) {
+                        int parentLeft = bar.getParent() instanceof View ? ((View) bar.getParent()).getLeft() : 0;
+                        int parentTop = bar.getParent() instanceof View ? ((View) bar.getParent()).getTop() : 0;
+                        float targetCursorX = anchorX + parentLeft - ui.dp(bar.coupledOffsetXDp());
+                        float targetCursorY = anchorY + parentTop - ui.dp(bar.coupledOffsetYDp());
+                        gameVideo.moveCursorToScreenPosition(targetCursorX, targetCursorY);
+                    }
+                } else {
+                    // Collapsing from the expanded mouse: park the mini-mouse right where the expanded
+                    // mouse was (clamped inside screen bounds so it stays reachable if pulled off-edge).
+                    if (Float.isFinite(prevX) && Float.isFinite(prevY) && w > 0 && h > 0) {
+                        float margin = ui.dp(6);
+                        collapsedMouseX = bound(prevX, margin, Math.max(margin, w - nextW - margin));
+                        collapsedMouseY = bound(prevY, margin, Math.max(margin, h - nextH - margin));
+                        collapsedNormX = bound((collapsedMouseX + nextW * 0.5f) / w, 0.03f, 0.97f);
+                        collapsedNormY = bound((collapsedMouseY + nextH * 0.5f) / h, 0.05f, 0.95f);
+                        settingsPrefs.edit()
+                                .putFloat(PointerBallistics.KEY_VIRTUAL_MOUSE_NORM_X, collapsedNormX)
+                                .putFloat(PointerBallistics.KEY_VIRTUAL_MOUSE_NORM_Y, collapsedNormY)
+                                .apply();
+                    }
+                }
                 positionMouse();
             }
         });
@@ -612,10 +641,6 @@ final class SessionControls extends FrameLayout {
     }
 
     private void positionMouse() {
-        positionMouse(false);
-    }
-
-    private void positionMouse(boolean allowSmoothFlip) {
         if (mouseBar == null) return;
         boolean visible = !pictureInPicture && !viewOnly && keymapEditor == null
                 && mouseVisible && waiting.getVisibility() == GONE;
@@ -640,42 +665,20 @@ final class SessionControls extends FrameLayout {
             maxBottomLimit = Math.min(maxBottomLimit, keyboard.getTop() - gap);
         }
 
-        boolean wasVisible = mouseBar.getVisibility() == VISIBLE;
         if (mouseBar.isExpanded()) {
-            // UU Remote-aligned edge-aware coupled placement:
-            // Keeps the mouse body 100% reachable inside screen bounds and flips smoothly with hysteresis
-            // near right/bottom/keyboard edges without ever covering the cursor hotspot.
+            // Coupled mode (UU Remote-aligned): rigidly anchor the sculpted mouse beside the cursor arrow,
+            // allowing the mouse body to slide smoothly past screen edges without detaching from or
+            // covering the cursor hotspot / taskbar / corner close buttons.
             float cx = Float.isNaN(lastCursorX) ? w * 0.5f : lastCursorX;
             float cy = Float.isNaN(lastCursorY) ? h * 0.5f : lastCursorY;
-            float bodyW = ui.dp(mouseBar.bodyWidthDp());
-            float bodyH = ui.dp(mouseBar.bodyHeightDp());
-            boolean lockFlip = !allowSmoothFlip && mouseBar.isActivelyDragging();
-            PointerBallistics.CoupledPlacement placement = PointerBallistics.computeCoupledMousePlacement(
-                    cx, cy,
-                    ui.dp(mouseBar.coupledOffsetXDp()),
-                    ui.dp(mouseBar.coupledOffsetYDp()),
-                    bodyW, bodyH,
-                    w, margin, maxBottomLimit,
-                    margin, ui.dp(24),
-                    coupledFlipX, coupledFlipY,
-                    lockFlip);
-            boolean flipChanged = (placement.flipX != coupledFlipX) || (placement.flipY != coupledFlipY);
-            coupledFlipX = placement.flipX;
-            coupledFlipY = placement.flipY;
+            float coupledX = PointerBallistics.coupledMouseCoord(
+                    cx, ui.dp(mouseBar.coupledOffsetXDp()));
+            float coupledY = PointerBallistics.coupledMouseCoord(
+                    cy, ui.dp(mouseBar.coupledOffsetYDp()));
+            mouseBar.animate().cancel();
+            mouseBar.setTranslationX(coupledX);
+            mouseBar.setTranslationY(coupledY);
             mouseBar.setVisibility(VISIBLE);
-            if (wasVisible && (flipChanged || allowSmoothFlip) && !mouseBar.isActivelyDragging()) {
-                mouseBar.animate().cancel();
-                mouseBar.animate()
-                        .translationX(placement.x)
-                        .translationY(placement.y)
-                        .setDuration(140L)
-                        .setInterpolator(new android.view.animation.DecelerateInterpolator())
-                        .start();
-            } else {
-                mouseBar.animate().cancel();
-                mouseBar.setTranslationX(placement.x);
-                mouseBar.setTranslationY(placement.y);
-            }
             updateMouseGestureExclusion(true);
         } else {
             // Collapsed mini mouse badge: park at user's chosen spot (default: right margin beside dock).

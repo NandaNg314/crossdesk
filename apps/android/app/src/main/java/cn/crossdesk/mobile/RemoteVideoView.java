@@ -233,6 +233,17 @@ final class RemoteVideoView extends FrameLayout implements SurfaceHolder.Callbac
         return viewport.top() + y * viewport.height();
     }
 
+    /** Moves the remote cursor to match a screen-space point (e.g. when expanding the virtual mouse at a new spot). */
+    void moveCursorToScreenPosition(float px, float py) {
+        if (viewOnly || viewport.width() <= 0 || viewport.height() <= 0) return;
+        if (!Float.isFinite(px) || !Float.isFinite(py)) return;
+        x = viewport.normalizedX(px);
+        y = viewport.normalizedY(py);
+        mouseInput.move(x, y);
+        notifyCursorPosition(false);
+        onPointerActivity();
+    }
+
     boolean isViewOnly() { return viewOnly; }
 
     void setViewOnly(boolean value) {
