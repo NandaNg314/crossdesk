@@ -649,6 +649,7 @@ final class SessionControls extends FrameLayout {
             if (mouseBar.getVisibility() == VISIBLE) cancelMouseInput();
             mouseBar.animate().cancel();
             mouseBar.setVisibility(GONE);
+            if (gameVideo != null) gameVideo.setVirtualMouseReserve(0f, 0f);
             updateMouseGestureExclusion(false);
             return;
         }
@@ -666,21 +667,30 @@ final class SessionControls extends FrameLayout {
         }
 
         if (mouseBar.isExpanded()) {
-            // Coupled mode (UU Remote-aligned): rigidly anchor the sculpted mouse beside the cursor arrow,
-            // allowing the mouse body to slide smoothly past screen edges without detaching from or
-            // covering the cursor hotspot / taskbar / corner close buttons.
+            // UU Remote-aligned two-stage edge behavior:
+            // 1) Desktop viewport shifts left/up to keep edge targets (taskbar / close button) reachable.
+            // 2) Once viewport reaches its shift limit, the mouse body parks inside screen bounds while
+            //    the remote cursor tip continues all the way to the screen edge (0..1).
+            float bodyW = ui.dp(mouseBar.bodyWidthDp());
+            float bodyH = ui.dp(mouseBar.bodyHeightDp());
+            float offsetX = ui.dp(mouseBar.coupledOffsetXDp());
+            float offsetY = ui.dp(mouseBar.coupledOffsetYDp());
+            if (gameVideo != null) {
+                gameVideo.setVirtualMouseReserve(bodyW + offsetX + margin, bodyH + Math.max(0f, offsetY) + margin);
+            }
             float cx = Float.isNaN(lastCursorX) ? w * 0.5f : lastCursorX;
             float cy = Float.isNaN(lastCursorY) ? h * 0.5f : lastCursorY;
-            float coupledX = PointerBallistics.coupledMouseCoord(
-                    cx, ui.dp(mouseBar.coupledOffsetXDp()));
-            float coupledY = PointerBallistics.coupledMouseCoord(
-                    cy, ui.dp(mouseBar.coupledOffsetYDp()));
+            float rawX = PointerBallistics.coupledMouseCoord(cx, offsetX);
+            float rawY = PointerBallistics.coupledMouseCoord(cy, offsetY);
+            float clampedX = bound(rawX, margin, Math.max(margin, w - bodyW - margin));
+            float clampedY = bound(rawY, margin, Math.max(margin, maxBottomLimit - bodyH));
             mouseBar.animate().cancel();
-            mouseBar.setTranslationX(coupledX);
-            mouseBar.setTranslationY(coupledY);
+            mouseBar.setTranslationX(clampedX);
+            mouseBar.setTranslationY(clampedY);
             mouseBar.setVisibility(VISIBLE);
             updateMouseGestureExclusion(true);
         } else {
+            if (gameVideo != null) gameVideo.setVirtualMouseReserve(0f, 0f);
             // Collapsed mini mouse badge: park at user's chosen spot (default: right margin beside dock).
             float rawX;
             float rawY;

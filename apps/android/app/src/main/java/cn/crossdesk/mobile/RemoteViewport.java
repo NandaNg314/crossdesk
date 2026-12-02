@@ -9,8 +9,19 @@ final class RemoteViewport {
     private boolean fixedPicture;
     private int keyboardInset;
     private float pointerInset;
+    private float mouseReserveRight, mouseReserveBottom;
     private float scale = 1, offsetX, offsetY;
     private boolean fillScreen;
+
+    boolean setVirtualMouseReserve(float rightPx, float bottomPx) {
+        float nextR = Math.max(0f, rightPx);
+        float nextB = Math.max(0f, bottomPx);
+        if (mouseReserveRight == nextR && mouseReserveBottom == nextB) return false;
+        mouseReserveRight = nextR;
+        mouseReserveBottom = nextB;
+        constrainOffset();
+        return true;
+    }
 
     void setFillScreen(boolean value) {
         fillScreen = value;
@@ -92,22 +103,53 @@ final class RemoteViewport {
     }
 
     void panForPointer(float nextX, float nextY, float previousY, float dy, float inset) {
-        if (fixedPicture || baseHeight == 0) return;
-        // At 1x without a soft keyboard, keep the desktop strictly centered so pushing the cursor
-        // into the top/bottom edge never shoves the screen off-center into black letterbox space.
-        if (!isZoomed() && keyboardInset <= 0) return;
+        if (fixedPicture || baseHeight == 0 || containerWidth <= 0) return;
         int visibleHeight = Math.max(0, containerHeight - keyboardInset);
         if (visibleHeight == 0) return;
+
+        // 1x without soft keyboard: if the expanded virtual mouse is active, smoothly shift the desktop
+        // left/up to make room for the mouse body near the right/bottom edges, and automatically
+        // glide back to centered (0, 0) as the cursor leaves the edge.
+        if (!isZoomed() && keyboardInset <= 0) {
+            if (mouseReserveRight <= 0f && mouseReserveBottom <= 0f) return;
+            float maxShiftLeft = Math.min(mouseReserveRight, containerWidth * 0.45f);
+            float maxShiftUp = Math.min(mouseReserveBottom, visibleHeight * 0.45f);
+            float idealCx = baseLeft + nextX * baseWidth;
+            float idealCy = baseTop + nextY * baseHeight;
+            float safeRightEdge = containerWidth - mouseReserveRight;
+            float safeBottomEdge = visibleHeight - mouseReserveBottom;
+            float targetOffsetX = idealCx > safeRightEdge
+                    ? -Math.min(maxShiftLeft, idealCx - safeRightEdge)
+                    : 0f;
+            float targetOffsetY = idealCy > safeBottomEdge
+                    ? -Math.min(maxShiftUp, idealCy - safeBottomEdge)
+                    : 0f;
+            if (targetOffsetX == offsetX && targetOffsetY == offsetY) return;
+            edgePanned = (targetOffsetX != 0f || targetOffsetY != 0f);
+            offsetX = targetOffsetX;
+            offsetY = targetOffsetY;
+            constrainOffset();
+            return;
+        }
+
         float panX = 0f;
         float panY = 0f;
+        float rightMargin = Math.max(inset, mouseReserveRight);
+        float bottomMargin = Math.max(inset, mouseReserveBottom);
         if (isZoomed()) {
             pointerInset = inset;
-            panX = followPointer(left() + nextX * width(), containerWidth, inset);
+            panX = followPointerAsymmetric(left() + nextX * width(), containerWidth, inset, rightMargin);
         }
-        panY = followPointer(top() + nextY * height(), visibleHeight, inset);
+        panY = followPointerAsymmetric(top() + nextY * height(), visibleHeight, inset, bottomMargin);
         if (panX == 0f && panY == 0f) return;
         edgePanned = true;
         panBy(panX, panY);
+    }
+
+    private static float followPointerAsymmetric(float position, float length, float startMargin, float endMargin) {
+        float low = Math.min(startMargin, length * 0.45f);
+        float high = Math.max(low, length - Math.min(endMargin, length * 0.55f));
+        return clamp(position, low, high) - position;
     }
 
     boolean panForAbsolutePointer(float x, float y, float inset) {
@@ -152,19 +194,28 @@ final class RemoteViewport {
     void reset() { scale = 1; offsetX = offsetY = 0; edgePanned = false; }
 
     void constrainOffset() {
-        float maximumX = baseWidth * (scale - 1) / 2;
-        float minimumY = -baseHeight * (scale - 1) / 2;
-        float maximumY = -minimumY;
+        float extraLeftShift = (mouseReserveRight > 0f && containerWidth > 0)
+                ? Math.min(mouseReserveRight, containerWidth * 0.45f)
+                : 0f;
+        float extraUpShift = (mouseReserveBottom > 0f && containerHeight > 0)
+                ? Math.min(mouseReserveBottom, Math.max(0, containerHeight - keyboardInset) * 0.45f)
+                : 0f;
+        float halfSpanX = baseWidth * (scale - 1) / 2;
+        float minimumX = -halfSpanX - extraLeftShift;
+        float maximumX = halfSpanX;
+        float halfSpanY = baseHeight * (scale - 1) / 2;
+        float minimumY = -halfSpanY - extraUpShift;
+        float maximumY = halfSpanY;
         if (edgePanned && keyboardInset > 0) {
             // Reserve 20% of the unobscured height when soft keyboard is open so bottom content
             // remains reachable above the keyboard.
             int availableHeight = Math.max(0, containerHeight - keyboardInset);
             float visibleHeight = Math.min(height(), availableHeight * MINIMUM_VISIBLE_HEIGHT_FRACTION);
             float centerY = baseTop + baseHeight / 2f;
-            minimumY = visibleHeight - centerY - height() / 2;
-            maximumY = availableHeight - visibleHeight - centerY + height() / 2;
+            minimumY = Math.min(minimumY, visibleHeight - centerY - height() / 2);
+            maximumY = Math.max(maximumY, availableHeight - visibleHeight - centerY + height() / 2);
         }
-        offsetX = clamp(offsetX, -maximumX, maximumX);
+        offsetX = clamp(offsetX, minimumX, maximumX);
         offsetY = clamp(offsetY, minimumY, maximumY);
     }
 
