@@ -107,7 +107,7 @@ void ConfigureLinuxCaCerts(httplib::Client* cli) {
 }  // namespace
 
 std::optional<VersionInfo> CheckUpdate() {
-  httplib::Client cli("https://version.crossdesk.cn");
+  httplib::Client cli("https://raw.githubusercontent.com");
 
   cli.set_connection_timeout(5);
   cli.set_read_timeout(5);
@@ -119,7 +119,7 @@ std::optional<VersionInfo> CheckUpdate() {
   ConfigureLinuxCaCerts(&cli);
 #endif
 
-  auto res = cli.Get("/version.json");
+  auto res = cli.Get("/NandaNg314/crossdesk/custom/all-in-one/version.json");
   if (res) {
     if (res->status == 200) {
       try {
@@ -127,9 +127,7 @@ std::optional<VersionInfo> CheckUpdate() {
         auto info = ParseVersionInfo(manifest);
         if (info) {
 #if defined(__OHOS__)
-          // A Linux package cannot be installed by Harmony's package manager.
-          // Until the manifest has a Harmony artifact, use the release website.
-          info->download_url = "https://crossdesk.cn";
+          info->download_url = "https://github.com/NandaNg314/crossdesk/releases";
 #elif defined(__linux__)
           std::string architecture;
 #if defined(__x86_64__)
@@ -155,7 +153,8 @@ std::optional<VersionInfo> CheckUpdate() {
           info->download_url = updater::DownloadUrl(manifest.dump(), platform, info->version);
 #endif
 #if !CROSSDESK_PORTABLE
-          if (updater::DownloadUrl(manifest.dump(), platform, info->version) != "https://crossdesk.cn")
+          if (updater::DownloadUrl(manifest.dump(), platform, info->version) !=
+              "https://github.com/NandaNg314/crossdesk/releases")
             info->update_envelope = updater::SignedDownload(manifest.dump(), platform);
 #endif
 #endif
