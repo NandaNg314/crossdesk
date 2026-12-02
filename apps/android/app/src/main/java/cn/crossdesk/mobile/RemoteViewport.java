@@ -93,18 +93,19 @@ final class RemoteViewport {
 
     void panForPointer(float nextX, float nextY, float previousY, float dy, float inset) {
         if (fixedPicture || baseHeight == 0) return;
-        float overflowY = pointerOverflow(top() + previousY * height(), dy,
-            Math.max(0, top()), Math.min(containerHeight, top() + height()));
-        float panX = 0, panY = -overflowY;
+        // At 1x without a soft keyboard, keep the desktop strictly centered so pushing the cursor
+        // into the top/bottom edge never shoves the screen off-center into black letterbox space.
+        if (!isZoomed() && keyboardInset <= 0) return;
         int visibleHeight = Math.max(0, containerHeight - keyboardInset);
         if (visibleHeight == 0) return;
+        float panX = 0f;
+        float panY = 0f;
         if (isZoomed()) {
             pointerInset = inset;
             panX = followPointer(left() + nextX * width(), containerWidth, inset);
         }
-        if (isZoomed() || keyboardInset > 0)
-            panY += followPointer(top() + nextY * height() + panY, visibleHeight, inset);
-        if (panX == 0 && panY == 0) return;
+        panY = followPointer(top() + nextY * height(), visibleHeight, inset);
+        if (panX == 0f && panY == 0f) return;
         edgePanned = true;
         panBy(panX, panY);
     }
@@ -152,12 +153,11 @@ final class RemoteViewport {
 
     void constrainOffset() {
         float maximumX = baseWidth * (scale - 1) / 2;
-        if (edgePanned && isZoomed()) maximumX += pointerInset;
         float minimumY = -baseHeight * (scale - 1) / 2;
         float maximumY = -minimumY;
-        if (edgePanned) {
-            // Reserve 20% of the unobscured height regardless of zoom. If the
-            // whole image is shorter than that, keep its full height visible.
+        if (edgePanned && keyboardInset > 0) {
+            // Reserve 20% of the unobscured height when soft keyboard is open so bottom content
+            // remains reachable above the keyboard.
             int availableHeight = Math.max(0, containerHeight - keyboardInset);
             float visibleHeight = Math.min(height(), availableHeight * MINIMUM_VISIBLE_HEIGHT_FRACTION);
             float centerY = baseTop + baseHeight / 2f;

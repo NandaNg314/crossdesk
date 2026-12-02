@@ -38,6 +38,10 @@ final class RemoteVideoView extends FrameLayout implements SurfaceHolder.Callbac
     private static final long TWO_FINGER_TAP_MAX_PAIR_MS = 260L;
     private static final long DIRECT_CURSOR_HIDE_DELAY_MS = 1200L;
     private static final long CLICK_PULSE_MS = 150L;
+    private static final float EDGE_FOLLOW_INSET_DP = 36f;
+    private static final float SURFACE_EDGE_GLIDE_ZONE_DP = 22f;
+    private static final float SURFACE_EDGE_GLIDE_MIN_TRAVEL_DP = 10f;
+    private static final float SURFACE_EDGE_GLIDE_DP_PER_MS = 0.62f;
 
     private final SurfaceView video;
     private final Cursor cursor;
@@ -106,6 +110,29 @@ final class RemoteVideoView extends FrameLayout implements SurfaceHolder.Callbac
     private float cursorAlpha = 1f;
     private long clickPulseUntilMs;
     private ValueAnimator cursorFadeAnimator;
+
+    // Edge auto-glide when finger hits physical bezel during drag or zoomed trackpad movement
+    private boolean surfaceEdgeGlideActive;
+    private float surfaceEdgeGlideVx, surfaceEdgeGlideVy;
+    private long surfaceEdgeGlideLastMs;
+    private final Runnable surfaceEdgeGlideTick = new Runnable() {
+        @Override public void run() {
+            if (!surfaceEdgeGlideActive || viewOnly || pictureInPicture || twoFinger || !isAttachedToWindow()) {
+                surfaceEdgeGlideActive = false;
+                return;
+            }
+            long now = SystemClock.uptimeMillis();
+            long dt = Math.max(8L, Math.min(32L, now - surfaceEdgeGlideLastMs));
+            surfaceEdgeGlideLastMs = now;
+            float stepBase = SURFACE_EDGE_GLIDE_DP_PER_MS * density * dt;
+            float dx = surfaceEdgeGlideVx * stepBase;
+            float dy = surfaceEdgeGlideVy * stepBase;
+            if (dx != 0f || dy != 0f) {
+                moveRelativeBallistic(dx, dy, dt, true);
+            }
+            postOnAnimation(this);
+        }
+    };
 
     private final Runnable longPressRunnable = this::handleLongPressTimeout;
     private final Runnable autoHideCursorRunnable = this::fadeOutDirectCursor;
@@ -244,6 +271,62 @@ final class RemoteVideoView extends FrameLayout implements SurfaceHolder.Callbac
 
     private void cancelTimers() {
         handler.removeCallbacks(longPressRunnable);
+        stopSurfaceEdgeGlide();
+    }
+
+    private void stopSurfaceEdgeGlide() {
+        if (surfaceEdgeGlideActive) {
+            surfaceEdgeGlideActive = false;
+            removeCallbacks(surfaceEdgeGlideTick);
+        }
+        surfaceEdgeGlideVx = 0f;
+        surfaceEdgeGlideVy = 0f;
+    }
+
+    private void updateSurfaceEdgeGlide(float px, float py) {
+        if (viewOnly || pictureInPicture || twoFinger || !(dragging || mouseInput.hasVirtualButton() || viewport.isZoomed())) {
+            stopSurfaceEdgeGlide();
+            return;
+        }
+        int w = getWidth();
+        int h = getHeight();
+        if (w <= 0 || h <= 0) {
+            stopSurfaceEdgeGlide();
+            return;
+        }
+        float minTravelPx = SURFACE_EDGE_GLIDE_MIN_TRAVEL_DP * density;
+        if (Math.hypot(px - downX, py - downY) < minTravelPx) {
+            stopSurfaceEdgeGlide();
+            return;
+        }
+        float zonePx = SURFACE_EDGE_GLIDE_ZONE_DP * density;
+        float vx = 0f;
+        float vy = 0f;
+        if (px <= zonePx && (px - downX) < -minTravelPx * 0.35f) {
+            float depth = Math.max(0f, Math.min(1f, (zonePx - Math.max(0f, px)) / zonePx));
+            vx = -(0.22f + 0.78f * depth * depth);
+        } else if (px >= w - zonePx && (px - downX) > minTravelPx * 0.35f) {
+            float depth = Math.max(0f, Math.min(1f, (Math.min(w, px) - (w - zonePx)) / zonePx));
+            vx = (0.22f + 0.78f * depth * depth);
+        }
+        if (py <= zonePx && (py - downY) < -minTravelPx * 0.35f) {
+            float depth = Math.max(0f, Math.min(1f, (zonePx - Math.max(0f, py)) / zonePx));
+            vy = -(0.22f + 0.78f * depth * depth);
+        } else if (py >= h - zonePx && (py - downY) > minTravelPx * 0.35f) {
+            float depth = Math.max(0f, Math.min(1f, (Math.min(h, py) - (h - zonePx)) / zonePx));
+            vy = (0.22f + 0.78f * depth * depth);
+        }
+        if (vx == 0f && vy == 0f) {
+            stopSurfaceEdgeGlide();
+            return;
+        }
+        surfaceEdgeGlideVx = vx;
+        surfaceEdgeGlideVy = vy;
+        if (!surfaceEdgeGlideActive) {
+            surfaceEdgeGlideActive = true;
+            surfaceEdgeGlideLastMs = SystemClock.uptimeMillis();
+            postOnAnimation(surfaceEdgeGlideTick);
+        }
     }
 
     private boolean suppressPointerGesture() {
@@ -420,7 +503,7 @@ final class RemoteVideoView extends FrameLayout implements SurfaceHolder.Callbac
         float scaledDy = dyPx * mult;
         float nextX = Math.max(0f, Math.min(1f, x + scaledDx / viewport.width()));
         float nextY = Math.max(0f, Math.min(1f, y + scaledDy / viewport.height()));
-        viewport.panForPointer(nextX, nextY, y, scaledDy, 18f * density);
+        viewport.panForPointer(nextX, nextY, y, scaledDy, EDGE_FOLLOW_INSET_DP * density);
         applyViewport();
         mouseInput.move(nextX, nextY);
         notifyCursorPosition(false);
@@ -441,7 +524,7 @@ final class RemoteVideoView extends FrameLayout implements SurfaceHolder.Callbac
         if (dx == 0f && dy == 0f) return;
         float nextX = Math.max(0f, Math.min(1f, x + dx / viewport.width()));
         float nextY = Math.max(0f, Math.min(1f, y + dy / viewport.height()));
-        viewport.panForPointer(nextX, nextY, y, dy, 18f * density);
+        viewport.panForPointer(nextX, nextY, y, dy, EDGE_FOLLOW_INSET_DP * density);
         applyViewport();
         mouseInput.move(nextX, nextY);
         notifyCursorPosition(fromScreenTouch);
@@ -462,7 +545,7 @@ final class RemoteVideoView extends FrameLayout implements SurfaceHolder.Callbac
     private boolean updateAbsoluteCursor(float px, float py, boolean allowEdgePan, boolean fromScreenTouch) {
         if (viewOnly || viewport.width() <= 0 || viewport.height() <= 0) return false;
         if (allowEdgePan && (px != lastX || py != lastY)
-                && viewport.panForAbsolutePointer(px, py, 18f * density)) {
+                && viewport.panForAbsolutePointer(px, py, EDGE_FOLLOW_INSET_DP * density)) {
             applyViewport();
         }
         x = viewport.normalizedX(px);
@@ -760,14 +843,36 @@ final class RemoteVideoView extends FrameLayout implements SurfaceHolder.Callbac
                     lastY = py;
                     lastMoveTimeMs = nowMs;
                 } else {
+                    // Fold batched high-refresh-rate historical samples into the velocity EMA
+                    // so 120/144Hz starts, stops, and diagonal curves stay butter-smooth.
+                    float prevX = lastX;
+                    float prevY = lastY;
+                    long prevT = lastMoveTimeMs;
+                    int historySize = e.getHistorySize();
+                    float safeDensity = density > 0f ? density : 1f;
+                    for (int h = 0; h < historySize; h++) {
+                        float hx = e.getHistoricalX(0, h);
+                        float hy = e.getHistoricalY(0, h);
+                        long ht = e.getHistoricalEventTime(h);
+                        float hDistDp = (float) Math.hypot(hx - prevX, hy - prevY) / safeDensity;
+                        long hDt = ht - prevT;
+                        if (hDistDp > 0f && hDt > 0L) {
+                            smoothedSpeedDpPerMs = PointerBallistics.smoothSpeedDpPerMs(
+                                    smoothedSpeedDpPerMs, hDistDp, hDt);
+                        }
+                        prevX = hx;
+                        prevY = hy;
+                        prevT = ht;
+                    }
                     float stepDx = px - lastX;
                     float stepDy = py - lastY;
                     if (stepDx != 0f || stepDy != 0f) {
-                        moveRelativeBallistic(stepDx, stepDy, nowMs - lastMoveTimeMs, true);
+                        moveRelativeBallistic(stepDx, stepDy, Math.max(1L, nowMs - prevT), true);
                         lastX = px;
                         lastY = py;
                         lastMoveTimeMs = nowMs;
                     }
+                    updateSurfaceEdgeGlide(px, py);
                 }
             } else {
                 // Direct touch mode (屏幕触控)
@@ -977,8 +1082,11 @@ final class RemoteVideoView extends FrameLayout implements SurfaceHolder.Callbac
                     || SystemClock.uptimeMillis() < clickPulseUntilMs;
 
             int alphaInt = Math.max(0, Math.min(255, Math.round(alpha * 255f)));
+            float tipX = viewport.left() + x * viewport.width();
+            float tipY = viewport.top() + y * viewport.height();
+            boolean nearHiddenEdge = tipX > getWidth() - 8f * density || tipY > getHeight() - 8f * density;
             int saved = canvas.save();
-            canvas.translate(viewport.left() + x * viewport.width(), viewport.top() + y * viewport.height());
+            canvas.translate(tipX, tipY);
             canvas.scale(density * cursorScale, density * cursorScale);
 
             if (buttonActive) {
@@ -989,6 +1097,15 @@ final class RemoteVideoView extends FrameLayout implements SurfaceHolder.Callbac
                 paint.setStrokeWidth(1.5f);
                 paint.setColor(Color.argb(Math.round(alpha * 195f), 0x60, 0xA5, 0xFA));
                 canvas.drawCircle(0f, 0f, 9.5f, paint);
+            } else if (nearHiddenEdge) {
+                // Keep the cursor hotspot unmistakable even when the arrow body extends past the right/bottom edge.
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeWidth(1.6f);
+                paint.setColor(Color.argb(Math.round(alpha * 170f), 0x14, 0x16, 0x1B));
+                canvas.drawCircle(0f, 0f, 6.2f, paint);
+                paint.setStrokeWidth(1.1f);
+                paint.setColor(Color.argb(Math.round(alpha * 220f), 0xFF, 0xFF, 0xFF));
+                canvas.drawCircle(0f, 0f, 6.2f, paint);
             } else if (!relative && !forceCursorVisible) {
                 paint.setStyle(Paint.Style.STROKE);
                 paint.setStrokeWidth(1.2f);

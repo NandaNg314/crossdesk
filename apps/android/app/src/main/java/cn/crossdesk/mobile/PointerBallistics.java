@@ -106,21 +106,11 @@ final class PointerBallistics {
 
     /**
      * Multiplier when dragging the coupled VirtualMouseBar directly:
-     * stays strictly 1.0x at slow/medium speeds so the mouse stays glued under the user's thumb,
-     * and gently assists brisk flicks up to 1.55x so one thumb can throw the mouse across wide tablets.
+     * strictly 1.0x so the mouse body stays glued 1:1 under the user's thumb without flying away.
+     * Velocity acceleration is reserved for indirect trackpad swipes on the video surface.
      */
     static float palmDragMultiplier(float speedDpPerMs, float sensitivity, boolean acceleration) {
-        float sensScale = 0.35f + 0.65f * clampSensitivity(sensitivity);
-        if (!acceleration || !Float.isFinite(speedDpPerMs) || speedDpPerMs <= PALM_ASSIST_START_DP_PER_MS) {
-            return 1.0f;
-        }
-        if (speedDpPerMs >= PALM_ASSIST_FAST_DP_PER_MS) {
-            return 1.0f + (PALM_ASSIST_MAX_GAIN - 1.0f) * sensScale;
-        }
-        float t = (speedDpPerMs - PALM_ASSIST_START_DP_PER_MS)
-                / (PALM_ASSIST_FAST_DP_PER_MS - PALM_ASSIST_START_DP_PER_MS);
-        float smooth = t * t * (3f - 2f * t);
-        return 1.0f + smooth * (PALM_ASSIST_MAX_GAIN - 1.0f) * sensScale;
+        return 1.0f;
     }
 
     static float accelerationGain(float distanceDp, long dtMs) {
@@ -155,11 +145,88 @@ final class PointerBallistics {
     }
 
     /**
-     * Computes coupled VirtualMouseBar top-left coordinates rigidly anchored beside the cursor hotspot.
-     * Like UU Remote, the virtual mouse body is NOT artificially trapped inside the screen borders:
-     * when the cursor reaches the right/bottom edges or taskbar, the mouse body smoothly slides
-     * partially or fully outside the screen edge so it never detaches from or covers the cursor tip.
+     * Result of edge-aware coupled virtual mouse placement.
+     * Keeps the virtual mouse body 100% reachable inside screen bounds while never covering
+     * the cursor hotspot, flipping to the opposite side with hysteresis near right/bottom edges.
      */
+    static final class CoupledPlacement {
+        final float x;
+        final float y;
+        final boolean flipX;
+        final boolean flipY;
+
+        CoupledPlacement(float x, float y, boolean flipX, boolean flipY) {
+            this.x = x;
+            this.y = y;
+            this.flipX = flipX;
+            this.flipY = flipY;
+        }
+    }
+
+    /**
+     * Computes UU-style edge-aware coupled VirtualMouseBar coordinates:
+     * - Default: right & slightly below cursor hotspot (cx + offsetX, cy + offsetY).
+     * - Near right edge: flips cleanly to the left of the cursor (cx - offsetX - bodyW) with hysteresis.
+     * - Near bottom/keyboard edge: flips cleanly above the cursor (cy - bodyH - verticalGap) with hysteresis.
+     * - While the user is actively dragging the mouse body (lockFlip == true), preserves the current
+     *   flip side so the mouse never jumps out from under the thumb mid-drag.
+     */
+    static CoupledPlacement computeCoupledMousePlacement(
+            float cx, float cy,
+            float offsetX, float offsetY,
+            float bodyW, float bodyH,
+            float containerW, float minY, float maxBottom,
+            float margin, float hysteresisPx,
+            boolean prevFlipX, boolean prevFlipY,
+            boolean lockFlip) {
+        if (!Float.isFinite(cx) || !Float.isFinite(cy)) {
+            return new CoupledPlacement(margin, Math.max(margin, minY), prevFlipX, prevFlipY);
+        }
+        float safeHyst = Math.max(0f, hysteresisPx);
+        float minX = margin;
+        float maxX = Math.max(minX, containerW - bodyW - margin);
+        float topBound = Math.max(margin, minY);
+        float maxY = Math.max(topBound, maxBottom - bodyH);
+
+        boolean flipX = prevFlipX;
+        boolean flipY = prevFlipY;
+
+        if (!lockFlip) {
+            float rightEdgeNeeded = cx + offsetX + bodyW;
+            float leftEdgeIfFlipped = cx - offsetX - bodyW;
+            if (!flipX) {
+                if (rightEdgeNeeded > containerW - margin && leftEdgeIfFlipped >= minX) {
+                    flipX = true;
+                }
+            } else {
+                if (rightEdgeNeeded <= containerW - margin - safeHyst || leftEdgeIfFlipped < minX) {
+                    flipX = false;
+                }
+            }
+
+            float bottomEdgeNeeded = cy + offsetY + bodyH;
+            float topGap = Math.max(6f, offsetX * 0.65f);
+            float topEdgeIfFlipped = cy - bodyH - topGap;
+            if (!flipY) {
+                if (bottomEdgeNeeded > maxBottom && topEdgeIfFlipped >= topBound) {
+                    flipY = true;
+                }
+            } else {
+                if (bottomEdgeNeeded <= maxBottom - safeHyst || topEdgeIfFlipped < topBound) {
+                    flipY = false;
+                }
+            }
+        }
+
+        float topGap = Math.max(6f, offsetX * 0.65f);
+        float rawX = flipX ? (cx - offsetX - bodyW) : (cx + offsetX);
+        float rawY = flipY ? (cy - bodyH - topGap) : (cy + offsetY);
+
+        float clampedX = Math.max(minX, Math.min(maxX, rawX));
+        float clampedY = Math.max(topBound, Math.min(maxY, rawY));
+        return new CoupledPlacement(clampedX, clampedY, flipX, flipY);
+    }
+
     static float coupledMouseCoord(float cursorCoord, float offsetPx) {
         if (!Float.isFinite(cursorCoord) || !Float.isFinite(offsetPx)) return 0f;
         return cursorCoord + offsetPx;

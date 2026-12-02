@@ -88,6 +88,7 @@ final class SessionControls extends FrameLayout {
     private float collapsedMouseX = Float.NaN, collapsedMouseY = Float.NaN;
     private float collapsedNormX = Float.NaN, collapsedNormY = Float.NaN;
     private float lastCursorX = Float.NaN, lastCursorY = Float.NaN;
+    private boolean coupledFlipX, coupledFlipY;
     private boolean relativeMode = true;
     private boolean mouseVisible = true, pictureInPicture, viewOnly;
     private boolean lastNotifiedExpandedMouseVisible;
@@ -564,6 +565,10 @@ final class SessionControls extends FrameLayout {
                 }
             }
 
+            @Override public void onCoupledDragEnd() {
+                positionMouse(true);
+            }
+
             @Override public void onStateChanged() {
                 settingsPrefs.edit()
                         .putBoolean(PointerBallistics.KEY_VIRTUAL_MOUSE_EXPANDED, bar.isExpanded())
@@ -607,13 +612,19 @@ final class SessionControls extends FrameLayout {
     }
 
     private void positionMouse() {
+        positionMouse(false);
+    }
+
+    private void positionMouse(boolean allowSmoothFlip) {
         if (mouseBar == null) return;
         boolean visible = !pictureInPicture && !viewOnly && keymapEditor == null
                 && mouseVisible && waiting.getVisibility() == GONE;
         notifyExpandedMouseVisibility();
         if (!visible) {
             if (mouseBar.getVisibility() == VISIBLE) cancelMouseInput();
+            mouseBar.animate().cancel();
             mouseBar.setVisibility(GONE);
+            updateMouseGestureExclusion(false);
             return;
         }
         int w = getWidth();
@@ -629,18 +640,43 @@ final class SessionControls extends FrameLayout {
             maxBottomLimit = Math.min(maxBottomLimit, keyboard.getTop() - gap);
         }
 
+        boolean wasVisible = mouseBar.getVisibility() == VISIBLE;
         if (mouseBar.isExpanded()) {
-            // Coupled mode (UU Remote-aligned): rigidly anchor the sculpted mouse beside the cursor arrow,
-            // allowing the mouse body to slide smoothly past screen edges without covering the cursor or taskbar.
+            // UU Remote-aligned edge-aware coupled placement:
+            // Keeps the mouse body 100% reachable inside screen bounds and flips smoothly with hysteresis
+            // near right/bottom/keyboard edges without ever covering the cursor hotspot.
             float cx = Float.isNaN(lastCursorX) ? w * 0.5f : lastCursorX;
             float cy = Float.isNaN(lastCursorY) ? h * 0.5f : lastCursorY;
-            float coupledX = PointerBallistics.coupledMouseCoord(
-                    cx, ui.dp(mouseBar.coupledOffsetXDp()));
-            float coupledY = PointerBallistics.coupledMouseCoord(
-                    cy, ui.dp(mouseBar.coupledOffsetYDp()));
-            mouseBar.setTranslationX(coupledX);
-            mouseBar.setTranslationY(coupledY);
+            float bodyW = ui.dp(mouseBar.bodyWidthDp());
+            float bodyH = ui.dp(mouseBar.bodyHeightDp());
+            boolean lockFlip = !allowSmoothFlip && mouseBar.isActivelyDragging();
+            PointerBallistics.CoupledPlacement placement = PointerBallistics.computeCoupledMousePlacement(
+                    cx, cy,
+                    ui.dp(mouseBar.coupledOffsetXDp()),
+                    ui.dp(mouseBar.coupledOffsetYDp()),
+                    bodyW, bodyH,
+                    w, margin, maxBottomLimit,
+                    margin, ui.dp(24),
+                    coupledFlipX, coupledFlipY,
+                    lockFlip);
+            boolean flipChanged = (placement.flipX != coupledFlipX) || (placement.flipY != coupledFlipY);
+            coupledFlipX = placement.flipX;
+            coupledFlipY = placement.flipY;
             mouseBar.setVisibility(VISIBLE);
+            if (wasVisible && (flipChanged || allowSmoothFlip) && !mouseBar.isActivelyDragging()) {
+                mouseBar.animate().cancel();
+                mouseBar.animate()
+                        .translationX(placement.x)
+                        .translationY(placement.y)
+                        .setDuration(140L)
+                        .setInterpolator(new android.view.animation.DecelerateInterpolator())
+                        .start();
+            } else {
+                mouseBar.animate().cancel();
+                mouseBar.setTranslationX(placement.x);
+                mouseBar.setTranslationY(placement.y);
+            }
+            updateMouseGestureExclusion(true);
         } else {
             // Collapsed mini mouse badge: park at user's chosen spot (default: right margin beside dock).
             float rawX;
@@ -660,10 +696,24 @@ final class SessionControls extends FrameLayout {
             float clampedY = bound(rawY, margin, maxY);
             collapsedMouseX = clampedX;
             collapsedMouseY = clampedY;
+            mouseBar.animate().cancel();
             mouseBar.setTranslationX(clampedX);
             mouseBar.setTranslationY(clampedY);
             mouseBar.setVisibility(VISIBLE);
+            updateMouseGestureExclusion(true);
         }
+    }
+
+    private void updateMouseGestureExclusion(boolean visible) {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.Q || mouseBar == null) return;
+        if (!visible) {
+            mouseBar.setSystemGestureExclusionRects(java.util.Collections.emptyList());
+            return;
+        }
+        int bw = ui.dp(mouseBar.currentWidthDp());
+        int bh = ui.dp(mouseBar.currentHeightDp());
+        mouseBar.setSystemGestureExclusionRects(java.util.Collections.singletonList(
+                new android.graphics.Rect(0, 0, Math.max(1, bw), Math.max(1, bh))));
     }
 
     void setMuted(boolean value) {

@@ -48,9 +48,9 @@ final class VirtualMouseBar extends FrameLayout {
     static final float COUPLED_OFFSET_X_DP = 14f;
     static final float COUPLED_OFFSET_Y_DP = -2f;
 
-    private static final float EDGE_GLIDE_ZONE_DP = 16f;
-    private static final float EDGE_GLIDE_MIN_TRAVEL_DP = 14f;
-    private static final float EDGE_GLIDE_DP_PER_MS = 0.58f;
+    private static final float EDGE_GLIDE_ZONE_DP = 24f;
+    private static final float EDGE_GLIDE_MIN_TRAVEL_DP = 8f;
+    private static final float EDGE_GLIDE_DP_PER_MS = 0.68f;
 
     // Keep legacy constants mapped to expanded dimensions.
     static final int WIDTH_DP = EXPANDED_WIDTH_DP;
@@ -59,6 +59,7 @@ final class VirtualMouseBar extends FrameLayout {
     interface PositionHost {
         void moveCollapsedBy(float dx, float dy);
         default void onCollapsedDragEnd() {}
+        default void onCoupledDragEnd() {}
         void onStateChanged();
     }
 
@@ -84,6 +85,7 @@ final class VirtualMouseBar extends FrameLayout {
     private boolean expanded;
     private int generation;
     private int activeStationaryButtons;
+    private int activeCoupledDrags;
 
     // Physical bezel edge auto-glide when user's thumb runs out of screen glass while dragging
     private boolean edgeGlideActive;
@@ -263,6 +265,12 @@ final class VirtualMouseBar extends FrameLayout {
 
     boolean isStationaryButtonHold() { return activeStationaryButtons > 0; }
 
+    boolean isActivelyDragging() { return activeCoupledDrags > 0 || activeStationaryButtons > 0; }
+
+    int bodyWidthDp() { return bodyWidthDp; }
+
+    int bodyHeightDp() { return bodyHeightDp; }
+
     int currentWidthDp() { return expanded ? expandedWidthDp : collapsedSizeDp; }
 
     int currentHeightDp() { return expanded ? expandedHeightDp : collapsedSizeDp; }
@@ -374,15 +382,19 @@ final class VirtualMouseBar extends FrameLayout {
         float zonePx = EDGE_GLIDE_ZONE_DP * density;
         float vx = 0f;
         float vy = 0f;
-        if (rx <= zonePx && (rx - downRx) < -minTravelPx * 0.4f) {
-            vx = -Math.min(1f, (zonePx - Math.max(0f, rx)) / zonePx + 0.35f);
-        } else if (rx >= sw - zonePx && (rx - downRx) > minTravelPx * 0.4f) {
-            vx = Math.min(1f, (Math.min(sw, rx) - (sw - zonePx)) / zonePx + 0.35f);
+        if (rx <= zonePx && (rx - downRx) < -minTravelPx * 0.35f) {
+            float depth = Math.max(0f, Math.min(1f, (zonePx - Math.max(0f, rx)) / zonePx));
+            vx = -(0.22f + 0.78f * depth * depth);
+        } else if (rx >= sw - zonePx && (rx - downRx) > minTravelPx * 0.35f) {
+            float depth = Math.max(0f, Math.min(1f, (Math.min(sw, rx) - (sw - zonePx)) / zonePx));
+            vx = (0.22f + 0.78f * depth * depth);
         }
-        if (ry <= zonePx && (ry - downRy) < -minTravelPx * 0.4f) {
-            vy = -Math.min(1f, (zonePx - Math.max(0f, ry)) / zonePx + 0.35f);
-        } else if (ry >= sh - zonePx && (ry - downRy) > minTravelPx * 0.4f) {
-            vy = Math.min(1f, (Math.min(sh, ry) - (sh - zonePx)) / zonePx + 0.35f);
+        if (ry <= zonePx && (ry - downRy) < -minTravelPx * 0.35f) {
+            float depth = Math.max(0f, Math.min(1f, (zonePx - Math.max(0f, ry)) / zonePx));
+            vy = -(0.22f + 0.78f * depth * depth);
+        } else if (ry >= sh - zonePx && (ry - downRy) > minTravelPx * 0.35f) {
+            float depth = Math.max(0f, Math.min(1f, (Math.min(sh, ry) - (sh - zonePx)) / zonePx));
+            vy = (0.22f + 0.78f * depth * depth);
         }
         if (vx == 0f && vy == 0f) {
             stopEdgeGlide();
@@ -428,6 +440,7 @@ final class VirtualMouseBar extends FrameLayout {
                     downRawY = lastRawY = rawY(v, event, 0);
                     lastTimeMs = event.getEventTime();
                     draggingPalm = false;
+                    activeCoupledDrags++;
                     silhouetteView.setPalmActive(true);
                     return true;
                 }
@@ -467,7 +480,9 @@ final class VirtualMouseBar extends FrameLayout {
                     stopEdgeGlide();
                     pointer = -1;
                     draggingPalm = false;
+                    activeCoupledDrags = Math.max(0, activeCoupledDrags - 1);
                     silhouetteView.setPalmActive(false);
+                    if (positionHost != null && !isActivelyDragging()) positionHost.onCoupledDragEnd();
                 }
                 return true;
             }
@@ -523,6 +538,7 @@ final class VirtualMouseBar extends FrameLayout {
                                 return true; // Zero cursor jitter during clicks & double-clicks!
                             }
                             dragUnlocked = true;
+                            activeCoupledDrags++;
                             if (countedStationary) {
                                 countedStationary = false;
                                 activeStationaryButtons = Math.max(0, activeStationaryButtons - 1);
@@ -552,13 +568,18 @@ final class VirtualMouseBar extends FrameLayout {
                         && event.getPointerId(event.getActionIndex()) == pointer)) {
                     stopEdgeGlide();
                     pointer = -1;
+                    boolean wasUnlocked = dragUnlocked;
                     dragUnlocked = false;
+                    if (wasUnlocked) {
+                        activeCoupledDrags = Math.max(0, activeCoupledDrags - 1);
+                    }
                     if (countedStationary) {
                         countedStationary = false;
                         activeStationaryButtons = Math.max(0, activeStationaryButtons - 1);
                     }
                     silhouetteView.setButtonPressed(buttonCode, false);
                     input.virtualButton(buttonCode, false);
+                    if (positionHost != null && !isActivelyDragging()) positionHost.onCoupledDragEnd();
                 }
                 return true;
             }
@@ -594,6 +615,7 @@ final class VirtualMouseBar extends FrameLayout {
                     downRawY = lastRawY = rawY(v, event, 0);
                     lastTimeMs = event.getEventTime();
                     movedGrip = false;
+                    activeCoupledDrags++;
                     silhouetteView.setButtonPressed(RemoteMouseInput.BUTTON_MIDDLE, true);
                     return true;
                 }
@@ -638,6 +660,7 @@ final class VirtualMouseBar extends FrameLayout {
                     boolean tapMiddle = action == MotionEvent.ACTION_UP && !movedGrip;
                     pointer = -1;
                     movedGrip = false;
+                    activeCoupledDrags = Math.max(0, activeCoupledDrags - 1);
                     silhouetteView.setButtonPressed(RemoteMouseInput.BUTTON_MIDDLE, false);
                     silhouetteView.setPalmActive(false);
                     if (tapMiddle) {
@@ -645,6 +668,7 @@ final class VirtualMouseBar extends FrameLayout {
                         input.virtualMiddle(true);
                         input.virtualMiddle(false);
                     }
+                    if (positionHost != null && !isActivelyDragging()) positionHost.onCoupledDragEnd();
                 }
                 return true;
             }
@@ -729,6 +753,7 @@ final class VirtualMouseBar extends FrameLayout {
         stopEdgeGlide();
         generation++;
         activeStationaryButtons = 0;
+        activeCoupledDrags = 0;
         silhouetteView.resetAll();
     }
 
