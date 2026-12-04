@@ -338,28 +338,7 @@ final class NativeSession implements AutoCloseable {
     }
     void surface(Surface value) { execute(() -> { surface = value; if (handle != 0) nSurface(handle, value); }); }
     void pointer(float x, float y, int flag, int wheel) { execute(() -> { if (connected) nPointer(handle, x, y, flag, wheel); }); }
-    private final android.os.Handler clipboardRestoreHandler = new android.os.Handler(android.os.Looper.getMainLooper());
-    private volatile String hostClipboardSnapshot = "";
-    private volatile String lastImeClipboardText = "";
-    private volatile long lastImeClipboardAtMs;
-    private final Runnable restoreClipboardRunnable = () -> {
-        final String snapshot = hostClipboardSnapshot;
-        if (closed || !connected || handle == 0 || snapshot == null || snapshot.isEmpty()) return;
-        byte[] bytes = snapshot.getBytes(StandardCharsets.UTF_8);
-        if (bytes.length > 64 * 1024) return;
-        execute(() -> {
-            if (!closed && connected && handle != 0) {
-                nClipboard(handle, bytes);
-            }
-        });
-    };
-
-    void setHostClipboardSnapshot(String value) {
-        if (value == null) return;
-        long age = android.os.SystemClock.uptimeMillis() - lastImeClipboardAtMs;
-        if (age < 1200L && value.equals(lastImeClipboardText)) return;
-        hostClipboardSnapshot = value;
-    }
+    void setHostClipboardSnapshot(String value) { }
     void pointerRelative(int flag, float dx, float dy, int wheel) {
         execute(() -> {
             if (connected && supportsRelativeMouse) nPointerRelative(handle, flag, dx, dy, wheel);
@@ -382,17 +361,25 @@ final class NativeSession implements AutoCloseable {
         if (normalized <= 0) return;
         execute(() -> { if (connected) nKey(handle, normalized, down); });
     }
-    void chord(int code,int[] modifiers) {
-        if(closed||!connected)return;
-        int[] keys=KeyCatalog.normalizeModifiers(modifiers);
-        int mainKey=KeyCatalog.normalizeVk(code);
-        if(mainKey<=0&&keys.length==0)return;
-        execute(()->{
-            if(!connected)return;
+    void chord(int code, int[] modifiers) {
+        chord(code, modifiers, true);
+    }
+    void chord(int code, int[] addedModifiers, boolean releaseKey) {
+        if (closed || !connected) return;
+        int[] keys = KeyCatalog.normalizeModifiers(addedModifiers);
+        int mainKey = KeyCatalog.normalizeVk(code);
+        if (mainKey <= 0 && keys.length == 0) return;
+        execute(() -> {
+            if (!connected) return;
             boolean pressMain = mainKey > 0;
             for (int m : keys) if (m == mainKey) pressMain = false;
-            try{for(int modifier:keys)nKey(handle,modifier,true);if(pressMain)nKey(handle,mainKey,true);}
-            finally{if(pressMain)nKey(handle,mainKey,false);for(int i=keys.length-1;i>=0;i--)nKey(handle,keys[i],false);}
+            try {
+                for (int modifier : keys) nKey(handle, modifier, true);
+                if (pressMain) nKey(handle, mainKey, true);
+            } finally {
+                if (pressMain && releaseKey) nKey(handle, mainKey, false);
+                for (int i = keys.length - 1; i >= 0; i--) nKey(handle, keys[i], false);
+            }
         });
     }
     boolean textEdit(int deletions, String text) {
@@ -413,17 +400,9 @@ final class NativeSession implements AutoCloseable {
                 break;
             }
         }
-        final boolean asciiOnly = allAscii;
-        final boolean win = "windows".equals(platform) || platform == null || platform.isEmpty();
-        final boolean mac = "macos".equals(platform);
-        final boolean ordinaryDesktop = privacyScreen.desktopAvailable;
-        // On Windows ordinary user desktop, SendInput(KEYEVENTF_UNICODE) synthesizes VK_PACKET,
-        // which Microsoft Pinyin / IMM32 intercepts inside classic Win32 Edit controls (such as
-        // Explorer folder rename, Desktop icon rename, and Save-As dialogs) — swallowing Chinese
-        // characters and misinterpreting ASCII wScan values as scrambled hardware scan codes!
-        // Routing IME commits on ordinary Windows desktop via serialized Clipboard + Ctrl+V
-        // bypasses Microsoft Pinyin completely and works 100% reliably across Explorer rename,
-        // browsers, editors, and chat apps, while Lock Screen / UAC still uses nText / nKey.
+        // Never hijack the remote clipboard or synthesize Ctrl+V during normal keyboard typing:
+        // separate SCTP channels race and cause stale host clipboard contents to be pasted unexpectedly.
+        if (!unicode && !allAscii) return false;
         execute(() -> {
             if (!connected || handle == 0) return;
             for (int i = 0; i < deletions; i++) {
@@ -431,31 +410,9 @@ final class NativeSession implements AutoCloseable {
                 nKey(handle, 8, false);
             }
             if (bytes.length == 0) return;
-            if (win && ordinaryDesktop) {
-                clipboardRestoreHandler.removeCallbacks(restoreClipboardRunnable);
-                lastImeClipboardText = text;
-                lastImeClipboardAtMs = android.os.SystemClock.uptimeMillis();
-                if (nClipboard(handle, bytes)) {
-                    try { Thread.sleep(22); } catch (InterruptedException ignored) { Thread.currentThread().interrupt(); }
-                    if (!closed && connected && handle != 0) {
-                        try {
-                            nKey(handle, KeyCatalog.VK_LCONTROL, true);
-                            nKey(handle, 'V', true);
-                        } finally {
-                            nKey(handle, 'V', false);
-                            nKey(handle, KeyCatalog.VK_LCONTROL, false);
-                        }
-                    }
-                    try { Thread.sleep(10); } catch (InterruptedException ignored) { Thread.currentThread().interrupt(); }
-                    if (hostClipboardSnapshot != null && !hostClipboardSnapshot.isEmpty()) {
-                        clipboardRestoreHandler.postDelayed(restoreClipboardRunnable, 240L);
-                    }
-                    return;
-                }
-            }
-            if (!win && unicode) {
+            if (unicode) {
                 nText(handle, bytes);
-            } else if (asciiOnly) {
+            } else {
                 for (char ch : text.toCharArray()) {
                     int code = KeyMap.ascii(ch);
                     boolean shift = (code & 0x100) != 0;
@@ -463,22 +420,6 @@ final class NativeSession implements AutoCloseable {
                     nKey(handle, code & 255, true);
                     nKey(handle, code & 255, false);
                     if (shift) nKey(handle, KeyCatalog.VK_LSHIFT, false);
-                }
-            } else if (unicode) {
-                nText(handle, bytes);
-            } else {
-                if (nClipboard(handle, bytes)) {
-                    try { Thread.sleep(25); } catch (InterruptedException ignored) { Thread.currentThread().interrupt(); }
-                    if (!closed && connected && handle != 0) {
-                        int mod = mac ? KeyCatalog.VK_LWIN : KeyCatalog.VK_LCONTROL;
-                        try {
-                            nKey(handle, mod, true);
-                            nKey(handle, 'V', true);
-                        } finally {
-                            nKey(handle, 'V', false);
-                            nKey(handle, mod, false);
-                        }
-                    }
                 }
             }
         });

@@ -53,6 +53,7 @@ final class SessionControls extends FrameLayout {
         void mouse();
         default boolean textEdit(int deletions, String value) { return false; }
         void videoSettings(int field, int value);
+        default void retryVideoSettings() { }
         default void setVideoFillScreen(boolean fill) { }
         default void displayResolution(RemoteDisplayResolutions.Mode mode) { }
         void sendFile();
@@ -98,6 +99,10 @@ final class SessionControls extends FrameLayout {
     private boolean gameActive;
 
     void attachGamePad(NativeSession session, RemoteVideoView video) {
+        attachGamePad(session, video, null);
+    }
+
+    void attachGamePad(NativeSession session, RemoteVideoView video, SharedPreferences defaults) {
         gameSession = session;
         gameVideo = video;
     }
@@ -246,7 +251,6 @@ final class SessionControls extends FrameLayout {
         boolean hide = pictureInPicture || keymapEditor != null || keyboard.isOpen();
         edgeDock.setVisibility(hide ? GONE : VISIBLE);
     }
-
     private void styleEdgeDock() {
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(dockCollapsed ? 0xA818181D : 0xC418181D);

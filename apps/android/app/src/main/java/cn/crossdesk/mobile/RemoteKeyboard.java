@@ -252,7 +252,6 @@ final class RemoteKeyboard extends LinearLayout {
         if (computer) return false;
         return !isCompactLandscapeIme() || quickBarExpandedInCompact;
     }
-
     private int foreground() { return dark() ? Color.WHITE : 0xFF202124; }
 
     private TextView smallButton(String label, Runnable action) {
@@ -1084,7 +1083,10 @@ final class RemoteKeyboard extends LinearLayout {
 
     @Override public void onWindowFocusChanged(boolean hasWindowFocus) {
         super.onWindowFocusChanged(hasWindowFocus);
-        if (!hasWindowFocus) releaseLockedModifiers();
+        if (!hasWindowFocus) {
+            stopRepeat();
+            releaseLockedModifiers();
+        }
     }
 
     @Override protected void onDetachedFromWindow() {

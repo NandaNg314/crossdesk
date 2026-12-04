@@ -10,7 +10,8 @@ final class RemoteVideoSettings {
     private static final int UNSET_QUALITY = -1;
     static final String DEFAULT_QUALITY = "defaultVideoQuality";
     static final String DEFAULT_FRAME_RATE = "defaultVideoFrameRate";
-    static final int SAVE_QUALITY = 1, SAVE_FRAME_RATE = 2;
+    static final String DEFAULT_MAX_BITRATE = "videoMaxBitrateBps";
+    static final int SAVE_QUALITY = 1, SAVE_FRAME_RATE = 2, SAVE_PREFERENCE = 4, SAVE_MAX_BITRATE = 8;
 
     static String[] preferences(){return new String[]{L10n.tr("帧率优先"),L10n.tr("画质优先"),L10n.tr("平衡")};}
     static String[] details(){return new String[]{
@@ -47,7 +48,9 @@ final class RemoteVideoSettings {
 
     RemoteVideoSettings(SharedPreferences defaults, int displayLongEdge) {
         this(defaults.getInt("videoPreference", 1), displayLongEdge,
-                defaults.getInt(DEFAULT_QUALITY, UNSET_QUALITY), defaults.getInt(DEFAULT_FRAME_RATE, 30));
+                defaults.getInt(DEFAULT_QUALITY, UNSET_QUALITY),
+                defaults.getInt(DEFAULT_FRAME_RATE, 30),
+                defaults.getInt(DEFAULT_MAX_BITRATE, 0));
         this.defaults = defaults;
     }
     RemoteVideoSettings(int preference){this(preference,1920);}
@@ -75,13 +78,19 @@ final class RemoteVideoSettings {
     }
     void setSupported(boolean value){setSupported(value,false);}
     void setSupported(boolean value, boolean high) {
+        boolean lostHighRate = highFrameRate && !high;
         supported = value;
         highFrameRate = value && high;
-        if (!value) {
-            selection = appliedRequestId < 0 ? initial : applied;
+        if (!value || lostHighRate) {
             outstanding.clear();
             pending = failed = false;
         }
+        if (!pending) selection = confirmedOrDefault();
+    }
+    private Values confirmedOrDefault() {
+        Values value = appliedRequestId < 0 ? initial : applied;
+        return supported && !highFrameRate && value.frameRate > 60
+                ? new Values(value.quality, 60, value.preference, value.maxBitrateBps) : value;
     }
     long begin(Values value) { return begin(value, 0); }
     long begin(Values value, int saveFields) {
@@ -106,8 +115,10 @@ final class RemoteVideoSettings {
             if (defaults != null && saveFields != 0) {
                 SharedPreferences.Editor edit = defaults.edit();
                 if ((saveFields & SAVE_QUALITY) != 0) edit.putInt(DEFAULT_QUALITY, value.quality);
-                if ((saveFields & SAVE_FRAME_RATE) != 0 && value.frameRate <= 60)
+                if ((saveFields & SAVE_FRAME_RATE) != 0)
                     edit.putInt(DEFAULT_FRAME_RATE, value.frameRate);
+                if ((saveFields & SAVE_PREFERENCE) != 0) edit.putInt("videoPreference", value.preference);
+                if ((saveFields & SAVE_MAX_BITRATE) != 0) edit.putInt(DEFAULT_MAX_BITRATE, value.maxBitrateBps);
                 edit.apply();
             }
         }
@@ -115,7 +126,7 @@ final class RemoteVideoSettings {
             pending = false;
             failed = !accepted;
         }
-        if (!pending) selection = appliedRequestId < 0 ? initial : applied;
+        if (!pending) selection = confirmedOrDefault();
     }
     void receive(JSONObject message){
         try{
@@ -135,7 +146,7 @@ final class RemoteVideoSettings {
         if (!pending || expiredId != requestId) return;
         // Still accept a late acknowledgement of the timed-out request.
         outstanding.keySet().removeIf(id -> id != expiredId);
-        selection = appliedRequestId < 0 ? initial : applied;
+        selection = confirmedOrDefault();
         pending = false;
         failed = true;
     }

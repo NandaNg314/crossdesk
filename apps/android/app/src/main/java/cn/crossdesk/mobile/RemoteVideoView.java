@@ -560,7 +560,6 @@ final class RemoteVideoView extends FrameLayout implements SurfaceHolder.Callbac
     private boolean usesRelativeMotion(MotionEvent event) {
         return relative && !isHardwareMouse(event);
     }
-
     private boolean updateAbsoluteCursor(float px, float py, boolean allowEdgePan, boolean fromScreenTouch) {
         if (viewOnly || viewport.width() <= 0 || viewport.height() <= 0) return false;
         if (allowEdgePan && (px != lastX || py != lastY)
@@ -595,7 +594,6 @@ final class RemoteVideoView extends FrameLayout implements SurfaceHolder.Callbac
         }
         return true;
     }
-
     private boolean handleGenericMotion(MotionEvent event) {
         if (viewOnly) return true;
         int action = event.getActionMasked();
