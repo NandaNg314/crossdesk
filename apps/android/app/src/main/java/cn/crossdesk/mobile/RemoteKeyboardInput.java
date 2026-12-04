@@ -54,15 +54,28 @@ final class RemoteKeyboardInput extends EditText {
     RemoteKeyboardInput(Context context, Sender sender) {
         super(context);
         this.sender = sender;
-        setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_NORMAL
-                | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_AUTO_CORRECT
+                | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
         setImeOptions(EditorInfo.IME_FLAG_NO_EXTRACT_UI
                 | EditorInfo.IME_FLAG_NO_FULLSCREEN
-                | EditorInfo.IME_ACTION_SEND);
-        setSingleLine(true);
+                | EditorInfo.IME_ACTION_NONE);
+        setMaxLines(1);
+        setHorizontallyScrolling(true);
         setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
         setTextSize(13.5f);
         setCursorVisible(true);
+        setLongClickable(false);
+        setTextIsSelectable(false);
+        android.view.ActionMode.Callback blockActionMode = new android.view.ActionMode.Callback() {
+            @Override public boolean onCreateActionMode(android.view.ActionMode mode, android.view.Menu menu) { return false; }
+            @Override public boolean onPrepareActionMode(android.view.ActionMode mode, android.view.Menu menu) { return false; }
+            @Override public boolean onActionItemClicked(android.view.ActionMode mode, android.view.MenuItem item) { return false; }
+            @Override public void onDestroyActionMode(android.view.ActionMode mode) { }
+        };
+        setCustomSelectionActionModeCallback(blockActionMode);
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
+            setCustomInsertionActionModeCallback(blockActionMode);
+        }
         setHint(L10n.tr("点击此处唤起输入法，支持中文词组、标点与语音直接上屏…"));
         setImportantForAutofill(IMPORTANT_FOR_AUTOFILL_NO);
         addTextChangedListener(new TextWatcher() {
@@ -70,6 +83,14 @@ final class RemoteKeyboardInput extends EditText {
             public void onTextChanged(CharSequence s, int start, int before, int count) { }
             public void afterTextChanged(Editable value) { schedule(); }
         });
+    }
+
+    @Override public boolean onTextContextMenuItem(int id) {
+        if (id == android.R.id.paste || id == android.R.id.pasteAsPlainText
+                || id == android.R.id.cut || id == android.R.id.copy) {
+            return true;
+        }
+        return super.onTextContextMenuItem(id);
     }
 
     void applyTheme(boolean dark, MobileUi ui) {
@@ -180,11 +201,26 @@ final class RemoteKeyboardInput extends EditText {
 
     @android.annotation.SuppressLint("ClickableViewAccessibility")
     @Override public boolean onTouchEvent(MotionEvent event) {
-        boolean handled = super.onTouchEvent(event);
-        if (event.getActionMasked() == MotionEvent.ACTION_UP) {
-            focusAndShowIme();
+        // Bypass EditText's selection/insertion handle and floating Paste bubble;
+        // always keep the caret at the end so tapping the bar never triggers mid-text diff deletes.
+        int action = event.getActionMasked();
+        if (action == MotionEvent.ACTION_DOWN) {
+            return true;
         }
-        return handled;
+        if (action == MotionEvent.ACTION_UP) {
+            focusAndShowIme();
+            int len = length();
+            if (!composing() && (getSelectionStart() != len || getSelectionEnd() != len)) {
+                setSelection(len);
+            }
+            performClick();
+            return true;
+        }
+        return true;
+    }
+
+    @Override public boolean performClick() {
+        return super.performClick();
     }
 
     private void resetContext() {

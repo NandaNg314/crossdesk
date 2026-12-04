@@ -26,7 +26,17 @@ final class RemotePhysicalKeyboard {
     void setAltCapsAsAltTab(boolean enabled) { altCapsAsAltTab = enabled; }
 
     boolean hasShortcutModifier() { return held.contains(CTRL) || held.contains(ALT) || held.contains(WIN); }
-    boolean isHeld(int code) { return held.contains(code); }
+    boolean isHeld(int code) { return held.contains(canonicalCode(code)); }
+
+    private static int canonicalCode(int code) {
+        return switch (code) {
+            case KeyCatalog.VK_LSHIFT, KeyCatalog.VK_RSHIFT -> SHIFT;
+            case KeyCatalog.VK_LCONTROL, KeyCatalog.VK_RCONTROL -> CTRL;
+            case KeyCatalog.VK_LMENU, KeyCatalog.VK_RMENU -> ALT;
+            case KeyCatalog.VK_RWIN -> WIN;
+            default -> code;
+        };
+    }
 
     boolean down(int device, int key, boolean hardware, int repeatCount, IntPredicate forwardNewPress) {
         long id = identity(device, key);

@@ -1406,15 +1406,16 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         }
         View focus = getCurrentFocus();
         boolean nonSessionEditor = focus instanceof EditText && !(focus instanceof RemoteKeyboardInput);
+        boolean activeRemoteEditor = focus instanceof RemoteKeyboardInput
+                && ((RemoteKeyboardInput) focus).isAcceptingInput();
         if (foreground && resumed && ready && session != null && !session.isClosed()
                 && page.equals("session") && !pictureInPictureUi && !isInPictureInPictureMode()
-                && hasWindowFocus() && !nonSessionEditor) {
+                && hasWindowFocus() && !nonSessionEditor && !activeRemoteEditor) {
             if (event.getAction() == KeyEvent.ACTION_MULTIPLE && event.getCharacters() != null && !event.getCharacters().isEmpty()) {
                 sendText(event.getCharacters());
                 return true;
             }
-            if (event.getAction() == KeyEvent.ACTION_DOWN && event.getUnicodeChar() >= 0x80
-                    && !(focus instanceof RemoteKeyboardInput && ((RemoteKeyboardInput) focus).isAcceptingInput())) {
+            if (event.getAction() == KeyEvent.ACTION_DOWN && event.getUnicodeChar() >= 0x80) {
                 sendText(new String(Character.toChars(event.getUnicodeChar())));
                 return true;
             }
@@ -1431,11 +1432,15 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         boolean shortcut = event.isCtrlPressed() || event.isAltPressed() || event.isMetaPressed() ||
                 (hardware && physicalKeyboard.hasShortcutModifier());
         boolean forwarded = physicalKeyboard.down(deviceId, keyCode, hardware, event.getRepeatCount(), code -> {
-            if (!(focus instanceof EditText)) return true;
+            if (!(focus instanceof EditText)) return hardware || shortcut;
             if (!remoteEditor) return false;
-            return !((RemoteKeyboardInput) focus).isAcceptingInput() || shortcut ||
-                    code == 17 || code == 18 || code == 91 || code == 27 || code == 9 ||
-                    (code >= 33 && code <= 40) || code == 45 || code == 46 || (code >= 112 && code <= 123);
+            RemoteKeyboardInput input = (RemoteKeyboardInput) focus;
+            if (!input.isAcceptingInput()) return true;
+            if (shortcut) return true;
+            if (!hardware && input.hasPendingComposition()) return false;
+            return code == 17 || code == 18 || code == 91 || code == 27 ||
+                    (hardware && (code == 9 || (code >= 33 && code <= 40))) ||
+                    code == 45 || code == 46 || (code >= 112 && code <= 123);
         });
         if (!forwarded) return super.dispatchKeyEvent(event);
         if (remoteEditor && controls != null) controls.resetKeyboardContext();
