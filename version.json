@@ -1,23 +1,23 @@
 {
-  "version": "1.7.8",
-  "releaseDate": "2026-12-02",
-  "patch": "1. 同步上游 v1.7.8（含 Windows HDR 采集与色域映射）\n2. 保留自定义采集帧率 (15-240 fps) 与最大视频码率控制\n3. 切换为个人 Fork 独立更新渠道 (NandaNg314/crossdesk)",
+  "version": "1.7.8-2",
+  "releaseDate": "2026-12-04",
+  "patch": "1. 修复 Android 输入法打字误触发粘贴的问题（移除剪贴板+Ctrl+V 模拟，回归原生文本注入）\n2. 同步上游最新更新（Windows D3D11 防撕裂、HEVC 防卡死、Intel QSV 画质优化、SVT-AV1 高帧率优化）\n3. 新增仅控制端播音、桌面端麦克风透传、隐私屏关显模式、Android 设备专属设置与实体按键替代\n4. 保留自定义高帧率/码率与 UU 远程虚拟鼠标边缘交互体验",
   "downloads": {
     "windows-x64": {
-      "version": "1.7.8",
-      "filename": "crossdesk-win-x64-v1.7.8.exe",
-      "url": "https://github.com/NandaNg314/crossdesk/releases/download/v1.7.8/crossdesk-win-x64-v1.7.8.exe"
+      "version": "1.7.8-2",
+      "filename": "crossdesk-win-x64-v1.7.8-2.exe",
+      "url": "https://github.com/NandaNg314/crossdesk/releases/download/v1.7.8-2/crossdesk-win-x64-v1.7.8-2.exe"
     },
     "windows-x64-portable": {
-      "version": "1.7.8",
-      "filename": "crossdesk-win-x64-portable-v1.7.8.zip",
-      "url": "https://github.com/NandaNg314/crossdesk/releases/tag/v1.7.8"
+      "version": "1.7.8-2",
+      "filename": "crossdesk-win-x64-portable-v1.7.8-2.zip",
+      "url": "https://github.com/NandaNg314/crossdesk/releases/tag/v1.7.8-2"
     },
     "android-arm64": {
-      "version": "1.7.8",
-      "releaseDate": "2026-12-02",
-      "filename": "CrossDesk-Android-v1.7.8-release-signed.apk",
-      "url": "https://github.com/NandaNg314/crossdesk/releases/download/v1.7.8/CrossDesk-Android-v1.7.8-release-signed.apk"
+      "version": "1.7.8-2",
+      "releaseDate": "2026-12-04",
+      "filename": "CrossDesk-Android-v1.7.8-2-release-signed.apk",
+      "url": "https://github.com/NandaNg314/crossdesk/releases/download/v1.7.8-2/CrossDesk-Android-v1.7.8-2-release-signed.apk"
     }
   }
 }
