@@ -439,7 +439,6 @@ final class RemoteKeyboard extends LinearLayout {
             lockedModifiers.clear();
         }
     }
-
     void resetContext() {
         editor.finishInputContext();
     }
@@ -655,6 +654,7 @@ final class RemoteKeyboard extends LinearLayout {
         if (layoutWidth == width && layoutHeight == height) return;
         layoutWidth = width;
         layoutHeight = height;
+        stopRepeat();
         keys.removeAllViews();
 
         boolean showInline = activeTab == TAB_PC_KEYBOARD && width >= ui.dp(620);
@@ -1075,7 +1075,6 @@ final class RemoteKeyboard extends LinearLayout {
         }
         return line;
     }
-
     @Override protected void onMeasure(int widthSpec, int heightSpec) {
         renderKeysIfNeeded(MeasureSpec.getSize(widthSpec));
         super.onMeasure(widthSpec, heightSpec);

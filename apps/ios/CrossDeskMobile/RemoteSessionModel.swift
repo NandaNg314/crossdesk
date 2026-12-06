@@ -95,6 +95,21 @@ enum VideoAdaptationPolicy: String, CaseIterable, Identifiable, Codable {
 struct MobileSessionPreferences: Codable {
     var mouseControlMode = MouseControlMode.relative
     var virtualMouseVisible = true
+    // Older device profiles omit this key and use the default docked buttons.
+    private var storedMouseBarFollowsPointer: Bool?
+    var mouseBarFollowsPointer: Bool {
+        get { storedMouseBarFollowsPointer ?? false }
+        set { storedMouseBarFollowsPointer = newValue }
+    }
+    // Profiles saved before this option used the global landscape lock.
+    private static var legacyAutoRotate: Bool {
+        !UserDefaults.standard.bool(forKey: "crossdesk.mobile.auto-landscape")
+    }
+    private var storedAutoRotate: Bool?
+    var autoRotate: Bool {
+        get { storedAutoRotate ?? Self.legacyAutoRotate }
+        set { storedAutoRotate = newValue }
+    }
     var fixedPicture = false
     var gameMode = false
     var nativeTouch = false
@@ -107,6 +122,8 @@ struct MobileSessionPreferences: Codable {
         let rate = defaults.integer(forKey: "crossdesk.mobile.video-frame-rate")
         return Self(mouseControlMode: .saved,
                     virtualMouseVisible: defaults.object(forKey: "crossdesk.mobile.virtual-mouse-visible") as? Bool ?? true,
+                    storedMouseBarFollowsPointer: defaults.object(forKey: "crossdesk.mobile.mouse-bar-follows-pointer") as? Bool,
+                    storedAutoRotate: defaults.object(forKey: "crossdesk.mobile.auto-rotate") as? Bool ?? legacyAutoRotate,
                     fixedPicture: defaults.bool(forKey: "crossdesk.mobile.fixed-picture"),
                     gameMode: defaults.bool(forKey: "crossdesk.mobile.game-mode"),
                     nativeTouch: defaults.bool(forKey: "crossdesk.mobile.native-touch"),
@@ -120,6 +137,8 @@ struct MobileSessionPreferences: Codable {
         mouseControlMode.save()
         videoAdaptationPolicy.save()
         defaults.set(virtualMouseVisible, forKey: "crossdesk.mobile.virtual-mouse-visible")
+        defaults.set(mouseBarFollowsPointer, forKey: "crossdesk.mobile.mouse-bar-follows-pointer")
+        defaults.set(autoRotate, forKey: "crossdesk.mobile.auto-rotate")
         defaults.set(fixedPicture, forKey: "crossdesk.mobile.fixed-picture")
         defaults.set(gameMode, forKey: "crossdesk.mobile.game-mode")
         defaults.set(nativeTouch, forKey: "crossdesk.mobile.native-touch")
@@ -364,8 +383,12 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         } else {
             value.saveGlobal()
         }
-        if key == activeProfileKey { preferences = value }
-        else { objectWillChange.send() }
+        if key == activeProfileKey {
+            if sessionVisible && value.autoRotate != preferences.autoRotate {
+                AppOrientation.setSessionAutoRotate(value.autoRotate)
+            }
+            preferences = value
+        } else { objectWillChange.send() }
     }
 
     func removeDevicePreferences(for key: String) {
@@ -381,9 +404,6 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     var recommendedVideoQuality: Int {
         let size = UIScreen.main.nativeBounds.size
         return RemoteVideoSettings.recommendation(longEdge: max(size.width, size.height))
-    }
-    @Published var autoLandscape = UserDefaults.standard.object(forKey: AppOrientation.autoLandscapeKey) as? Bool ?? false {
-        didSet { UserDefaults.standard.set(autoLandscape, forKey: AppOrientation.autoLandscapeKey) }
     }
     @Published private(set) var videoSettings = RemoteVideoSettingsState()
     @Published private(set) var displayResolutions = RemoteDisplayResolutionState()
@@ -422,10 +442,14 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     @Published private(set) var displays: [String] = [NSLocalizedString("显示器 1", comment: "")]
     @Published private(set) var displaySizes: [CGSize] = []
     @Published var selectedDisplay = 0
+    @Published var viewOnly = false {
+        didSet { bridge.viewOnly = viewOnly }
+    }
     @Published var audioEnabled = true
     @Published private(set) var clipboardStatus = ""
     @Published private(set) var keyboardInputStatus = ""
-    var nativeTouchEnabled: Bool { supportsNativeTouch && preferences.nativeTouch }
+    var nativeTouchEnabled: Bool { !viewOnly && supportsNativeTouch && preferences.nativeTouch }
+    @Published private(set) var supportsNativePen = false
     @Published private(set) var supportsNativeTouch = false
     @Published private(set) var supportsRelativeMouse = false
     @Published private(set) var supportsTextInput = false
@@ -485,12 +509,6 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     private var videoRecoveryTask: Task<Void, Never>?
     private var videoSettingsTimeoutTask: Task<Void, Never>?
     private var displayResolutionTimeoutTask: Task<Void, Never>?
-    private var clipboardRestoreTask: Task<Void, Never>?
-    private var hostClipboardSnapshot = ""
-    private var lastImeClipboardText = ""
-    private var lastImeClipboardAt: ContinuousClock.Instant?
-    private static let savedVideoQualityKey = "crossdesk.videoQuality"
-    private static let savedVideoFrameRateKey = "crossdesk.videoFrameRate"
     private var pendingPresenceRemoteID: String?
     private var presenceProbeGeneration: UInt64 = 0
     @Published private(set) var signalConnected = false
@@ -751,6 +769,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         networkStatistics = RemoteNetworkStatistics()
         resetRemoteHostInfo()
         cancelVideoRecovery()
+        viewOnly = false
         let key = profileKey(for: identifier)
         let device = devicePreferences(for: key)
         activeProfileKey = device == nil ? nil : key
@@ -908,6 +927,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         remoteAppVersion = ""
         remotePlatform = .unknown
         supportsNativeTouch = false
+        supportsNativePen = false
         supportsRelativeMouse = false
         supportsTextInput = false
         keyboardInputStatus = ""
@@ -1283,7 +1303,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     }
 
     func updateDisplayResolution(_ resolution: RemoteDisplayResolution, displayID: Int, displayKey: String) {
-        guard hasNetworkConsent, isConnected, selectedDisplay == displayID,
+        guard hasNetworkConsent, isConnected, !viewOnly, selectedDisplay == displayID,
               let display = displayResolutions.display(displayID), display.display_key == displayKey else { return }
         if !displayResolutions.pending, display.current == resolution, display.modes.contains(resolution) {
             RemoteDisplayResolutionStore.remember(display.preference, key: resolutionPreferenceKey)
@@ -1327,9 +1347,6 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         privacyClock = ProcessInfo.processInfo.systemUptime
         videoSettingsTimeoutTask?.cancel()
         videoSettingsTimeoutTask = nil
-        let defaults = UserDefaults.standard
-        let savedQuality = defaults.object(forKey: Self.savedVideoQualityKey) as? Int ?? 2
-        let savedFrameRate = defaults.object(forKey: Self.savedVideoFrameRateKey) as? Int ?? 60
         videoSettings = RemoteVideoSettingsState(
             preference: preferences.videoAdaptationPolicy.bridgeValue.rawValue, recommended: recommendedVideoQuality,
             savedQuality: preferences.savedVideoQuality, savedRate: preferences.savedVideoRate)
@@ -1355,17 +1372,6 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         if !videoSettings.pending {
             videoSettingsTimeoutTask?.cancel()
             videoSettingsTimeoutTask = nil
-            if !videoSettings.failed {
-                let applied = videoSettings.applied
-                let defaults = UserDefaults.standard
-                defaults.set(applied.quality, forKey: Self.savedVideoQualityKey)
-                defaults.set(applied.frameRate, forKey: Self.savedVideoFrameRateKey)
-                if let matched = VideoAdaptationPolicy.allCases.first(where: {
-                    $0.bridgeValue.rawValue == applied.preference
-                }), videoAdaptationPolicy != matched {
-                    videoAdaptationPolicy = matched
-                }
-            }
         }
     }
 
@@ -1386,7 +1392,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     }
 
     func sendClipboard() {
-        guard hasNetworkConsent, isConnected else { return }
+        guard hasNetworkConsent, isConnected, !viewOnly else { return }
         guard let text = UIPasteboard.general.string, !text.isEmpty else {
             clipboardStatus = NSLocalizedString("剪贴板中没有文本", comment: "")
             return
@@ -1400,7 +1406,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     }
 
     func sendFile(_ url: URL) {
-        guard hasNetworkConsent, isConnected else { return }
+        guard hasNetworkConsent, isConnected, !viewOnly else { return }
         transferStatus = String(format: NSLocalizedString("正在发送 %1$@", comment: ""), String(describing: url.lastPathComponent))
         transferProgress = 0
         bridge.sendFile(at: url)
@@ -1421,7 +1427,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     func dismissPrivacyWarning() { visiblePrivacyWarning = "" }
     func togglePrivacyScreen() { sendPrivacyScreen(lock: false) }
     private func sendPrivacyScreen(lock: Bool) {
-        guard hasNetworkConsent, isConnected else { return }
+        guard hasNetworkConsent, isConnected, !viewOnly else { return }
         privacyClock = ProcessInfo.processInfo.systemUptime
         let enable = !privacyScreen.active
         guard let request = privacyScreen.begin(at: privacyClock, lock: lock) else { return }
@@ -1439,7 +1445,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     }
 
     func sendSecureAttention() {
-        guard hasNetworkConsent, isConnected, remotePlatform == .windows else { return }
+        guard hasNetworkConsent, isConnected, !viewOnly, remotePlatform == .windows else { return }
         guard remoteServiceAvailable else {
             controlStatus = NSLocalizedString("Ctrl+Alt+Del 需要远端启用 Windows 系统服务", comment: "")
             return
@@ -1456,7 +1462,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     /// Validate the full edit before deleting anything at the remote caret.
     /// Corrections and dictation revisions share the ordered keyboard stream.
     func sendSystemTextEdit(deleting count: Int, inserting text: String) -> Bool {
-        guard hasNetworkConsent, isConnected else { return false }
+        guard hasNetworkConsent, isConnected, !viewOnly else { return false }
         guard (0...16 * 1024).contains(count), text.utf8.count <= 16 * 1024, !text.unicodeScalars.contains(where: { $0.value == 0 }) else {
             keyboardInputStatus = NSLocalizedString("单次输入最多 16 KiB，且不能包含空字符", comment: "")
             return false
@@ -1470,25 +1476,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         }
         for _ in 0..<count { sendKeyStroke(0x08) }
         if !text.isEmpty {
-            let ordinaryWindowsDesktop =
-                (remotePlatform == .windows || remotePlatform == .unknown) &&
-                privacyScreen.desktopAvailable
-            if ordinaryWindowsDesktop && !isASCII {
-                clipboardRestoreTask?.cancel()
-                lastImeClipboardText = text
-                lastImeClipboardAt = presenceClock.now
-                bridge.sendClipboardText(text)
-                let snapshot = hostClipboardSnapshot
-                clipboardRestoreTask = Task { @MainActor [weak self] in
-                    try? await Task.sleep(for: .milliseconds(25))
-                    guard let self, !Task.isCancelled, self.hasNetworkConsent, self.isConnected else { return }
-                    self.bridge.sendKeyChord(0x56, modifiers: [NSNumber(value: 17)])
-                    guard !snapshot.isEmpty else { return }
-                    try? await Task.sleep(for: .milliseconds(240))
-                    guard !Task.isCancelled, self.hasNetworkConsent, self.isConnected else { return }
-                    self.bridge.sendClipboardText(snapshot)
-                }
-            } else if supportsTextInput {
+            if supportsTextInput {
                 bridge.sendCommittedText(text)
             } else {
                 bridge.sendText(text.replacingOccurrences(of: "\r\n", with: "\n")
@@ -1504,7 +1492,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     }
 
     func sendKeyChord(_ keyCode: UInt, modifiers: [UInt]) {
-        guard hasNetworkConsent, isConnected, !privacyScreen.unlockNotice else { return }
+        guard hasNetworkConsent, isConnected, !viewOnly, !privacyScreen.unlockNotice else { return }
         bridge.sendKeyChord(keyCode, modifiers: RemoteShortcut.modifierKeys.filter(modifiers.contains).map { NSNumber(value: $0) })
     }
 
@@ -1515,7 +1503,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     func clearKeyboardInputStatus() { keyboardInputStatus = "" }
 
     func sendShortcut(_ item: RemoteShortcut) {
-        guard hasNetworkConsent, isConnected, !privacyScreen.unlockNotice,
+        guard hasNetworkConsent, isConnected, !viewOnly, !privacyScreen.unlockNotice,
               item.platform == remotePlatform.rawValue else { return }
         keyboardInputStatus = ""
         if item.service {
@@ -1527,7 +1515,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     }
 
     func sendKeyState(_ keyCode: UInt, isDown: Bool) {
-        guard hasNetworkConsent, isConnected else { return }
+        guard hasNetworkConsent, isConnected, !viewOnly else { return }
         bridge.sendWindowsKeyCode(keyCode, isDown: isDown)
     }
 
@@ -1601,7 +1589,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
             recordSuccessfulConnectionIfNeeded()
             audioPlayer.setEnabled(audioEnabled)
             bridge.setAudioEnabled(audioEnabled)
-            AppOrientation.beginSession(autoLandscape: autoLandscape)
+            AppOrientation.setSessionAutoRotate(preferences.autoRotate)
         case 2: connectionStatus = NSLocalizedString("正在收集 ICE 候选", comment: "")
         case 3: finishConnection(withError: NSLocalizedString("网络连接已中断，请重新连接。", comment: ""))
         case 4:
@@ -1749,7 +1737,9 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
                    displayNames remoteDisplayNames: [String],
                    displaySizes remoteDisplaySizes: [NSValue],
                    supportsVideoSettings: Bool, supportsHighFrameRate: Bool,
-                   supportsTextInput: Bool, supportsRelativeMouse: Bool, supportsNativeTouch: Bool) {
+                   supportsTextInput: Bool, supportsRelativeMouse: Bool, supportsNativeTouch: Bool,
+                   supportsNativePen: Bool) {
+        self.supportsNativePen = supportsNativePen
         self.supportsNativeTouch = supportsNativeTouch
         self.supportsRelativeMouse = supportsRelativeMouse
         self.supportsTextInput = supportsTextInput
@@ -1820,13 +1810,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     }
 
     func rtcBridge(_ bridge: CrossDeskRTCBridge, didReceiveClipboardText text: String) {
-        guard hasNetworkConsent, isConnected else { return }
-        if let at = lastImeClipboardAt,
-           presenceClock.now - at < .milliseconds(1200),
-           text == lastImeClipboardText {
-            return
-        }
-        hostClipboardSnapshot = text
+        guard hasNetworkConsent, isConnected, !viewOnly else { return }
         UIPasteboard.general.string = text
         clipboardStatus = NSLocalizedString("已接收远端剪贴板", comment: "")
     }

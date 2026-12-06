@@ -20,6 +20,10 @@ export struct MobileIcon {
   private paths(): string[] {
     switch (this.name) {
       case 'cursor': return ['M1 1L1 13L5 10L9 17L12 15L8 9L15 9Z'];
+      case 'monitor_eye': return [
+        'M4 2H20Q23 2 23 5V15Q23 18 20 18H13V20H16A1 1 0 0 1 16 22H8A1 1 0 0 1 8 20H11V18H4Q1 18 1 15V5Q1 2 4 2Z M4 4Q3 4 3 5V15Q3 16 4 16H20Q21 16 21 15V5Q21 4 20 4Z',
+        'M5 10Q12 2 19 10Q12 18 5 10Z M14.3 10a2.3 2.3 0 1 0-4.6 0a2.3 2.3 0 1 0 4.6 0Z M13 10a1 1 0 1 1-2 0a1 1 0 1 1 2 0Z'
+      ];
       // The 1 vp inset puts the tip on the virtual mouse target after positioning.
       case 'virtual_cursor': return ['M1 1L2 17L6 13L10 20L13 18L9 11L16 11Z'];
       case 'folder': return ["M2 19V5h7l3 3h10v11z"];
@@ -27,6 +31,7 @@ export struct MobileIcon {
       case 'keyboard': return ["M5.0 5.0H19.0Q22.0 5.0 22.0 8.0V16.0Q22.0 19.0 19.0 19.0H5.0Q2.0 19.0 2.0 16.0V8.0Q2.0 5.0 5.0 5.0Z", "M6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 12h.01M10 12h.01M14 12h.01M18 12h.01M7 16h10"];
       case 'envelope': return ["M4.0 5.0H20.0Q22.0 5.0 22.0 7.0V17.0Q22.0 19.0 20.0 19.0H4.0Q2.0 19.0 2.0 17.0V7.0Q2.0 5.0 4.0 5.0Z", "M3 6l9 7 9-7"];
       case 'settings': return ["M9.807,4.828L10.264,2.152L13.736,2.152L14.193,4.828L15.521,5.378L17.736,3.808L20.192,6.264L18.622,8.479L19.172,9.807L21.848,10.264L21.848,13.736L19.172,14.193L18.622,15.521L20.192,17.736L17.736,20.192L15.521,18.622L14.193,19.172L13.736,21.848L10.264,21.848L9.807,19.172L8.479,18.622L6.264,20.192L3.808,17.736L5.378,15.521L4.828,14.193L2.152,13.736L2.152,10.264L4.828,9.807L5.378,8.479L3.808,6.264L6.264,3.808L8.479,5.378Z", "M8.8 12.0a3.2 3.2 0 1 0 6.4 0a3.2 3.2 0 1 0 -6.4 0"];
+      case 'rotate': return ['M9.5 5h5q1.5 0 1.5 1.5v11q0 1.5-1.5 1.5h-5Q8 19 8 17.5v-11Q8 5 9.5 5Z', 'M10 2a10 10 0 0 0-7 14l-1-4m1 4 3-3M14 22a10 10 0 0 0 7-14l1 4m-1-4-3 3'];
       case 'refresh': return ["M19.5 8A8 8 0 1 0 20 15M20 3v6h-6"];
       case 'chart': return ["M3 3v18h19M7 17v-4M12 17V8M18 17V4"];
       case 'arrow': return ["M4 12h16M14 6l6 6-6 6"];
@@ -59,6 +64,10 @@ export struct MobileIcon {
     ctx.strokeStyle = this.color; ctx.fillStyle = this.color; ctx.lineWidth = 1.7; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
     this.paths().forEach((data: string) => {
       const path = new Path2D(data, LengthMetricsUnit.PX);
+      if (this.name === 'monitor_eye') {
+        ctx.fill(path);
+        return;
+      }
       if (this.name === 'cursor' || this.name === 'virtual_cursor') {
         ctx.fillStyle = '#FFFFFF';
         ctx.lineWidth = this.name === 'virtual_cursor' ? 1 : 1.5;

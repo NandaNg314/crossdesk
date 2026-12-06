@@ -123,6 +123,10 @@ final class MobileUi {
                 case "chevron_right": path(c,9,5,16,12,9,19);break;
                 case "chevron_up": path(c,5,15,12,8,19,15);break;
                 case "chevron_down": path(c,5,9,12,16,19,9);break;
+                case "rotate":
+                    c.drawRoundRect(8,5,16,19,1.5f,1.5f,paint);
+                    c.drawArc(2,2,22,22,155,105,false,paint);path(c,2,12,3,16,6,13);
+                    c.drawArc(2,2,22,22,335,105,false,paint);path(c,18,11,21,8,22,12);break;
                 case "refresh":c.drawArc(4,4,20,20,35,310,false,paint);path(c,20,3,20,9,14,9);break;
                 case "close":path(c,6,6,18,18);path(c,18,6,6,18);break;
                 case "plus":path(c,12,5,12,19);path(c,5,12,19,12);break;
@@ -145,8 +149,6 @@ final class MobileUi {
                     c.drawRoundRect(3,13.5f,10.5f,21,2,2,paint);c.drawRoundRect(13.5f,13.5f,21,21,2,2,paint);break;
                 case "exit":
                     path(c,14,4,6,4,6,20,14,20);path(c,10,12,21,12);path(c,17,8,21,12,17,16);break;
-                case "rotate":
-                    c.drawRoundRect(5,7,17,21,2,2,paint);c.drawArc(9,2,22,15,-95,155,false,paint);path(c,19,11,21,14,17,14);break;
                 case "keymap":
                     c.drawCircle(12,12,8.5f,paint);path(c,12,3.5f,12,7.5f);path(c,12,16.5f,12,20.5f);path(c,3.5f,12,7.5f,12);path(c,16.5f,12,20.5f,12);c.drawCircle(12,12,2,paint);break;
                 case "edit":
@@ -157,6 +159,22 @@ final class MobileUi {
                     c.drawRoundRect(8,8,20,21,2,2,paint);path(c,16,8,16,4,4,4,4,17,8,17);break;
                 case "scroll_wheel":
                     c.drawRoundRect(7,2,17,22,5,5,paint);path(c,10,7,12,5,14,7);path(c,10,17,12,19,14,17);c.drawLine(10,12,14,12,paint);break;
+                case "monitor_eye":
+                    paint.setStrokeWidth(2);
+                    c.drawRoundRect(2,3,22,17,2,2,paint);
+                    path(c,12,17,12,21);
+                    path(c,8,21,16,21);
+                    Path eye = new Path();
+                    eye.setFillType(Path.FillType.EVEN_ODD);
+                    eye.moveTo(5,10);
+                    eye.quadTo(12,2,19,10);
+                    eye.quadTo(12,18,5,10);
+                    eye.close();
+                    eye.addCircle(12,10,2.3f,Path.Direction.CCW);
+                    eye.addCircle(12,10,1,Path.Direction.CW);
+                    paint.setStyle(Paint.Style.FILL);
+                    c.drawPath(eye,paint);
+                    break;
                 case "sliders":
                     for(int y=6;y<=18;y+=6){c.drawLine(3,y,21,y,paint);c.drawCircle(y==12?15:8,y,2,paint);}break;
                 case "audio":path(c,3,9,7,9,12,4,12,20,7,15,3,15,3,9);c.drawArc(10,5,21,19,-65,130,false,paint);break;

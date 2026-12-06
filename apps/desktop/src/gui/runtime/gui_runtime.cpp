@@ -17,9 +17,11 @@
 #include "localization.h"
 #include "rd_log.h"
 #ifdef _WIN32
+#include "platform/windows/executable_path.h"
 #include "platform/windows/input/windows_input_injector.h"
 #include "platform/windows/service/autostart_control.h"
 #include "service_host.h"
+#include "unattended_config.h"
 #endif
 #if defined(__linux__) && !defined(__OHOS__)
 #include "platform/linux/headless/headless_console.h"
@@ -40,6 +42,7 @@ GuiRuntime::GuiRuntime()
           [this](const std::string& id) {
 #ifdef _WIN32
             ScopedUserDesktopInputThread input_thread;
+            locked_mouse_motion_.erase(id);
 #endif
             const bool keys_released =
                 keyboard_.ReleaseRemotePressedKeys(id, "input_queue_reset");
@@ -119,7 +122,8 @@ void GuiRuntime::SendRemoteInput(RemoteAction action, float wheel_delta) {
       MacosModifierSwap::kSupported && !mouse && config_center_ &&
       config_center_->IsSwapMacosCtrlCmd();
   for (const auto& [id, props] : remote_sessions_) {
-    if ((!group && id != target_id) || !available(props)) continue;
+    if ((!group && id != target_id) || !available(props) || props->view_only_) continue;
+    if (mouse && action.m.relative && !props->relative_mouse_supported_) continue;
     if (wheel) {
       const int steps = props->scroll_.Consume(action.m.flag == MouseFlag::wheel_vertical,
           wheel_delta, config_center_->GetWheelSensitivityPercent(props->device_preference_key_));
@@ -158,8 +162,9 @@ void GuiRuntime::SendRemoteInput(RemoteAction action, float wheel_delta) {
       props->cursor_presentation_.NoteInput(SDL_GetTicks());
     }
     // Keep Shift transitions, clicks and wheel gestures in the same reliable
-    // order. The receiver dispatches input by action type. Hover stays lossy.
-    const int result = mouse_move
+    // order. Relative deltas are additive, so keep them ordered with button
+    // edges as well. Only absolute hover can be superseded by a later move.
+    const int result = mouse_move && !action.m.relative
         ? MiniRtcSendDataFrame(props->peer_, payload.data(), payload.size(),
                         props->data_label_.c_str())
         : MiniRtcSendReliableDataFrame(
@@ -169,27 +174,33 @@ void GuiRuntime::SendRemoteInput(RemoteAction action, float wheel_delta) {
   }
 }
 
-bool GuiRuntime::PrepareSharedGuiIdentity(bool import_existing,
-                                         std::string* error_out) {
-  if (error_out) error_out->clear();
 #ifdef _WIN32
-  if (!SupportsServiceAutostart() || shared_identity_) return true;
-  if (!import_existing && settings_.Save() != 0) {
-    if (error_out) *error_out = "Cannot save local settings";
+bool GuiRuntime::SetGuiAutostart(bool enabled, std::string& error) {
+  if (!enabled || shared_identity_ || !SupportsServiceAutostart())
+    return config_center_->SetAutostart(enabled, error) == 0;
+  if (settings_.Save() != 0) {
+    error = "Cannot save local settings";
     return false;
   }
-  if (peer_) {
-    CloseConnectionPeer();
-    WaitForSessionCleanup();
-  }
-  std::string error;
-  if (!import_existing && !SharedHostIdentity::Prepare(
-      path_manager_->GetCachePath(), path_manager_->GetConfigPath() / "trusted-devices",
-      config_center_->ExportSharedHostConfig(), error)) {
-    LOG_ERROR("Cannot prepare persistent host: {}", error);
-    if (error_out) *error_out = error;
-    return false;
-  }
+
+  std::unique_ptr<SharedHostIdentity> identity;
+  const auto attach = [&](std::string& reason) {
+    if (peer_) {
+      CloseConnectionPeer();
+      WaitForSessionCleanup();
+    }
+    bool retryable = false;
+    identity = SharedHostIdentity::AttachGui(path_manager_->GetCachePath(),
+        path_manager_->GetConfigPath() / "trusted-devices", false, reason, retryable);
+    return identity != nullptr;
+  };
+  if (config_center_->SetAutostart(true, error, attach) != 0) return false;
+  shared_identity_ = std::move(identity);
+  managed_host_frontend_ = true;
+  return true;
+}
+
+bool GuiRuntime::AttachExistingGuiIdentity(std::string& error) {
   const auto cache = path_manager_->GetCachePath();
   const auto trusted = path_manager_->GetConfigPath() / "trusted-devices";
   std::unique_ptr<SharedHostIdentity> identity;
@@ -197,34 +208,47 @@ bool GuiRuntime::PrepareSharedGuiIdentity(bool import_existing,
   for (unsigned attempt = 0;; ++attempt) {
     bool retryable = false;
     if (!identity) {
-      identity = SharedHostIdentity::AttachGui(cache, trusted, import_existing,
+      identity = SharedHostIdentity::AttachGui(cache, trusted, true,
                                               error, retryable);
     }
     if (identity) {
-      if (!import_existing ||
-          config_center_->ApplySharedHostConfig(identity->HostConfig(), &retryable, true) == 0) {
+      if (config_center_->ApplySharedHostConfig(identity->HostConfig(), &retryable, true) == 0) {
         break;
       }
       error = retryable ? "Cannot save shared host configuration"
                         : "Invalid shared host configuration";
     }
-    if (!retryable || !import_existing || attempt == max_retries) {
+    if (!retryable || attempt == max_retries) {
       LOG_ERROR("Cannot load the machine identity: {}", error);
-      if (error_out) *error_out = error;
       return false;
     }
     // Keep the GUI attached while retrying a config save. A process restart
     // would lose both the claim and the retry budget.
     std::this_thread::sleep_for(std::chrono::milliseconds(250u << attempt));
   }
+  // An older failed first enable may have left only the snapshot. Always
+  // import its credentials and restrictions before allowing a local peer.
+  // A successfully configured machine keeps its host even after a disable.
+  std::optional<bool> preference;
+  std::optional<DWORD> version;
+  const bool incomplete_setup = QueryUnattendedPreference(preference) &&
+      QuerySharedIdentityVersion(version) && preference != true &&
+      (!preference.has_value() || !version.has_value());
+  if (incomplete_setup) {
+    const auto service = platform::SiblingExecutablePath(L"crossdesk_service.exe");
+    if (QueryCrossDeskServiceRegistration(service.wstring()) != ServiceRegistrationState::current ||
+        !StartAndWaitForCrossDeskService()) {
+      LOG_WARN("Incomplete unattended setup; using the standalone peer with the imported profile");
+      return true;  // Release the GUI owner before opening the standalone peer.
+    }
+  } else {
+    StartCrossDeskService();
+  }
   shared_identity_ = std::move(identity);
   managed_host_frontend_ = true;
-  StartCrossDeskService();
-#else
-  (void)import_existing;
-#endif
   return true;
 }
+#endif
 
 bool GuiRuntime::PublishSharedIdentity(bool include_config) {
 #ifdef _WIN32
@@ -519,7 +543,8 @@ void GuiRuntime::HandleRecentConnections() {
       if (props->history_store_ && props->history_store_->SaveToThumbnail(
               nullptr, 0, 0, record_id, host_name,
               props->remember_password_ ? props->remote_password_ : "",
-              platform, direct ? &target : nullptr, props->history_generation_) == 0)
+              platform, direct ? &target : nullptr, props->history_generation_,
+              props->history_password_revision_) == 0)
         reload_recent_connections_ = true;
       else
         LOG_ERROR("Failed to save recent connection");

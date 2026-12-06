@@ -136,14 +136,15 @@ bool WaitUntil(DWORD timeout_ms, Predicate predicate) {
 // failure only costs a stale device node after uninstall.
 void MarkUsbmmiddDriverInstalledByCrossDesk() {
   HKEY key = nullptr;
-  const LONG open = RegCreateKeyExW(HKEY_LOCAL_MACHINE, kUsbmmiddInstallMarkerKey,
-                                    0, nullptr, 0, KEY_SET_VALUE, nullptr, &key,
-                                    nullptr);
+  const LONG open = RegCreateKeyExW(
+      HKEY_LOCAL_MACHINE, kUsbmmiddInstallMarkerKey, 0, nullptr, 0,
+      KEY_SET_VALUE | KEY_WOW64_64KEY, nullptr, &key, nullptr);
   if (open != ERROR_SUCCESS) {
     LOG_WARN("usbmmidd: failed to record the driver install marker, error={}",
              open);
     return;
   }
+  // A fresh install can replace a pending removal (2) in the uninstaller's view.
   const DWORD value = 1;
   const LONG set = RegSetValueExW(key, kUsbmmiddInstallMarkerValue, 0, REG_DWORD,
                                   reinterpret_cast<const BYTE*>(&value),
@@ -461,10 +462,15 @@ UsbmmiddPackage LocateUsbmmiddPackage() {
   UsbmmiddPackage package;
   const std::filesystem::path base = CurrentExecutableDirectory();
   if (base.empty()) return package;
+  // A 32-bit CrossDesk process can run on a 64-bit Windows installation.
+  SYSTEM_INFO system{};
+  GetNativeSystemInfo(&system);
+  const auto installer_name = system.wProcessorArchitecture == PROCESSOR_ARCHITECTURE_INTEL
+                                  ? L"deviceinstaller.exe" : L"deviceinstaller64.exe";
   std::error_code ignored;
   for (const wchar_t* relative : kUsbmmiddPackageDirectories) {
     const std::filesystem::path directory = base / relative;
-    const std::filesystem::path installer = directory / kUsbmmiddInstallerName;
+    const std::filesystem::path installer = directory / installer_name;
     if (!std::filesystem::is_regular_file(installer, ignored)) continue;
     package.directory = directory;
     package.installer = installer;

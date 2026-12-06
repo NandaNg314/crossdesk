@@ -51,6 +51,9 @@ final class SessionControls extends FrameLayout {
         void text(String value);
         void mute();
         void mouse();
+        default void virtualMouse() { }
+        default boolean autoRotate() { return true; }
+        default void setAutoRotate(boolean enabled) { }
         default boolean textEdit(int deletions, String value) { return false; }
         void videoSettings(int field, int value);
         default void retryVideoSettings() { }
@@ -59,6 +62,7 @@ final class SessionControls extends FrameLayout {
         void sendFile();
         void saveFile();
         void secureAttention();
+        default void releasePhysicalKeys() { }
         default void togglePrivacy() { }
     }
 
@@ -110,6 +114,11 @@ final class SessionControls extends FrameLayout {
     void refreshTouchCapability() {
         if (gameVideo != null) positionMouse();
     }
+
+    boolean menuOpen() { return drawerOpen || keymapEditor != null; }
+    boolean acceptsTouchpadScroll() { return !drawerOpen && keymapEditor == null && waiting.getVisibility() == GONE; }
+    boolean acceptsRemappedMouseButton() { return acceptsTouchpadScroll() && !keyboard.isOpen(); }
+    void dismissPanelOnBack() { handleBack(); }
 
     void videoBottomChanged(int bottom) {}
 
@@ -238,7 +247,6 @@ final class SessionControls extends FrameLayout {
         attachDockDragAndTap(item, action);
         return item;
     }
-
     private void toggleDockCollapsed() {
         dockCollapsed = !dockCollapsed;
         dockPrefs.edit().putBoolean("dockCollapsed", dockCollapsed).apply();

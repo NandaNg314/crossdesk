@@ -16,9 +16,11 @@
 #include "updater/update_platform.h"
 #endif
 
+#include <chrono>
 #include <cstdlib>
 #include <filesystem>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace crossdesk {
@@ -28,7 +30,9 @@ namespace {
 void LogHttpError(const httplib::Result& result) {
   LOG_WARN("Failed to fetch version.json: error={}, message={}",
            static_cast<int>(result.error()), httplib::to_string(result.error()));
-#ifdef CPPHTTPLIB_OPENSSL_SUPPORT
+  // The 0.22 header used on Win32 has neither the version-number macro
+  // nor the per-request OpenSSL diagnostics.
+#if defined(CPPHTTPLIB_OPENSSL_SUPPORT) && defined(CPPHTTPLIB_VERSION_NUM)
   LOG_WARN("version.json SSL error={}, OpenSSL error={}", result.ssl_error(),
            result.ssl_openssl_error());
 #endif
@@ -106,13 +110,13 @@ void ConfigureLinuxCaCerts(httplib::Client* cli) {
 
 }  // namespace
 
-std::optional<VersionInfo> CheckUpdate() {
-  httplib::Client cli("https://raw.githubusercontent.com");
+UpdateCheckResult CheckUpdate() {
+  httplib::Client cli(std::string("https://") + kUpdateServerHost);
 
   cli.set_connection_timeout(5);
   cli.set_read_timeout(5);
   cli.set_write_timeout(5);
-  cli.set_max_timeout(15000);
+  cli.set_max_timeout(std::chrono::seconds(15));
   cli.set_follow_location(true);
 
 #if defined(CPPHTTPLIB_OPENSSL_SUPPORT) && defined(__linux__)
@@ -160,22 +164,23 @@ std::optional<VersionInfo> CheckUpdate() {
 #endif
           LOG_INFO("Fetched version.json: latest_version={}, releaseDate={}, patch={}",
                    info->version, info->release_date, info->patch);
-        } else {
-          LOG_WARN("version.json does not contain a valid version");
+          return std::move(*info);
         }
-        return info;
+        LOG_WARN("version.json does not contain a valid version");
       } catch (const std::exception& e) {
         LOG_WARN("Failed to parse version.json: {}", e.what());
-        return std::nullopt;
       }
     } else {
       LOG_WARN("Failed to fetch version.json: HTTP status={}", res->status);
-      return std::nullopt;
     }
   } else {
     LogHttpError(res);
-    return std::nullopt;
+    if (res.error() == httplib::Error::SSLServerVerification ||
+        res.error() == httplib::Error::SSLServerHostnameVerification) {
+      return UpdateCheckError::CertificateVerification;
+    }
   }
+  return UpdateCheckError::Failed;
 }
 
 }  // namespace crossdesk

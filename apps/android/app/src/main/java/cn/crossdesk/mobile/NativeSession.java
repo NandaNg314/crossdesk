@@ -61,7 +61,13 @@ final class NativeSession implements AutoCloseable {
         execute(() -> { if (!closed && handle != 0) nVerifySignaling(handle); });
     }
     private boolean signalReady, joining, started;
-    private volatile boolean connected, supportsTextInput, remoteServiceAvailable, supportsRelativeMouse, supportsNativeTouch;
+    private volatile boolean connected, supportsTextInput, remoteServiceAvailable, supportsRelativeMouse, supportsNativeTouch, supportsNativePen;
+    private volatile RemoteMouseInput.WheelBackend wheelBackend = RemoteMouseInput.WheelBackend.DEFAULT;
+    RemoteMouseInput.WheelBackend wheelBackend() { return wheelBackend; }
+    // Checked on submission so releases queued before switching retain their RTC order.
+    private volatile boolean viewOnly;
+    boolean isViewOnly() { return viewOnly; }
+    void setViewOnly(boolean value) { viewOnly = value; }
     private int touchDisplay;
     final RemotePrivacyScreen privacyScreen = new RemotePrivacyScreen();
     private int signalState;
@@ -200,7 +206,10 @@ final class NativeSession implements AutoCloseable {
                     } else if (!identity.startsWith(value + "@")) identity = value;
                     publishSignaling(); return;
                 }
-                if (type == 6) { ui(() -> listener.clipboard(value)); return; }
+                if (type == 6) {
+                    if (!viewOnly) ui(() -> { if (!viewOnly) listener.clipboard(value); });
+                    return;
+                }
                 JSONObject event = new JSONObject(value);
                 if (type == 1) {
                     int status = event.getInt("status");
@@ -259,8 +268,16 @@ final class NativeSession implements AutoCloseable {
                     JSONObject info=event.optJSONObject("host_info");
                     if(info!=null){
                         supportsTextInput=info.optBoolean("supports_text_input",false);
+                        supportsNativePen = info.optBoolean("supports_native_pen", false);
                         supportsNativeTouch = info.optBoolean("supports_native_touch", false);
                         supportsRelativeMouse = info.optBoolean("supports_relative_mouse", false);
+                        if ("linux".equals(info.optString("platform"))) {
+                            // Linux hosts predating the backend hint use the X11 wheel convention here.
+                            wheelBackend = info.optBoolean("uses_wayland_pointer")
+                                    ? RemoteMouseInput.WheelBackend.WAYLAND : RemoteMouseInput.WheelBackend.X11;
+                        } else {
+                            wheelBackend = RemoteMouseInput.WheelBackend.DEFAULT;
+                        }
                     }
                     ui(() -> {
                         if(event.optInt("type",-1)==10){
@@ -315,7 +332,7 @@ final class NativeSession implements AutoCloseable {
         });
     }
     void displayResolution(RemoteDisplayResolutions.Request request){
-        execute(()->{if(!connected||!nDisplayResolution(handle,request.displayId,request.displayKey,request.mode.width,request.mode.height,request.id))ui(()->listener.displayResolutionFailed(request.id));});
+        execute(()->{if(viewOnly||!connected||!nDisplayResolution(handle,request.displayId,request.displayKey,request.mode.width,request.mode.height,request.id))ui(()->listener.displayResolutionFailed(request.id));});
     }
     void rememberDisplayResolution(RemoteDisplayResolutions.Display display){
         if(!closed&&connected)resolutionStore.remember(host,port,remote,display);
@@ -337,26 +354,37 @@ final class NativeSession implements AutoCloseable {
         });
     }
     void surface(Surface value) { execute(() -> { surface = value; if (handle != 0) nSurface(handle, value); }); }
-    void pointer(float x, float y, int flag, int wheel) { execute(() -> { if (connected) nPointer(handle, x, y, flag, wheel); }); }
+    void pointer(float x, float y, int flag, int wheel) {
+        if (viewOnly) return;
+        execute(() -> { if (connected) nPointer(handle, x, y, flag, wheel); });
+    }
     void setHostClipboardSnapshot(String value) { }
     void pointerRelative(int flag, float dx, float dy, int wheel) {
+        if (viewOnly) return;
         execute(() -> {
             if (connected && supportsRelativeMouse) nPointerRelative(handle, flag, dx, dy, wheel);
         });
     }
     static native String gameLayout(byte[] request);
     boolean supportsNativeTouch() { return supportsNativeTouch; }
-    void touch(float[] points) {
-        execute(() -> { if (connected && supportsNativeTouch) nTouch(handle, touchDisplay, points); });
+    boolean supportsNativePen() { return supportsNativePen; }
+    void touch(float[] points, boolean pen) {
+        if (viewOnly) return;
+        execute(() -> {
+            if (connected && (points.length == 0 || (pen ? supportsNativePen : supportsNativeTouch)))
+                nTouch(handle, touchDisplay, points, pen);
+        });
     }
     boolean supportsRelativeMouse() { return supportsRelativeMouse; }
     void gameInput(int control, float x, float y, int binding) {
+        if (viewOnly) return;
         execute(() -> {
             if (connected && (control != 2 || supportsRelativeMouse))
                 nGameInput(handle, control, x, y, binding, supportsRelativeMouse);
         });
     }
     void key(int code, boolean down) {
+        if (viewOnly) return;
         int normalized = KeyCatalog.normalizeVk(code);
         if (normalized <= 0) return;
         execute(() -> { if (connected) nKey(handle, normalized, down); });
@@ -365,7 +393,7 @@ final class NativeSession implements AutoCloseable {
         chord(code, modifiers, true);
     }
     void chord(int code, int[] addedModifiers, boolean releaseKey) {
-        if (closed || !connected) return;
+        if (viewOnly || closed || !connected) return;
         int[] keys = KeyCatalog.normalizeModifiers(addedModifiers);
         int mainKey = KeyCatalog.normalizeVk(code);
         if (mainKey <= 0 && keys.length == 0) return;
@@ -389,7 +417,7 @@ final class NativeSession implements AutoCloseable {
     boolean textEdit(int deletions, String text, String platform) {
         byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
         boolean unicode = supportsTextInput;
-        if (closed || !connected || deletions < 0 || deletions > 4096
+        if (viewOnly || closed || !connected || deletions < 0 || deletions > 4096
                 || bytes.length > 16 * 1024 || text.indexOf('\0') >= 0) {
             return false;
         }
@@ -440,7 +468,7 @@ final class NativeSession implements AutoCloseable {
     void lockPrivacy() { sendPrivacy(true); }
     void togglePrivacy() { sendPrivacy(false); }
     private void sendPrivacy(boolean lock) {
-        if(closed||!connected)return;
+        if (viewOnly || closed || !connected) return;
         boolean enable=!privacyScreen.active();
         long request=privacyScreen.begin(android.os.SystemClock.elapsedRealtime(),lock);
         if(request<0)return;
@@ -450,6 +478,7 @@ final class NativeSession implements AutoCloseable {
         });});
     }
     void sendClipboard(byte[] bytes) {
+        if (viewOnly) return;
         execute(() -> {
             boolean sent = connected && nClipboard(handle, bytes);
             ui(() -> listener.controlFeedback(sent ? L10n.tr("已发送，请在远端粘贴") : L10n.tr("指令发送失败，请重试")));
@@ -459,7 +488,7 @@ final class NativeSession implements AutoCloseable {
         pasteClipboardText(text, platform, false);
     }
     void pasteClipboardText(String text, String platform, boolean terminalShiftInsert) {
-        if (closed || !connected) return;
+        if (viewOnly || closed || !connected) return;
         if (text == null || text.isEmpty()) {
             ui(() -> listener.controlFeedback(L10n.tr("剪贴板中没有文本")));
             return;
@@ -494,12 +523,15 @@ final class NativeSession implements AutoCloseable {
             ui(() -> listener.controlFeedback(sent ? L10n.tr("已同步剪贴板并粘贴") : L10n.tr("指令发送失败，请重试")));
         });
     }
-    void secureAttention(){execute(()->{
-        boolean sent=connected&&nSecureAttention(handle);
-        ui(()->listener.controlFeedback(sent?L10n.tr("已发送 Ctrl+Alt+Del"):L10n.tr("指令发送失败，请重试")));
-    });}
+    void secureAttention() {
+        if (viewOnly) return;
+        execute(() -> {
+            boolean sent = connected && nSecureAttention(handle);
+            ui(() -> listener.controlFeedback(sent ? L10n.tr("已发送 Ctrl+Alt+Del") : L10n.tr("指令发送失败，请重试")));
+        });
+    }
     void lockWorkstation(String platform) {
-        if (closed || !connected) return;
+        if (viewOnly || closed || !connected) return;
         boolean mac = "macos".equals(platform);
         boolean win = "windows".equals(platform) || platform == null || platform.isEmpty() || "unknown".equals(platform);
         execute(() -> {
@@ -527,12 +559,12 @@ final class NativeSession implements AutoCloseable {
         });
     }
     void sendFile(android.net.Uri uri){
-        if(closed)return;
+        if(closed||viewOnly)return;
         if(sendingFile){listener.controlFeedback(L10n.tr("请等待当前文件发送完成"));return;}
         sendingFile=true;listener.fileTransfer(L10n.tr("正在读取所选文件…"),0,true,null);
         documents.prepare(uri,new SessionDocuments.Prepared(){
             public void ready(File file,String name){execute(()->{
-                if(!connected||!nSendFile(handle,file.getAbsolutePath(),name.getBytes(StandardCharsets.UTF_8))){
+                if(viewOnly||!connected||!nSendFile(handle,file.getAbsolutePath(),name.getBytes(StandardCharsets.UTF_8))){
                     file.delete();ui(()->{sendingFile=false;listener.fileTransfer(name,-1,true,null);});
                 }
             });}
@@ -565,7 +597,7 @@ final class NativeSession implements AutoCloseable {
     static native boolean isDomainEndpoint(String input);
     private static native boolean nConnect(long handle, String identity, String remote, String password, String expectedKey, boolean saved);
     private static native void nReady(long handle,byte[] displayResolutions);
-    private static native void nTouch(long handle, int display, float[] points);
+    private static native void nTouch(long handle, int display, float[] points, boolean pen);
     private static native void nPointer(long handle, float x, float y, int flag, int wheel);
     private static native void nGameInput(long handle, int control, float x, float y, int binding, boolean relative);
     private static native void nPointerRelative(long handle,int flag,float dx,float dy,int wheel);

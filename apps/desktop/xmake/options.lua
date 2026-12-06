@@ -58,7 +58,7 @@ function setup_options_and_dependencies(enable_dependencies)
     add_requireconfs("**.openssl", "**.openssl3",
         {version = "3.3.2", system = false, override = true})
     add_requires("spdlog 1.14.1", {system = false})
-    add_requires("slint 1.17.1", {configs = {shared = true}})
+    add_requires("slint 1.19.1", {configs = {shared = true}})
     if is_plat("linux") then
         add_requires("crossdesk_sdl3 3.2.26", {alias = "libsdl3", system = false,
             configs = {shared = false}})
@@ -66,6 +66,8 @@ function setup_options_and_dependencies(enable_dependencies)
         add_requires("libsdl3 3.2.26", {configs = {shared = false}})
     end
     add_requires("openssl3 3.3.2", {system = false})
-    add_requires("cpp-httplib v0.26.0", {configs = {ssl = true}})
+    -- cpp-httplib dropped 32-bit targets in 0.23.
+    local httplib_version = is_plat("windows") and is_arch("x86") and "v0.22.0" or "v0.26.0"
+    add_requires("cpp-httplib " .. httplib_version, {configs = {ssl = true}})
     add_requires("tinyfiledialogs 3.15.1")
 end

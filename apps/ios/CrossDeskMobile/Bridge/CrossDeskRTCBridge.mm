@@ -998,6 +998,7 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
 
 - (void)gameControl:(NSInteger)control x:(float)x y:(float)y binding:(NSInteger)binding
            pointerX:(float)pointerX pointerY:(float)pointerY {
+  if (self.viewOnly) return;
   const auto generation = _activeControllerGeneration.load();
   dispatch_async(_rtcQueue, ^{
     if (![self isControllerGenerationActive:generation]) return;
@@ -1009,12 +1010,17 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
 }
 
 - (void)sendTouchContacts:(NSArray<NSArray<NSNumber *> *> *)contacts display:(NSInteger)display {
+  if (self.viewOnly) return;
   RemoteAction frame{};
   frame.type = ControlType::touch_frame;
   frame.touch_display = static_cast<int>(display);
   for (NSArray<NSNumber *> *point in contacts) {
-    frame.contacts.push_back({point[0].intValue, static_cast<crossdesk::TouchPhase>(point[1].intValue),
-                              point[2].floatValue, point[3].floatValue});
+    if (point.count != 4 && point.count != 8) return;
+    crossdesk::TouchContact contact{point[0].intValue, static_cast<crossdesk::TouchPhase>(point[1].intValue),
+                                    point[2].floatValue, point[3].floatValue};
+    if (point.count == 8)
+      contact.pen = crossdesk::PenSample{point[4].floatValue, point[5].intValue, point[6].intValue, point[7].intValue};
+    frame.contacts.push_back(contact);
   }
   [self sendMessage:frame.to_json() reliable:YES stream:kMouseStream];
 }
@@ -1022,6 +1028,7 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
 - (void)sendPointerAtX:(float)x
                      y:(float)y
                 action:(CrossDeskPointerAction)action {
+  if (self.viewOnly) return;
   const std::string message = MouseJSON(x, y, 0, static_cast<int>(action));
   // Keep movement, button transitions, and scrolling ordered on the reliable
   // mouse stream.
@@ -1038,6 +1045,7 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
                    y:(float)y
               deltaX:(NSInteger)deltaX
               deltaY:(NSInteger)deltaY {
+  if (self.viewOnly) return;
   const bool vertical = std::abs(deltaY) >= std::abs(deltaX);
   const NSInteger raw_delta = vertical ? deltaY : deltaX;
   if (raw_delta == 0) return;
@@ -2041,6 +2049,7 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
     const BOOL supports_video_settings = action.i.supports_video_settings;
     const BOOL supports_high_frame_rate = action.i.supports_high_frame_rate;
     const BOOL supports_text_input = action.i.supports_text_input;
+    const BOOL supports_pen = action.i.supports_native_pen;
     const BOOL supports_touch = action.i.supports_native_touch;
     const BOOL supports_relative_mouse = action.i.supports_relative_mouse;
     dispatch_async(_rtcQueue, ^{
@@ -2079,7 +2088,7 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
       id<CrossDeskRTCBridgeDelegate> delegate = self.delegate;
       if ([delegate respondsToSelector:
               @selector(rtcBridge:didReceiveHostName:appVersion:platform:displayNames:
-                                  displaySizes:supportsVideoSettings:supportsHighFrameRate:supportsTextInput:supportsRelativeMouse:supportsNativeTouch:)]) {
+                                  displaySizes:supportsVideoSettings:supportsHighFrameRate:supportsTextInput:supportsRelativeMouse:supportsNativeTouch:supportsNativePen:)]) {
         [delegate rtcBridge:self
             didReceiveHostName:host_name ?: @""
                     appVersion:app_version ?: @""
@@ -2089,7 +2098,8 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
          supportsVideoSettings:supports_video_settings
          supportsHighFrameRate:supports_high_frame_rate
              supportsTextInput:supports_text_input
-         supportsRelativeMouse:supports_relative_mouse supportsNativeTouch:supports_touch];
+         supportsRelativeMouse:supports_relative_mouse supportsNativeTouch:supports_touch
+             supportsNativePen:supports_pen];
       }
     });
     return;
