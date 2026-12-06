@@ -41,24 +41,17 @@ class PlatformKeyboardCapturer final : public KeyboardCapturer {
  private:
   static LRESULT CALLBACK KeyboardHookProc(int code, WPARAM message,
                                            LPARAM data);
-  static void CALLBACK ForegroundEventProc(HWINEVENTHOOK hook, DWORD event,
-                                           HWND hwnd, LONG id_object,
-                                           LONG id_child, DWORD event_thread,
-                                           DWORD event_time);
   static thread_local PlatformKeyboardCapturer* active_capturer_;
 
   void CaptureThreadMain();
   bool RenewKeyboardHook();
   void RemoveKeyboardHook();
-  bool IsWindowsKeyDown(int key_code) const;
-  void RefreshLocalKeys();
   void SnapshotLocalKeys();
-  void ForwardLocalModifiers(int skip_key = 0);
+  void ForwardLocalModifiers();
   void ReleaseCapturedKeys();
   void DrainWindowKeyReleases();
   void RecoverWindowKeyRelease(size_t slot, DWORD time);
   void ForwardKey(int code, bool down, uint32_t scan_code, bool extended);
-  void HandleForegroundChanged(HWND foreground_window);
   bool HandleKeyboardInput(WPARAM message, const KBDLLHOOKSTRUCT& keyboard,
                            HWND foreground_window);
 
@@ -69,11 +62,9 @@ class PlatformKeyboardCapturer final : public KeyboardCapturer {
   std::atomic<bool> stop_requested_{false};
   std::atomic<ULONGLONG> last_hook_pump_tick_{0};
   HHOOK keyboard_hook_ = nullptr;
-  HWINEVENTHOOK foreground_hook_ = nullptr;
   WindowsRawKeyboardGuard raw_keyboard_guard_;
   WindowsFullscreenShortcut fullscreen_shortcut_;
   HHOOK retired_hook_ = nullptr;
-  bool capture_window_focused_ = false;
   std::array<bool, 256> local_keys_down_{};
   std::array<CapturedKeyPress<DWORD>, 256> captured_keys_{};
   CapturedKeyPress<DWORD> fullscreen_press_{};
