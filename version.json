@@ -14,10 +14,10 @@
       "url": "https://github.com/NandaNg314/crossdesk/releases/tag/v1.7.9-1"
     },
     "android-arm64": {
-      "version": "1.7.9-1",
+      "version": "1.7.9-2",
       "releaseDate": "2026-12-10",
-      "filename": "CrossDesk-Android-v1.7.9-1-release-signed.apk",
-      "url": "https://github.com/NandaNg314/crossdesk/releases/download/v1.7.9-1/CrossDesk-Android-v1.7.9-1-release-signed.apk"
+      "filename": "CrossDesk-Android-v1.7.9-2-release-signed.apk",
+      "url": "https://github.com/NandaNg314/crossdesk/releases/download/v1.7.9-2/CrossDesk-Android-v1.7.9-2-release-signed.apk"
     }
   }
 }
