@@ -31,6 +31,7 @@ struct PipeWireRecoveryConfig {
   bool relaxed_connect = false;
 };
 
+constexpr auto kPortalPollInterval = std::chrono::milliseconds(50);
 constexpr auto kPipeWireCloseSettleDelay = std::chrono::milliseconds(200);
 
 }  // namespace
@@ -79,9 +80,6 @@ int ScreenCapturerWayland::Init(const int fps, cb_desktop_data cb) {
   frame_width_ = kFallbackWidth;
   frame_height_ = kFallbackHeight;
   frame_stride_ = kFallbackWidth * 4;
-  portal_has_logical_size_ = false;
-  portal_stream_width_ = 0;
-  portal_stream_height_ = 0;
   logical_width_ = kFallbackWidth;
   logical_height_ = kFallbackHeight;
   return 0;
@@ -197,7 +195,7 @@ void ScreenCapturerWayland::RunPipeWire(WaylandPortalClosedWatch& closed) {
     if (!running_ || closed.Poll() || !OpenPipeWireRemote()) break;
     pipewire_failed_ = false;
     if (SetupPipeWireStream(config.relaxed_connect, config.mode)) {
-      while (running_ && !pipewire_failed_ && !closed.Poll(50)) {
+      while (running_ && !pipewire_failed_ && !closed.Poll()) {
         // Damage-driven compositors can stay silent after their first image.
         if (!paused_ && !pipewire_has_frame_) {
           const auto elapsed = NowMs() - pipewire_stream_start_ms_.load();
@@ -208,6 +206,8 @@ void ScreenCapturerWayland::RunPipeWire(WaylandPortalClosedWatch& closed) {
             break;
           }
         }
+        // Wait outside libdbus so mouse input can use the shared connection.
+        std::this_thread::sleep_for(kPortalPollInterval);
       }
     }
     CleanupPipeWire();

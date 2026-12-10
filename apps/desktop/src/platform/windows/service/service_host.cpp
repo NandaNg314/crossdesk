@@ -24,6 +24,7 @@
 #include "desktop_transition_policy.h"
 #include "named_pipe_deadline.h"
 #include "path_manager.h"
+#include "platform/windows/executable_path.h"
 #include "rd_log.h"
 #include "session_helper_shared.h"
 #include "session_ui_processes.h"
@@ -100,15 +101,6 @@ struct ScopedEnvironmentBlock {
 std::wstring Utf8ToWide(const std::string& value);
 std::string WideToUtf8(const std::wstring& value);
 
-std::wstring GetCurrentExecutablePathW() {
-  wchar_t path[MAX_PATH] = {0};
-  DWORD length = GetModuleFileNameW(nullptr, path, MAX_PATH);
-  if (length == 0 || length >= MAX_PATH) {
-    return L"";
-  }
-  return std::wstring(path, length);
-}
-
 std::wstring QuoteWindowsArgument(const std::wstring& value) {
   std::wstring escaped = L"\"";
   for (wchar_t character : value) {
@@ -128,7 +120,7 @@ void InitializeServiceLogger() {
     PathManager path_manager("CrossDesk");
     std::filesystem::path log_path = path_manager.GetLogPath() / "service";
     if (!log_path.empty() && path_manager.CreateDirectories(log_path)) {
-      InitLogger(log_path.string());
+      InitLogger(log_path);
       return;
     }
     InitLogger("logs/service");
@@ -1174,12 +1166,17 @@ void CrossDeskServiceHost::ClientProcessMonitorLoop() {
       StopUnattendedHost();
     }
     if (unattended_process_) {
-      // Count observed monitor intervals so suspend does not consume the grace
-      // period. An offline signaling server still has a responsive host loop.
-      const bool progressed = WaitForSingleObject(unattended_heartbeat_, 0) == WAIT_OBJECT_0;
-      if (unattended_health_.Expired(progressed, kCrossDeskClientMonitorIntervalMs)) {
+      // The manual-reset suspend event takes priority. Leave any heartbeat
+      // queued until Windows lets the host run again.
+      const HANDLE activity[] = {unattended_suspended_, unattended_heartbeat_};
+      const DWORD signal = WaitForMultipleObjects(2, activity, FALSE, 0);
+      const bool progressed = signal == WAIT_OBJECT_0 + 1;
+      if (signal != WAIT_OBJECT_0 &&
+          unattended_health_.Expired(progressed, kCrossDeskClientMonitorIntervalMs)) {
         const DWORD pid = GetProcessId(unattended_process_);
-        if (HasRecentHostStatus(pid, unattended_session_)) {
+        // The host can suspend or resume while the legacy status file is read.
+        if (HasRecentHostStatus(pid, unattended_session_) ||
+            WaitForMultipleObjects(2, activity, FALSE, 0) != WAIT_TIMEOUT) {
           unattended_health_.Expired(true, kCrossDeskClientMonitorIntervalMs);
         } else {
           LOG_WARN("Unattended host main loop stopped responding; restarting pid={}", pid);
@@ -1235,9 +1232,11 @@ bool CrossDeskServiceHost::LaunchUnattendedHost(DWORD session_id) {
         "Repaired machine identity directory permissions before host launch: {}",
         directory_diagnostic);
   }
-  const auto executable =
-      std::filesystem::path(GetCurrentExecutablePathW()).parent_path() /
-      L"CrossDesk.exe";
+  const auto executable = platform::SiblingExecutablePath(L"CrossDesk.exe");
+  if (executable.empty()) {
+    LOG_ERROR("Cannot resolve the unattended host next to the running service");
+    return false;
+  }
   GUID nonce{};
   wchar_t guid[40]{};
   if (FAILED(CoCreateGuid(&nonce)) || !StringFromGUID2(nonce, guid, 40))
@@ -1255,9 +1254,14 @@ bool CrossDeskServiceHost::LaunchUnattendedHost(DWORD session_id) {
   HANDLE heartbeat = CreateEventW(&attributes, FALSE, FALSE,
                                   (event_name + L".heartbeat").c_str());
   const DWORD heartbeat_error = GetLastError();
+  HANDLE suspended = CreateEventW(&attributes, TRUE, FALSE,
+                                  (event_name + L".suspended").c_str());
+  const DWORD suspended_error = GetLastError();
   LocalFree(descriptor);
   if (!event || event_error == ERROR_ALREADY_EXISTS ||
-      !heartbeat || heartbeat_error == ERROR_ALREADY_EXISTS) {
+      !heartbeat || heartbeat_error == ERROR_ALREADY_EXISTS ||
+      !suspended || suspended_error == ERROR_ALREADY_EXISTS) {
+    if (suspended) CloseHandle(suspended);
     if (heartbeat) CloseHandle(heartbeat);
     if (event) CloseHandle(event);
     return false;
@@ -1288,6 +1292,7 @@ bool CrossDeskServiceHost::LaunchUnattendedHost(DWORD session_id) {
   }
   if (process.hThread) CloseHandle(process.hThread);
   if (!created) {
+    CloseHandle(suspended);
     CloseHandle(heartbeat);
     CloseHandle(event);
     LOG_WARN("Unattended host launch failed: session={}, error={}", session_id,
@@ -1295,8 +1300,10 @@ bool CrossDeskServiceHost::LaunchUnattendedHost(DWORD session_id) {
     return false;
   }
   unattended_process_ = process.hProcess;
+  unattended_process_id_ = process.dwProcessId;
   unattended_stop_event_ = event;
   unattended_heartbeat_ = heartbeat;
+  unattended_suspended_ = suspended;
   unattended_health_ = {};
   unattended_session_ = session_id;
   LOG_INFO("Unattended host started: session={}, pid={}", session_id,
@@ -1305,6 +1312,7 @@ bool CrossDeskServiceHost::LaunchUnattendedHost(DWORD session_id) {
 }
 
 void CrossDeskServiceHost::StopUnattendedHost() {
+  unattended_process_id_ = 0;
   if (unattended_stop_event_) SetEvent(unattended_stop_event_);
   if (unattended_process_) WaitForSingleObject(unattended_process_, 5000);
   if (unattended_process_ &&
@@ -1316,6 +1324,8 @@ void CrossDeskServiceHost::StopUnattendedHost() {
     CloseHandle(unattended_process_);
   }
   if (unattended_heartbeat_) CloseHandle(unattended_heartbeat_);
+  if (unattended_suspended_) CloseHandle(unattended_suspended_);
+  unattended_suspended_ = nullptr;
   unattended_heartbeat_ = nullptr;
   if (unattended_stop_event_) CloseHandle(unattended_stop_event_);
   unattended_process_ = unattended_stop_event_ = nullptr;
@@ -1701,14 +1711,7 @@ std::string CrossDeskServiceHost::ResolveInteractiveDesktopLocked(
 }
 
 std::wstring CrossDeskServiceHost::GetSessionHelperPath() const {
-  std::wstring current_executable = GetCurrentExecutablePathW();
-  if (current_executable.empty()) {
-    return L"";
-  }
-
-  return (std::filesystem::path(current_executable).parent_path() /
-          L"crossdesk_session_helper.exe")
-      .wstring();
+  return platform::SiblingExecutablePath(L"crossdesk_session_helper.exe").wstring();
 }
 
 std::wstring CrossDeskServiceHost::GetSessionHelperStopEventName(
@@ -2307,6 +2310,14 @@ std::string CrossDeskServiceHost::HandleIpcCommand(const std::string& command,
     return "{\"ok\":true,\"reply\":\"pong\"}";
   }
   if (normalized == "host-presence") return ReadUnattendedHostPresence();
+  if (normalized == "runtime-builds") {
+    const auto pid = unattended_process_id_.load();
+    const auto host = ReadLiveHostBuildId(pid);
+    const auto registration = QueryCrossDeskServiceRegistration(platform::CurrentExecutablePath());
+    return Json{{"service", WindowsHostBuildId()},
+                {"registered_binary", registration == ServiceRegistrationState::current},
+                {"host", unattended_process_id_.load() == pid ? host : ""}}.dump();
+  }
   if (normalized == "status") {
     return BuildStatusResponse(client_session_id);
   }
@@ -2706,7 +2717,9 @@ std::string CrossDeskServiceHost::SendSecureDesktopTextInput(
 }
 
 ServiceRegistrationState QueryCrossDeskServiceRegistration(
-    const std::wstring& binary_path, DWORD* error_code, DWORD* start_type) {
+    const std::wstring& binary_path, DWORD* error_code, DWORD* start_type,
+    bool* matches_binary) {
+  if (matches_binary) *matches_binary = false;
   if (error_code) *error_code = ERROR_SUCCESS;
   if (start_type) *start_type = SERVICE_DEMAND_START;
   const auto failed = [error_code](DWORD error) {
@@ -2737,8 +2750,7 @@ ServiceRegistrationState QueryCrossDeskServiceRegistration(
   if (!queried) return failed(query_error);
   if (start_type) *start_type = config->dwStartType;
 
-  if (!config->lpBinaryPathName || binary_path.empty() ||
-      config->dwStartType == SERVICE_DISABLED) {
+  if (!config->lpBinaryPathName || binary_path.empty()) {
     return ServiceRegistrationState::repair_required;
   }
   const DWORD expanded_size =
@@ -2767,8 +2779,10 @@ ServiceRegistrationState QueryCrossDeskServiceRegistration(
                            -1, TRUE) != CSTR_EQUAL) {
     return ServiceRegistrationState::repair_required;
   }
+  if (matches_binary) *matches_binary = true;
   std::error_code error;
-  if (!std::filesystem::is_regular_file(expected, error) ||
+  if (config->dwStartType == SERVICE_DISABLED ||
+      !std::filesystem::is_regular_file(expected, error) ||
       !std::filesystem::is_regular_file(
           expected.parent_path() / L"crossdesk_session_helper.exe", error)) {
     return ServiceRegistrationState::repair_required;
@@ -2869,33 +2883,6 @@ bool SetCrossDeskServiceStartType(DWORD start_type) {
   return changed;
 }
 
-bool IsCrossDeskServiceInstalled() {
-  SC_HANDLE manager = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
-  if (manager == nullptr) {
-    LOG_ERROR("OpenSCManagerW failed, error={}", GetLastError());
-    return false;
-  }
-
-  SC_HANDLE service =
-      OpenServiceW(manager, kCrossDeskServiceName, SERVICE_QUERY_STATUS);
-  if (service == nullptr) {
-    DWORD error = GetLastError();
-    CloseServiceHandle(manager);
-    if (error == ERROR_SERVICE_DOES_NOT_EXIST) {
-      return false;
-    }
-    if (error == ERROR_ACCESS_DENIED) {
-      return true;
-    }
-    LOG_ERROR("OpenServiceW failed, error={}", error);
-    return false;
-  }
-
-  CloseServiceHandle(service);
-  CloseServiceHandle(manager);
-  return true;
-}
-
 bool RepairCrossDeskService(const std::wstring& binary_path) {
   const std::filesystem::path service_path(binary_path);
   std::error_code error;
@@ -2905,10 +2892,9 @@ bool RepairCrossDeskService(const std::wstring& binary_path) {
     LOG_ERROR("Service repair failed: service binaries missing");
     return false;
   }
-  // Updating ImagePath does not replace an already running process. Keep the
-  // existing service identity and unattended profile, then restart it so the
-  // service and its helpers all come from the current directory.
-  return InstallCrossDeskService(binary_path) && StopCrossDeskService() &&
+  // If the old process cannot stop, leave its path registered so the next
+  // launch can still detect and retry the relocation.
+  return StopCrossDeskService() && InstallCrossDeskService(binary_path) &&
          StartAndWaitForCrossDeskService() &&
          QueryCrossDeskServiceRegistration(binary_path) == ServiceRegistrationState::current;
 }
@@ -2997,8 +2983,8 @@ bool StopCrossDeskService(DWORD timeout_ms) {
     }
   }
 
-  DWORD deadline = GetTickCount() + timeout_ms;
-  while (GetTickCount() < deadline) {
+  const auto deadline = GetTickCount64() + timeout_ms;
+  while (GetTickCount64() < deadline) {
     if (!QueryServiceStatusEx(service, SC_STATUS_PROCESS_INFO,
                               reinterpret_cast<LPBYTE>(&status), sizeof(status),
                               &bytes_needed)) {

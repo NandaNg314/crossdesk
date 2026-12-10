@@ -104,18 +104,13 @@ bool ConfigureBackendCursor(ScreenCapturer* capturer, bool requested, bool web_f
   if (web_frames) {
     if (auto* dxgi = dynamic_cast<ScreenCapturerDxgi*>(capturer))
       dxgi->SetPointerRefresh(requested);
-    if (auto* wgc = dynamic_cast<WgcPluginCapturer*>(capturer)) {
-      // Older plugin builds need OS cursor capture to refresh a static desktop.
-      if (!wgc->SetPointerRefresh(requested)) return requested;
-    }
-    requested = false;
+    if (auto* wgc = dynamic_cast<WgcPluginCapturer*>(capturer))
+      wgc->SetPointerRefresh(requested);
+    // The primary frame is shared with native viewers. Only the per-Web copy
+    // in PrepareWebCursorFrame may have a cursor composited into it.
+    return false;
   }
-  // GDI cannot exclude usbmmidd's software cursor. Compose and advertise it
-  // as part of the frame so native controllers suppress their extra cursor.
-  // DXGI already detects cursor embedding from the selected output's metadata.
-  return requested || (dynamic_cast<ScreenCapturerGdi*>(capturer) &&
-                        !SharedDxgiCursorState().PrivacyCursorHidden() &&
-                        CapturesUsbmmiddOutput(capturer));
+  return requested;
 }
 
 // Debug aid: CROSSDESK_FORCE_HEADLESS=1 makes a host that has monitors behave
@@ -441,7 +436,12 @@ void ScreenCapturerWin::UpdateNativeCursor(ScreenCapturer* backend) {
   // The magnification guard hides the pointer across the entire desktop. A
   // provisioned virtual display can outlive the switch back to a physical
   // output. Only suppress the cursor for the virtual output actually captured.
-  const bool required = unattended_host_ && native_cursor_enabled_.load() &&
+  // Interactive privacy also needs a cursor-free IDD frame. Start the guard
+  // before committing that capture backend, but never on a mixed desktop.
+  const bool exclude_cursor = unattended_host_ ? native_cursor_enabled_.load()
+      : privacy_ && privacy_->Engaged() &&
+        GetWindowsPrivacyOutputState() == PrivacyOutputState::isolated;
+  const bool required = exclude_cursor &&
       (web_cursor_frames_ || !show_cursor_.load()) &&
       IsCurrentSessionUserDesktopActive() && CapturesUsbmmiddOutput(backend);
   if (!required) {
@@ -468,7 +468,8 @@ void ScreenCapturerWin::UpdateNativeCursor(ScreenCapturer* backend) {
   if (native_cursor_guard_->Start(error, L"winsta0\\Default")) {
     native_cursor_owned_.store(!native_cursor_guard_->delegated(), std::memory_order_release);
     LOG_INFO("Desktop cursor ready before capture: owner={}",
-             native_cursor_guard_->delegated() ? "GUI" : "persistent host");
+             native_cursor_guard_->delegated() ? "external" :
+             unattended_host_ ? "persistent host" : "GUI");
   } else {
     LOG_WARN("Desktop cursor exclusion unavailable: {}; retaining captured cursor", error);
     native_cursor_guard_.reset();
@@ -549,17 +550,23 @@ int ScreenCapturerWin::Init(const int fps, cb_desktop_data cb) {
       return;
     }
     if (native_cursor_transition_.load(std::memory_order_acquire)) return;
-    if ((data || native_frame) && size > 0 && w > 0 && h > 0) {
-      backend_frame_received_.store(true, std::memory_order_relaxed);
+    // Only a fresh capture confirms that the backend or display has recovered.
+    const bool valid_frame = (data || native_frame) && size > 0 && w > 0 && h > 0;
+    const bool fresh_frame = valid_frame && !current_capture_frame.repeated;
+    const auto now = GetTickCount64();
+    if (valid_frame) last_backend_delivery_tick_.store(now, std::memory_order_relaxed);
+    if (fresh_frame) {
       backend_reset_pending_.store(false, std::memory_order_relaxed);
-      last_capture_progress_tick_.store(GetTickCount64(),
-                                     std::memory_order_relaxed);
+      last_capture_progress_tick_.store(now, std::memory_order_relaxed);
     }
     if (secure_desktop_capture_active_.load(std::memory_order_relaxed)) {
-      SharedDxgiCursorState().Reset();
       SharedCapturedCursorState().Reset();
       return;
     }
+
+    if (current_capture_frame.repeated &&
+        (backend_reset_pending_.load(std::memory_order_relaxed) ||
+         post_secure_desktop_waiting_for_frame_.load(std::memory_order_relaxed))) return;
 
     const char* raw_stream_id = reported_stream_id ? reported_stream_id : "";
     std::string mapped_stream_id;
@@ -584,7 +591,7 @@ int ScreenCapturerWin::Init(const int fps, cb_desktop_data cb) {
       mapped_stream_id = ResolveDisplayStreamId(
           mapped_stream_id.c_str(), canonical_displays_.size(),
           monitor_index_.load(std::memory_order_relaxed));
-      if (current_frame_has_cursor) {
+      if (current_capture_frame.cursor_embedded) {
         for (size_t index = 0; index < canonical_displays_.size(); ++index) {
           if (mapped_stream_id == MakeDisplayStreamId(index)) {
             frame_monitor = canonical_displays_[index].handle;
@@ -593,8 +600,8 @@ int ScreenCapturerWin::Init(const int fps, cb_desktop_data cb) {
         }
       }
     }
-    if (privacy_ && privacy_virtual_capture_.load() && !mapped_stream_id.empty() &&
-        (data || native_frame) && size > 0) privacy_->NoteDisplayOffFrame();
+    if (fresh_frame && privacy_ && privacy_virtual_capture_.load() &&
+        !mapped_stream_id.empty()) privacy_->NoteDisplayOffFrame();
     if (privacy_ && privacy_->Engaged() && !IsWindowsPrivacyDesktopAvailable()) {
       privacy_->Fail("Secure or unavailable desktop; privacy screen will turn off");
     }
@@ -608,9 +615,9 @@ int ScreenCapturerWin::Init(const int fps, cb_desktop_data cb) {
       return;
     }
     invalid_stream_id_logged_.store(false, std::memory_order_relaxed);
-    SharedCapturedCursorState().Update(current_frame_has_cursor, frame_monitor);
-    if (post_secure_desktop_waiting_for_frame_.exchange(
-            false, std::memory_order_relaxed)) {
+    SharedCapturedCursorState().Update(current_capture_frame.cursor_embedded, frame_monitor);
+    if (fresh_frame && post_secure_desktop_waiting_for_frame_.exchange(
+                           false, std::memory_order_relaxed)) {
       // Keep the independent secure-desktop cursor until a valid normal
       // frame commits the new source, after its cursor guard is ready.
       SharedSecureDesktopCursorState().SetActive(false);
@@ -698,7 +705,7 @@ bool ScreenCapturerWin::CurrentFrameIsFromSecureDesktop() {
 
 bool ScreenCapturerWin::PrepareWebCursorFrame(const std::string& stream_id,
                                               MiniRtcVideoFrame& frame) {
-  if (CurrentFrameIsFromSecureDesktop() || current_frame_has_cursor) return true;
+  if (CurrentFrameIsFromSecureDesktop() || current_capture_frame.cursor_embedded) return true;
   CURSORINFO cursor{sizeof(CURSORINFO)};
   if (!GetCursorInfo(&cursor) || !(cursor.flags & CURSOR_SHOWING)) return true;
 
@@ -750,10 +757,10 @@ void ScreenCapturerWin::EmitCapturedFrame(
     const char* stream_id, const MiniRtcNativeVideoFrame* native_frame,
     bool from_secure_desktop) {
   if (!running_.load()) return;
+  delivered_method_.store(from_secure_desktop ? "Secure desktop helper" : current_capture_frame.capture_method);
   // Helper frames do not use DXGI's pointer plane. Do not carry normal-desktop
   // cursor suppression into the lock screen or UAC desktop.
   if (from_secure_desktop) {
-    SharedDxgiCursorState().Reset();
     SharedCapturedCursorState().Reset();
   }
   // Secure-desktop capture takes priority; remove privacy without dropping
@@ -829,6 +836,13 @@ bool ScreenCapturerWin::PrepareBackend(std::unique_ptr<ScreenCapturer> candidate
     LOG_WARN("Windows capturer: WGC plugin unavailable");
     return false;
   }
+  // A Web viewer can join a native viewer on a static desktop. Older WGC
+  // plugins only refresh on pointer motion when they burn it into the frame.
+  if (auto* wgc = dynamic_cast<WgcPluginCapturer*>(candidate.get());
+      wgc && start_capture && web_cursor_frames_ && !wgc->SetPointerRefresh(false)) {
+    LOG_INFO("Windows capturer: skipping WGC plugin without separate pointer refresh");
+    return false;
+  }
   const char* name = CaptureBackendName(candidate.get());
   const bool show_cursor = show_cursor_.load(std::memory_order_relaxed);
   // A candidate may deliver immediately from Start(). Publish frames only
@@ -881,7 +895,7 @@ bool ScreenCapturerWin::PrepareBackend(std::unique_ptr<ScreenCapturer> candidate
   if (ret == 0 && start_capture) {
     if (!running_.load(std::memory_order_relaxed)) return false;
     UpdateNativeCursor(candidate.get());
-    backend_frame_received_.store(false, std::memory_order_relaxed);
+    last_backend_delivery_tick_.store(0, std::memory_order_relaxed);
     backend_reset_pending_.store(false, std::memory_order_relaxed);
     last_capture_progress_tick_.store(GetTickCount64(), std::memory_order_relaxed);
     capture_cursor = ConfigureBackendCursor(candidate.get(), show_cursor, web_cursor_frames_);
@@ -951,6 +965,7 @@ int ScreenCapturerWin::Start(bool show_cursor) {
   // A disconnect can overlap the next admission. Only the device thread
   // consumes the previous capture task before reusing its backend.
   if (capture_task_.valid()) return running_.load() ? 0 : -1;
+  delivered_method_.store("");
   if (!impl_) {
     ReleaseNativeCursor();
     return -1;
@@ -1287,7 +1302,8 @@ void ScreenCapturerWin::RebuildAliasesFromImpl(bool preserve_backend_slots) {
     return;
   }
   const bool stable_slots = preserve_backend_slots &&
-                           dynamic_cast<ScreenCapturerDxgi*>(impl_.get());
+      (dynamic_cast<ScreenCapturerDxgi*>(impl_.get()) ||
+       dynamic_cast<ScreenCapturerGdi*>(impl_.get()));
   if (!stable_slots) backend_to_canonical_.assign(current.size(), -1);
   const auto previous_handles = handle_to_canonical_index_;
   handle_to_canonical_index_.clear();
@@ -1561,12 +1577,18 @@ void ScreenCapturerWin::RestorePhysicalDisplay() {
 
 void ScreenCapturerWin::CheckCaptureProgress(ULONGLONG now) {
   if (!running_.load() || !impl_) return;
-  if (dynamic_cast<WgcPluginCapturer*>(impl_.get()) && backend_frame_received_.load() &&
-      !backend_reset_pending_.load()) return;  // Static WGC images have no new events.
+  auto last_progress = last_capture_progress_tick_.load(std::memory_order_relaxed);
+  if (auto* wgc = dynamic_cast<WgcPluginCapturer*>(impl_.get());
+      wgc && !backend_reset_pending_.load(std::memory_order_relaxed)) {
+    const auto delivered = last_backend_delivery_tick_.load(std::memory_order_relaxed);
+    // Current plugins repeat a static frame every second. Older ones can
+    // remain silent on a healthy static desktop after delivering a frame.
+    if (delivered && !wgc->ReportsIdleFrames()) return;
+    last_progress = (std::max)(last_progress, delivered);
+  }
   auto* dxgi = dynamic_cast<ScreenCapturerDxgi*>(impl_.get());
   const auto fallback = dxgi ? dxgi->RequestedFallback() : ScreenCaptureMethod::Auto;
   const bool fallback_requested = fallback != ScreenCaptureMethod::Auto;
-  const auto last_progress = last_capture_progress_tick_.load(std::memory_order_relaxed);
   if (!fallback_requested) {
     if (!last_progress || now < last_progress || now - last_progress < kCaptureStallTimeoutMs) return;
     if (last_capture_retry_tick_ && now - last_capture_retry_tick_ < kCaptureStallTimeoutMs) return;
@@ -1585,7 +1607,10 @@ void ScreenCapturerWin::CheckCaptureProgress(ULONGLONG now) {
       ApplyDxgiFallback(fallback);
       monitor = monitor_index_.load(std::memory_order_relaxed);
     }
-    LOG_WARN("Windows capturer: advancing from {} to the next capture backend", CaptureBackendName(impl_.get()));
+    LOG_WARN("Windows capturer: advancing from {} to the next capture backend "
+             "(last progress {} ms ago, reset pending={})",
+             CaptureBackendName(impl_.get()), now >= last_progress ? now - last_progress : 0,
+             backend_reset_pending_.load(std::memory_order_relaxed));
     if (privacy_) privacy_->CaptureDisplayLost();
     impl_->Stop();
     // Exhausting the sequence starts a fresh ordered recovery cycle.
@@ -2082,10 +2107,12 @@ int ScreenCapturerWin::SecureDesktopCaptureLoop(bool normal_backend_suspended) {
       }
     }
 
-    if (unattended_host_ && !desktop_available) {
+    if (!desktop_available) {
       ReleaseNativeCursor();
-      CheckDisplayPresence(now);
-      MaybeAdoptVirtualDisplay();
+      if (unattended_host_) {
+        CheckDisplayPresence(now);
+        MaybeAdoptVirtualDisplay();
+      }
     }
     if (!status.capture_active || status.active_session_id == 0xFFFFFFFF) {
       StopSecureDesktopSharedCapture(secure_shared_session_id_);

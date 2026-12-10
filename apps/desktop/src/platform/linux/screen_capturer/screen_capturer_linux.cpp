@@ -174,6 +174,15 @@ int ScreenCapturerLinux::Destroy() {
   return 0;
 }
 
+const char* ScreenCapturerLinux::CaptureMethod() const {
+  switch (backend_) {
+    case BackendType::kX11: return "X11";
+    case BackendType::kDrm: return "DRM";
+    case BackendType::kWayland: return "Wayland (PipeWire)";
+    default: return "";
+  }
+}
+
 bool ScreenCapturerLinux::WaylandWorkerExited() const {
 #if defined(CROSSDESK_HAS_WAYLAND_CAPTURER) && CROSSDESK_HAS_WAYLAND_CAPTURER
   return UsesWaylandPortal() &&
@@ -387,17 +396,8 @@ std::vector<DisplayInfo> ScreenCapturerLinux::GetDisplayInfoList() {
   return canonical_displays_;
 }
 
-std::unique_ptr<ScreenCapturer> ScreenCapturerLinux::CreateX11Backend() {
-  auto backend = std::make_unique<ScreenCapturerX11>();
-  backend->OnIsolatedFrame([this] {
-    std::lock_guard lock(privacy_mutex_);
-    if (privacy_ && !capture_paused_) privacy_->NoteDisplayOffFrame();
-  });
-  return backend;
-}
-
 int ScreenCapturerLinux::InitX11() {
-  auto backend = CreateX11Backend();
+  auto backend = std::make_unique<ScreenCapturerX11>();
   const int ret = backend->Init(fps_, callback_);
   if (ret != 0) {
     backend->Destroy();
@@ -459,7 +459,7 @@ int ScreenCapturerLinux::RefreshCurrentBackend() {
   const char* backend_name = "unknown";
   switch (backend_) {
     case BackendType::kX11:
-      backend = CreateX11Backend();
+      backend = std::make_unique<ScreenCapturerX11>();
       backend_name = "X11";
       break;
     case BackendType::kDrm:
@@ -512,7 +512,7 @@ bool ScreenCapturerLinux::TryFallbackToDrm(bool show_cursor) {
 }
 
 bool ScreenCapturerLinux::TryFallbackToX11(bool show_cursor) {
-  return StartFallback(CreateX11Backend(), BackendType::kX11, "X11", show_cursor);
+  return StartFallback(std::make_unique<ScreenCapturerX11>(), BackendType::kX11, "X11", show_cursor);
 }
 
 bool ScreenCapturerLinux::TryFallbackToWayland(bool show_cursor) {

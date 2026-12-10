@@ -11,6 +11,7 @@
 
 #include <array>
 #include <atomic>
+#include <filesystem>
 #include <functional>
 #include <initializer_list>
 #include <map>
@@ -21,6 +22,8 @@
 #include <string>
 #include <vector>
 
+#include "proxy_settings.h"
+#include "network/https_proxy.h"
 #include "privacy/privacy_screen_mode.h"
 #include "slint_backend_preference.h"
 
@@ -44,15 +47,16 @@ class ConfigCenter {
   static constexpr std::array kVideoEncodeFormats{
       VIDEO_ENCODE_FORMAT::H264, VIDEO_ENCODE_FORMAT::H265, VIDEO_ENCODE_FORMAT::AV1};
   enum class TURN_MODE {
-    DISABLED = 0,
-    AUTO_UDP_TCP = 1,
-    FORCE_UDP = 2,
-    FORCE_TCP = 3
+    DISABLED = MiniRtcTurnDisabled,
+    AUTO_UDP_TCP = MiniRtcTurnAutoUdpTcp,
+    FORCE_UDP = MiniRtcTurnForceUdp,
+    FORCE_TCP = MiniRtcTurnForceTcp,
+    FORCE_UDP_TCP = MiniRtcTurnForceUdpTcp
   };
 
  public:
   enum class LoadMode { RepairFile, ReadOnly };
-  explicit ConfigCenter(const std::string& config_path = "config.ini",
+  explicit ConfigCenter(const std::filesystem::path& config_path = "config.ini",
                         LoadMode mode = LoadMode::RepairFile);
   ~ConfigCenter();
 
@@ -68,15 +72,25 @@ class ConfigCenter {
   int SetLanguage(LANGUAGE language);
   int SetSlintBackend(SlintBackendPreference backend);
   int SetConnectionMode(CONNECTION_MODE mode);
-  int SetIpDirectEnabled(bool enabled);
+  int SetNetworkAccess(bool enable_ip, bool ip_only);
   // The Windows transport host stores this even though it has no LAN listener.
-  int SetIpDirectOnly(bool enabled);
   int SetDesktopRealtimeRateControl(bool enabled);
   int SetVideoEncodeFormat(VIDEO_ENCODE_FORMAT video_encode_format);
   int SetTurnMode(TURN_MODE turn_mode);
   int SetForceRelay(bool force_relay);
   int SetServerHost(const std::string& signal_server_host);
   int SetServerPort(int signal_server_port);
+  static std::optional<std::string> NormalizeSignalingProxy(const std::string& proxy);
+  static std::optional<std::string> NormalizeNetworkProxy(const std::string& proxy);
+  ProxySettings GetProxySettings() const;
+#ifdef _WIN32
+  bool RestoreProxyFromHostConfig(const std::string& snapshot);
+#endif
+  HttpProxyRoute GetUpdateProxy() const;
+  int SetProxySettings(ProxySettings draft, const std::optional<std::string>& new_password = {});
+  bool GetProxyPassword(const ProxySettings& proxy, std::string& password) const;
+  MiniRtcPeerPtr* CreateIdPeer(const MiniRtcParams* params, const char* log, MiniRtcVideoCodec codec) const;
+  int SetSignalingProxy(const std::string& proxy);
   int SetServerEndpoint(const std::string& address, int port);
   int SetSelfHosted(bool enable_self_hosted);
 #if defined(__APPLE__) || (defined(__linux__) && !defined(__OHOS__))
@@ -92,10 +106,11 @@ class ConfigCenter {
   int SetDaemon(bool enable_daemon);
   int SetPrivacyScreen(bool enable_privacy_screen);
   int SetPrivacyLocalUnlock(bool allowed);
-  int SetPrivacyScreenMode(PrivacyScreenMode mode);
 #ifdef __APPLE__
   int SetAutoVirtualDisplay(bool enabled);
   bool IsAutoVirtualDisplay() const { return auto_virtual_display_.load(); }
+  int SetMacosImmersiveFullscreen(bool enabled);
+  bool IsMacosImmersiveFullscreenEnabled() const { return macos_immersive_fullscreen_.load(); }
 #endif
   int SetMuteLocalAudio(bool enabled);
   bool IsMuteLocalAudio() const { return mute_local_audio_.load(); }
@@ -140,16 +155,24 @@ class ConfigCenter {
   bool IsReceiverPaddingProbingDisabled() const;
   bool IsForceRelay() const;
   bool IsEnableSrtp() const;
+  std::string GetSignalingProxy() const { auto p = GetProxySettings(); return p.mode == ProxyMode::SignalingOnly ? p.url : ""; }
+  bool HasValidSignalingProxy() const { return ValidProxySettings(GetProxySettings()); }
   std::string GetSignalServerHost() const;
   int GetSignalServerPort() const;
   std::string GetDefaultServerHost() const;
   int GetDefaultSignalServerPort() const;
+  static int PublicProxySignalPort();
   bool IsSelfHosted() const;
   bool IsEnableAutostart() const;
   bool IsEnableDaemon() const;
   bool IsEnablePrivacyScreen() const;
   bool IsPrivacyLocalUnlockAllowed() const;
+#if defined(_WIN32) || defined(__APPLE__)
+  int SetPrivacyScreenMode(PrivacyScreenMode mode);
   PrivacyScreenMode GetPrivacyScreenMode() const { return privacy_screen_mode_.load(); }
+#else
+  static constexpr PrivacyScreenMode GetPrivacyScreenMode() { return PrivacyScreenMode::black; }
+#endif
   bool IsLockOnDisconnect() const;
   bool IsTrustedDevicesOnly() const;
   bool IsSaveRemotePreviews() const;
@@ -168,19 +191,23 @@ class ConfigCenter {
   int Load(LoadMode mode = LoadMode::RepairFile);
   int Save();
   // Only connection/admission preferences cross into the SYSTEM host profile.
-  std::string ExportSharedHostConfig(std::optional<bool> ip_only = {}) const;
+  std::string ExportSharedHostConfig(std::optional<bool> ip_only = {},
+                                     std::optional<bool> enable_ip = {}) const;
   // The protected machine snapshot is authoritative for the SYSTEM host.
   // The caller must successfully publish it before changing live policy.
-  void UsePersistedHostIpPolicy(bool only) { ip_direct_only_ = only; }
-  int MirrorHostIpPolicy(bool only);
+  void UsePersistedHostIpPolicy(bool only, std::optional<bool> enable_ip = {}) {
+    if (enable_ip) enable_ip_direct_ = *enable_ip;
+    ip_direct_only_ = only;
+  }
+  int MirrorHostIpPolicy(bool only, std::optional<bool> enable_ip = {});
   int ApplySharedHostConfig(const std::string& contents, bool* save_failed = nullptr,
-                            bool import_ip_policy = false);
+                            bool import_ip_policy = false, bool apply_lan_availability = false);
 
  private:
   int CommitIni(bool warn_only = false);
   int StoreValues(std::initializer_list<std::pair<const char*, std::string>> values);
   mutable std::mutex file_path_mutex_;
-  std::string config_path_;
+  std::filesystem::path config_path_;
   struct IniStorage;
   std::unique_ptr<IniStorage> ini_;
   const char* section_ = "Settings";
@@ -198,6 +225,8 @@ class ConfigCenter {
   int relay_start_bitrate_bps_ = kDefaultRelayStartBitrateBps;
   static constexpr bool kDefaultDisableReceiverPaddingProbing = true;
   bool disable_receiver_padding_probing_ = kDefaultDisableReceiverPaddingProbing;
+  mutable std::mutex proxy_mutex_;
+  ProxySettings proxy_;
   std::string signal_server_host_ = "";
   std::string signal_server_host_default_ = "api.crossdesk.cn";
   int signal_server_port_ = 0;
@@ -207,9 +236,12 @@ class ConfigCenter {
   bool enable_daemon_ = false;
   std::atomic<bool> enable_privacy_screen_{false};
   std::atomic<bool> privacy_local_unlock_allowed_{true};
+#if defined(_WIN32) || defined(__APPLE__)
   std::atomic<PrivacyScreenMode> privacy_screen_mode_{kDefaultPrivacyScreenMode};
+#endif
 #ifdef __APPLE__
   std::atomic<bool> auto_virtual_display_{true};
+  std::atomic<bool> macos_immersive_fullscreen_{true};
 #endif
   std::atomic<bool> mute_local_audio_{false};
   std::atomic<bool> lock_on_disconnect_{false};

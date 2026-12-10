@@ -68,6 +68,8 @@ final class RemoteVideoView extends FrameLayout implements SurfaceHolder.Callbac
     Runnable remoteFocusChanged;
     CursorPositionListener cursorPositionListener;
 
+    void setCursor(int shape, RemoteCursorBitmap bitmap) {}
+
     void setStreamFrameRate(int fps) {}
 
     void refreshCursorVisibility() { cursor.invalidate(); }
@@ -168,7 +170,6 @@ final class RemoteVideoView extends FrameLayout implements SurfaceHolder.Callbac
 
     private final Runnable longPressRunnable = this::handleLongPressTimeout;
     private final Runnable autoHideCursorRunnable = this::fadeOutDirectCursor;
-
     RemoteVideoView(Context context, NativeSession session) {
         this(context, new Session() {
             @Override public boolean supportsNativeTouch() { return session.supportsNativeTouch(); }
@@ -180,10 +181,13 @@ final class RemoteVideoView extends FrameLayout implements SurfaceHolder.Callbac
             @Override public void surface(Surface surface) { session.surface(surface); }
             @Override public void touch(float[] points) { session.touch(points, false); }
             @Override public boolean isViewOnly() { return session.isViewOnly(); }
-        });
+        }, SynthesizedMouseWheel.isSupportedDevice());
+    }
+    RemoteVideoView(Context context, Session session) {
+        this(context, session, false);
     }
 
-    RemoteVideoView(Context context, Session session) {
+    RemoteVideoView(Context context, Session session, boolean synthesizedWheelEnabled) {
         super(context);
         this.session = session;
         density = context.getResources().getDisplayMetrics().density;
@@ -195,7 +199,6 @@ final class RemoteVideoView extends FrameLayout implements SurfaceHolder.Callbac
         twoFingerTapSlopPx = 10f * density;
 
         reloadMousePreferences(context.getSharedPreferences("settings", Context.MODE_PRIVATE));
-
         mouseInput = new RemoteMouseInput(this::sendMouse);
         mouseInput.relativeMotion = (dx, dy, dtMs) -> moveRelativeBallistic(dx, dy, dtMs, false);
         mouseInput.directPixelMotion = this::moveDirectScreenDelta;
@@ -399,7 +402,6 @@ final class RemoteVideoView extends FrameLayout implements SurfaceHolder.Callbac
         frameHeight = height;
         fit();
     }
-
     void resetViewport() {
         releaseMouse();
         viewport.reset();
@@ -454,6 +456,7 @@ final class RemoteVideoView extends FrameLayout implements SurfaceHolder.Callbac
         video.setTranslationY(active.offsetY());
         mouseInput.viewportWidth = active.width();
         mouseInput.viewportHeight = active.height();
+        if (videoBottomChanged != null) videoBottomChanged.accept(Math.round(active.top() + active.height()));
         notifyCursorPosition(false);
         cursor.invalidate();
     }
@@ -551,25 +554,10 @@ final class RemoteVideoView extends FrameLayout implements SurfaceHolder.Callbac
         return super.onApplyWindowInsets(insets);
     }
 
-    @SuppressWarnings("deprecation") // Android 10 exposes system gesture insets via the legacy getter.
     private void updateGestureExclusion(WindowInsets insets) {
         if (Build.VERSION.SDK_INT < 29) return;
-        List<Rect> edges = new ArrayList<>(2);
-        int width = getWidth();
-        int height = getHeight();
-        if (sessionGestureExclusion && !pictureInPicture && !isViewOnly()
-                && insets != null && width > 0 && height > 0) {
-            Insets gestures = Build.VERSION.SDK_INT >= 30
-                    ? insets.getInsets(WindowInsets.Type.systemGestures()) : insets.getSystemGestureInsets();
-            int left = gestures.left;
-            int right = gestures.right;
-            if (left == 0 && right == 0) {
-                left = right = Math.min(width / 2, Math.round(24 * density));
-            }
-            if (left > 0) edges.add(new Rect(0, 0, Math.min(left, width), height));
-            if (right > 0) edges.add(new Rect(Math.max(0, width - right), 0, width, height));
-        }
-        setSystemGestureExclusionRects(edges);
+        // 放开全屏左右边缘系统手势排除区，避免全面屏侧滑返回手势被拦截成移动鼠标
+        setSystemGestureExclusionRects(java.util.Collections.emptyList());
     }
 
     @Override protected void onSizeChanged(int w, int h, int oldw, int oldh) {
@@ -578,7 +566,6 @@ final class RemoteVideoView extends FrameLayout implements SurfaceHolder.Callbac
         cancelPen();
         post(this::fit);
     }
-
     private float smoothedSpeedDpPerMs;
     private float palmSpeedDpPerMs;
 
@@ -1212,7 +1199,6 @@ final class RemoteVideoView extends FrameLayout implements SurfaceHolder.Callbac
     @Override public void surfaceCreated(SurfaceHolder holder) { session.surface(holder.getSurface()); }
     @Override public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) { }
     @Override public void surfaceDestroyed(SurfaceHolder holder) { releaseMouse(); session.surface(null); }
-
     @Override protected void onDetachedFromWindow() {
         handler.removeCallbacks(autoHideCursorRunnable);
         if (cursorFadeAnimator != null) {
@@ -1323,7 +1309,6 @@ final class RemoteVideoView extends FrameLayout implements SurfaceHolder.Callbac
                     ? Color.argb(alphaInt, 0xEA, 0xF2, 0xFF)
                     : Color.argb(alphaInt, 0xFF, 0xFF, 0xFF));
             canvas.drawPath(arrow, paint);
-
             canvas.restoreToCount(saved);
         }
     }

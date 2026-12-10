@@ -242,6 +242,7 @@ final class RemoteKeyboard extends LinearLayout {
         // Remote desktop canvas is always dark; keep keyboard bar sleek dark-translucent so it blends naturally.
         return true;
     }
+    boolean isComputer() { return computer; }
 
     private boolean isCompactLandscapeIme() {
         Configuration c = getResources().getConfiguration();

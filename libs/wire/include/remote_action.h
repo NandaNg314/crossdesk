@@ -43,6 +43,8 @@ enum ControlType {
   microphone_status = 19,
   cursor_image = 20,
   display_windows = 21,
+  disconnect_lock_request = 22,
+  disconnect_lock_result = 23,
 };
 
 enum class MicrophoneState { off, ready, busy, unavailable };
@@ -95,6 +97,8 @@ struct Mouse {
   // Displacement in host display pixels, read when relative && flag == move.
   float dx;
   float dy;
+  // Signed 1/120-notch units for precise scrolling. Zero uses legacy steps (s).
+  int wheel_delta;
 };
 
 struct Key {
@@ -198,7 +202,10 @@ struct HostInfo {
   bool supports_video_codec_status;
   bool supports_text_input;
   bool supports_relative_mouse;
+  bool supports_precise_wheel;
   bool supports_display_windows;
+  bool supports_display_input;
+  bool supports_separate_display_cursor;
   bool display_windows_reported;  // The host explicitly advertised support or lack of it.
   bool supports_native_touch;
   bool supports_native_pen;
@@ -210,6 +217,7 @@ struct HostInfo {
   // Optional; legacy peers keep the original single-file transfer UI.
   bool supports_file_browser;
   bool supports_chunked_clipboard_text;
+  bool supports_clipboard_write_ack;
   bool supports_file_clipboard;
   int file_clipboard_version;
   // A controller advertises this after its cursor receiver is ready.
@@ -243,6 +251,7 @@ struct PrivacyStatus {
   char reason[256];
   // Monotonic event counter retained across status heartbeats and recovery.
   uint32_t local_unlock_revision;
+  bool physical_displays_off;
 };
 
 struct VideoSettings {
@@ -257,6 +266,7 @@ struct VideoSettings {
 struct VideoCodecStatus {
   char encoder[128];
   char hevc_timeout_stream[128];
+  char capture_method[64];
 };
 
 inline constexpr int kMinVideoFrameRate = 15;
@@ -293,13 +303,21 @@ struct RemoteAction {
     VideoCodecStatus vcs;
   };
 
+  // Only hosts supporting a one-time lock advertise their disconnect policy.
+  std::optional<bool> lock_on_disconnect;
+  bool other_controllers_connected = false;
+  uint32_t lock_request_id = 0;
+  bool lock_accepted = false;
+
   // Optional order of pointer events across the motion and reliable streams.
   uint64_t pointer_sequence = 0;
+  int mouse_display = -1;  // An absolute pointer target, or the host-selected display.
 
   // Committed UTF-8 text. Kept outside the POD union for automatic ownership.
   std::string text;
   CursorImage cursor_bitmap;
   std::vector<int> window_displays;
+  bool separate_display_cursor = false;
   // Changed contacts in one sampling frame. An empty frame cancels the gesture.
   std::vector<TouchContact> contacts;
   int touch_display = 0;

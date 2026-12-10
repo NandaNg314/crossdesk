@@ -54,6 +54,7 @@ final class SessionControls extends FrameLayout {
         default void virtualMouse() { }
         default boolean autoRotate() { return true; }
         default void setAutoRotate(boolean enabled) { }
+        default boolean layoutTextEnabled() { return false; }
         default boolean textEdit(int deletions, String value) { return false; }
         void videoSettings(int field, int value);
         default void retryVideoSettings() { }
@@ -63,6 +64,7 @@ final class SessionControls extends FrameLayout {
         void saveFile();
         void secureAttention();
         default void releasePhysicalKeys() { }
+        default void toggleMicrophone() { }
         default void togglePrivacy() { }
     }
 
@@ -101,6 +103,8 @@ final class SessionControls extends FrameLayout {
     private RemoteVideoView gameVideo;
     private GamePadView gamePad;
     private boolean gameActive;
+    boolean gameModeActive() { return gameActive; }
+    void refreshMicrophone() { }
 
     void attachGamePad(NativeSession session, RemoteVideoView video) {
         attachGamePad(session, video, null);

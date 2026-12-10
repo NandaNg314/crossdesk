@@ -160,10 +160,10 @@ final class MobileUi {
                 case "scroll_wheel":
                     c.drawRoundRect(7,2,17,22,5,5,paint);path(c,10,7,12,5,14,7);path(c,10,17,12,19,14,17);c.drawLine(10,12,14,12,paint);break;
                 case "monitor_eye":
-                    paint.setStrokeWidth(2);
                     c.drawRoundRect(2,3,22,17,2,2,paint);
                     path(c,12,17,12,21);
-                    path(c,8,21,16,21);
+                    path(c,7,21,17,21);
+                    if (name.equals("display")) break;
                     Path eye = new Path();
                     eye.setFillType(Path.FillType.EVEN_ODD);
                     eye.moveTo(5,10);
@@ -177,6 +177,7 @@ final class MobileUi {
                     break;
                 case "sliders":
                     for(int y=6;y<=18;y+=6){c.drawLine(3,y,21,y,paint);c.drawCircle(y==12?15:8,y,2,paint);}break;
+                case "microphone":c.drawRoundRect(9,2,15,14,3,3,paint);c.drawArc(5,4,19,18,0,180,false,paint);path(c,12,18,12,22);path(c,8,22,16,22);break;
                 case "audio":path(c,3,9,7,9,12,4,12,20,7,15,3,15,3,9);c.drawArc(10,5,21,19,-65,130,false,paint);break;
                 case "audio_off":
                     path(c,3,9,7,9,12,4,12,20,7,15,3,15,3,9);path(c,16,9,21,15);path(c,21,9,16,15);break;

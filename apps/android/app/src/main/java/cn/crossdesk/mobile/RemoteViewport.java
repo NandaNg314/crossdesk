@@ -33,8 +33,10 @@ final class RemoteViewport {
         return fillScreen;
     }
 
-    void fit(int width, int height, int videoWidth, int videoHeight) {
-        if (width <= 0 || height <= 0 || videoWidth <= 0 || videoHeight <= 0) return;
+    boolean fit(int width, int height, int videoWidth, int videoHeight) {
+        if (width <= 0 || height <= 0 || videoWidth <= 0 || videoHeight <= 0) return false;
+        boolean resized = containerWidth > 0 && !isFittedTo(width, height);
+        if (resized) clearMouseBarAdjustment();
         containerWidth = width;
         containerHeight = height;
         double fitScale = fillScreen
@@ -46,6 +48,11 @@ final class RemoteViewport {
         baseLeft = (width - baseWidth) / 2;
         baseTop = (height - baseHeight) / 2;
         constrainOffset();
+        return resized;
+    }
+
+    boolean isFittedTo(int width, int height) {
+        return baseWidth > 0 && containerWidth == width && containerHeight == height;
     }
 
     int baseWidth() { return baseWidth; }
@@ -60,7 +67,7 @@ final class RemoteViewport {
     float top() { return basePictureTop() + keyboardMouseOffset - keyboardLift(); }
     boolean isZoomed() { return scale > 1.001f; }
     int visibleHeight() { return Math.max(0, containerHeight - keyboardInset); }
-    boolean fixedPicture() { return fixedPicture; }
+    private boolean canPanForPointer() { return isZoomed() && !fixedPicture; }
     void setFixedPicture(boolean value) {
         fixedPicture = value;
         if (value) clearMouseBarAdjustment();
@@ -74,9 +81,8 @@ final class RemoteViewport {
         if (Float.isNaN(keyboardAnchorY)) return 0;
         float keyboardTop = visibleHeight();
         float originalY = basePictureTop() + keyboardAnchorY * height();
-        float y = originalY + keyboardMouseOffset;
-        if (Math.max(originalY, y) < keyboardTop) return 0;
-        return Math.max(0, y - Math.max(0, keyboardTop - keyboardMargin));
+        if (originalY < keyboardTop) return 0;
+        return Math.max(0, originalY - Math.max(0, keyboardTop - keyboardMargin));
     }
 
     boolean contains(float x, float y) {
@@ -87,11 +93,22 @@ final class RemoteViewport {
     float normalizedX(float x) { return clamp((x - left()) / Math.max(1, width()), 0, 1); }
     float normalizedY(float y) { return clamp((y - top()) / Math.max(1, height()), 0, 1); }
 
+    // Move the hot spot into the new bounds while keeping the refitted desktop in place.
+    float clampMouseBarX(float x, float maxX) {
+        return normalizedX(clamp(left() + x * width(), 0, maxX));
+    }
+
+    float clampMouseBarY(float y, float maxY) {
+        return normalizedY(clamp(top() + y * height(), 0, maxY));
+    }
+
     // Translate the desktop just enough to keep the hot spot and its attached keys reachable.
     void fitMouseBar(float x, float y, float maxX, float maxY) {
-        float px = left() + x * width(), py = basePictureTop() + y * height();
-        offsetX += clamp(px, 0, maxX) - px;
-        float adjustment = clamp(py, 0, maxY) - py;
+        if (!canPanForPointer()) return;
+        float startY = basePictureTop() - keyboardLift();
+        float px = left() + x * width(), py = startY + y * height();
+        offsetX += boundedPan(clamp(px, 0, maxX) - px, left(), width(), containerWidth);
+        float adjustment = boundedPan(clamp(py, 0, maxY) - py, startY, height(), containerHeight);
         if (keyboardInset > 0) keyboardMouseOffset = adjustment;
         else offsetY += adjustment;
     }
@@ -107,8 +124,6 @@ final class RemoteViewport {
         if (baseWidth == 0 || baseHeight == 0 || !Float.isFinite(factor) || factor <= 0) return;
         if (keyboardInset > 0 && Float.isNaN(pinchLift)) pinchLift = keyboardLift();
         float nextScale = clamp(scale * factor, 1, MAXIMUM_SCALE);
-        // Returning to fit must clear cursor-edge panning too, including a
-        // pinch that starts at 1x with an already shifted image.
         if (nextScale == 1) { resetTransform(); return; }
         float ratio = nextScale / scale;
         float focusFromCenterX = focusX - (baseLeft + baseWidth / 2f);
@@ -144,6 +159,10 @@ final class RemoteViewport {
         keyboardMargin = margin;
         constrainOffset();
         return true;
+    }
+
+    void panForPointer(float nextX, float nextY, float inset) {
+        panForPointer(nextX, nextY, nextY, 0f, inset);
     }
 
     void panForPointer(float nextX, float nextY, float previousY, float dy, float inset) {
@@ -222,16 +241,12 @@ final class RemoteViewport {
         return clamp(position, margin, length - margin) - position;
     }
 
-    // Continuing outward at the vertical image edge can also pan the image at 1x.
-    private static float pointerOverflow(float position, float delta, float low, float high) {
-        if (delta > 0) return Math.min(delta, Math.max(0, position + delta - high));
-        if (delta < 0) return Math.max(delta, Math.min(0, position + delta - low));
-        return 0;
+    // Move only as far as the image extends beyond that side of the video surface.
+    private static float boundedPan(float delta, float start, float size, float surfaceSize) {
+        return clamp(delta, Math.min(0, surfaceSize - (start + size)), Math.max(0, -start));
     }
 
     void finishGesture() {
-        // Ordinary pointer gestures at 1x retain edge panning. Only a zoom
-        // snapping back to its minimum restores the complete centered image.
         if (scale > 1 && !isZoomed()) resetTransform();
         if (!Float.isNaN(pinchLift)) {
             pinchLift = Float.NaN;
@@ -239,10 +254,14 @@ final class RemoteViewport {
         }
     }
 
-    private void resetTransform() { scale = 1; offsetX = offsetY = 0; edgePanned = false; }
+    private void resetTransform() {
+        scale = 1;
+        offsetX = offsetY = 0;
+        edgePanned = false;
+        clearMouseBarAdjustment();
+    }
     void reset() {
         lastInputY = keyboardAnchorY = pinchLift = Float.NaN;
-        clearMouseBarAdjustment();
         resetTransform();
     }
 

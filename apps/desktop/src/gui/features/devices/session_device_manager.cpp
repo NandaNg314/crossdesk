@@ -118,7 +118,7 @@ uint64_t SessionDeviceManager::RecordCaptureCadence(
                               now - capture_metrics_started_)
                               .count();
   if (elapsed_us >= 2000000) {
-    if (capture_forwarded_) {
+    if (capture_callbacks_) {
       const char* source = capture_secure_callbacks_ == 0 ? "normal_desktop"
                            : capture_secure_callbacks_ == capture_callbacks_
                                ? "secure_desktop"
@@ -134,7 +134,7 @@ uint64_t SessionDeviceManager::RecordCaptureCadence(
           capture_callbacks_ * 1000000.0 / elapsed_us,
           capture_forwarded_ * 1000000.0 / elapsed_us, capture_callbacks_,
           capture_rate_drops_, capture_forwarded_, capture_send_errors_,
-          capture_max_gap_us_, capture_send_us_ / capture_forwarded_,
+          capture_max_gap_us_, capture_forwarded_ ? capture_send_us_ / capture_forwarded_ : 0,
           capture_max_send_us_, elapsed_us / 1000);
     }
     capture_metrics_started_ = now;
@@ -157,11 +157,20 @@ uint64_t SessionDeviceManager::RecordCaptureCadence(
 }
 
 void SessionDeviceManager::Initialize() {
+#ifdef __APPLE__
+  mac_keyboard_source_.Refresh();
+#endif
   screen_capturer_factory_ = new ScreenCapturerFactory();
   device_controller_factory_ = new DeviceControllerFactory();
   keyboard_capturer_ =
       static_cast<KeyboardCapturer *>(device_controller_factory_->Create(
           DeviceControllerFactory::Device::Keyboard));
+  if (keyboard_capturer_) {
+    keyboard_capturer_->SetTextCallback([this](std::string text) {
+      if (captured_keyboard_inputs_.PushText(std::move(text)) && keyboard_wakeup_)
+        keyboard_wakeup_();
+    });
+  }
 }
 
 int SessionDeviceManager::EnsureCaptureReady() {
@@ -243,6 +252,11 @@ int SessionDeviceManager::InitializeScreenCapturer() {
         // MiniRTC: a broadcast also reaches newly joining peers whose ICE
         // transport is not ready yet.
         if (connected_remote_ids.empty()) return;
+#ifdef _WIN32
+        // Backend progress, including the isolated-frame acknowledgement,
+        // must continue while we withhold transitional desktop frames.
+        if (!from_secure_desktop && owner_.DeferDisplayPublication()) return;
+#endif
 
         if (stream_id.empty()) {
           if (!invalid_video_stream_id_logged_) {
@@ -383,6 +397,11 @@ int SessionDeviceManager::InitializeScreenCapturer() {
                     if (request_keyframe)
                       MiniRtcRequestVideoKeyFrame(peer, stream_id.c_str());
                     if (!send_frame) return 0;
+#ifdef _WIN32
+                    if (request_keyframe)
+                      LOG_DEBUG("Forwarding desktop keyframe request with {} {}x{}",
+                                stream_id, width, height);
+#endif
                     output->captured_timestamp = MiniRtcGetSystemTimeMicros(peer);
                     return PeerSendVideoFrameToPeer(peer, output, stream_id.c_str(),
                                                     wire.data(), wire.size());
@@ -728,8 +747,8 @@ int SessionDeviceManager::StartKeyboardCapturer() {
           auto *devices = static_cast<SessionDeviceManager *>(user_ptr);
           // Native hooks only enqueue; forwarding and logging stay off the
           // hook thread so they cannot trigger LowLevelHooksTimeout.
-          devices->captured_keyboard_inputs_.Push(
-              {key_code, is_down, scan_code, extended});
+          if (devices->captured_keyboard_inputs_.Push({key_code, is_down, scan_code, extended}) &&
+              devices->keyboard_wakeup_) devices->keyboard_wakeup_();
         }
       },
       this);
@@ -797,8 +816,6 @@ int SessionDeviceManager::InitializeAudioOutput() {
 }
 
 int SessionDeviceManager::DestroyAudioOutput() {
-  for (const auto& [_, stream] : output_streams_)
-    SDL_DestroyAudioStream(stream);
   output_streams_.clear();
   if (output_device_) {
     SDL_CloseAudioDevice(output_device_);
@@ -810,7 +827,6 @@ int SessionDeviceManager::DestroyAudioOutput() {
 void SessionDeviceManager::ClearAudio(const std::string& remote_id) {
   const auto found = output_streams_.find(remote_id);
   if (found == output_streams_.end()) return;
-  SDL_DestroyAudioStream(found->second);
   output_streams_.erase(found);
   // An open SDL playback device can keep the Windows audio driver active even
   // without queued samples. Release it when no peer needs playback anymore.
@@ -819,30 +835,16 @@ void SessionDeviceManager::ClearAudio(const std::string& remote_id) {
 
 void SessionDeviceManager::PushAudio(const std::string& remote_id,
                                      const char *data, size_t size) {
-  if (!data || size == 0 || owner_.unattended_host_) return;
+  if (!data || !size || size % sizeof(int16_t) || owner_.unattended_host_) return;
   if (InitializeAudioOutput() != 0) return;
-  auto found = output_streams_.find(remote_id);
-  if (found == output_streams_.end()) {
-    SDL_AudioSpec spec{};
-    spec.freq = 48000;
-    spec.format = SDL_AUDIO_S16;
-    spec.channels = 1;
-    auto* stream = SDL_CreateAudioStream(&spec, &spec);
-    if (!stream) {
-      LOG_ERROR("Failed to create output stream: {}", SDL_GetError());
-      if (output_streams_.empty()) DestroyAudioOutput();
-      return;
-    }
-    if (!SDL_BindAudioStream(output_device_, stream)) {
-      LOG_ERROR("Failed to bind output stream: {}", SDL_GetError());
-      SDL_DestroyAudioStream(stream);
-      if (output_streams_.empty()) DestroyAudioOutput();
-      return;
-    }
-    found = output_streams_.emplace(remote_id, stream).first;
+  auto [it, inserted] = output_streams_.try_emplace(remote_id);
+  if (inserted && !it->second.Open(output_device_)) {
+    LOG_ERROR("Failed to open peer audio stream: {}", SDL_GetError());
+    ClearAudio(remote_id);
+    return;
   }
-  if (!SDL_PutAudioStreamData(found->second, data, static_cast<int>(size))) {
-    LOG_ERROR("Failed to push audio data: {}", SDL_GetError());
+  if (!it->second.Push(data, size)) {
+    LOG_ERROR("Failed to queue peer audio: {}", SDL_GetError());
     ClearAudio(remote_id);
   }
 }
@@ -879,6 +881,10 @@ void SessionDeviceManager::UpdateInteractions(bool window_shortcut_in_progress) 
   auto controllers = owner_.ConnectedControllers(&newest_epoch);
 #else
   auto controllers = owner_.ConnectedControllers();
+#endif
+#ifdef __APPLE__
+  mac_keyboard_source_.Refresh();
+  if (!controllers.empty()) owner_.SyncMacKeyboardInput(controllers);
 #endif
   // The interactive frontend also captures audio for mirrored Windows sessions.
   speaker_capture_.SetMuteLocalOutput(!owner_.unattended_host_ &&
@@ -955,6 +961,8 @@ void SessionDeviceManager::UpdateInteractions(bool window_shortcut_in_progress) 
   if (!capture_needed && !owner_.screen_capturer_is_started_ && screen_capturer_)
     RefreshIdleDisplays();
   if (!capture_needed) next_capture_start_retry_ = {};
+  capture_method_.store(owner_.screen_capturer_is_started_ && !capture_stop_pending_
+                            ? screen_capturer_->CaptureMethod() : "");
 
 #if defined(__linux__) && !defined(__OHOS__)
   if (share_was_ended != WaylandShareEnded()) {
@@ -1003,8 +1011,17 @@ void SessionDeviceManager::UpdateInteractions(bool window_shortcut_in_progress) 
     }
   }
 
+#ifdef _WIN32
+  // Sample readiness before syncing: the cached list may still describe the
+  // physical output even though the capture thread already saw the IDD frame.
+  const bool publish_display = owner_.display_publication_pending_ &&
+                               !owner_.WaitingForPrivacyDisplay();
+#endif
   if (owner_.screen_capturer_is_started_ && !capture_stop_pending_ && SyncDisplayInfo()) {
 #if defined(_WIN32) || defined(__OHOS__) || defined(__linux__)
+#ifdef _WIN32
+    std::lock_guard captures_lock(display_captures_mutex_);
+#endif
     const int active_display = screen_capturer_->GetCurrentMonitorIndex();
     const auto displays = display_info_list();
     if (active_display >= 0 &&
@@ -1019,6 +1036,21 @@ void SessionDeviceManager::UpdateInteractions(bool window_shortcut_in_progress) 
 #endif
   }
 
+#ifdef _WIN32
+  if (owner_.mouse_controller_is_started_ && !controllers.empty()) {
+    std::unique_lock lock(mouse_controller_mutex_, std::try_to_lock);
+    if (lock && mouse_controller_) touch_.RefreshStationaryContacts(*mouse_controller_, now);
+  }
+  if (publish_display) {
+    capture_restart_pending_ = true;
+    owner_.display_publication_pending_ = false;
+    if (!controllers.empty()) {
+      LOG_INFO("Privacy: resuming desktop video and display geometry");
+      for (const auto& id : controllers)
+        owner_.AnnounceHostCapabilities(id);
+    }
+  }
+#endif
   if (owner_.start_keyboard_capturer_ && owner_.focus_on_stream_window_ &&
       !owner_.privacy_.Snapshot().input_blocked) {
     // Keep repeats and releases with the window handler that saw the press.
@@ -1078,9 +1110,13 @@ void SessionDeviceManager::DrainCapturedKeyboardInput() {
     owner_.keyboard_.RecoverCapturedState(inputs.pressed);
     return;
   }
-  for (const KeyboardInput &input : inputs.events) {
-    owner_.keyboard_.SendKeyCommand(input.key_code, input.is_down,
-                                    input.scan_code, input.extended);
+  for (const auto& event : inputs.events) {
+    if (event.text.empty()) {
+      const auto& key = event.key;
+      owner_.keyboard_.SendKeyCommand(key.key_code, key.is_down, key.scan_code, key.extended);
+    } else {
+      owner_.keyboard_.SendText(event.text);
+    }
   }
 }
 
@@ -1119,10 +1155,11 @@ InputOutcome SessionDeviceManager::ApplyTouch(const std::string& id,
 }
 
 bool SessionDeviceManager::SendMouseCommand(const RemoteAction &action,
-                                            int selected_display) {
+                                           int selected_display,
+                                           uint64_t modifier_flags) {
   std::lock_guard lock(mouse_controller_mutex_);
   if (mouse_controller_) {
-    return mouse_controller_->SendMouseCommand(action, selected_display) == 0;
+    return mouse_controller_->SendMouseCommand(action, selected_display, modifier_flags) == 0;
   }
   return false;
 }
@@ -1133,8 +1170,17 @@ int SessionDeviceManager::SwitchDisplay(int display_id) {
     std::lock_guard lock(mouse_controller_mutex_);
     if (!touch_.Cancel(mouse_controller_)) return -1;
   }
+#ifdef _WIN32
+  std::lock_guard lock(display_captures_mutex_);
+  // DXGI permits one duplication of an output per process. Release the
+  // independent capture before the interactive capturer acquires that output.
+  std::erase_if(display_captures_, [display_id](const auto& item) { return item.first.slot == display_id; });
+#endif
   const int ret = screen_capturer_->SwitchTo(display_id);
-  if (ret == 0) SyncDisplayInfo();
+  if (ret == 0) {
+    owner_.selected_display_ = display_id;
+    SyncDisplayInfo();
+  }
   return ret;
 }
 
@@ -1142,6 +1188,10 @@ InputOutcome SessionDeviceManager::ResetToInitialDisplay() {
   if (!screen_capturer_) {
     return InputOutcome::ignored;
   }
+#ifdef _WIN32
+  std::lock_guard lock(display_captures_mutex_);
+  std::erase_if(display_captures_, [](const auto& item) { return item.first.slot == 0; });
+#endif
   const int ret = screen_capturer_->ResetToInitialMonitor();
   if (ret != 0) {
     LOG_WARN("Reset to initial display failed, ret={}", ret);
@@ -1171,9 +1221,13 @@ std::vector<HostDisplay> SessionDeviceManager::host_display_list() const {
 }
 
 void SessionDeviceManager::DestroyDevices() {
-  for (auto& [_, capture] : display_captures_)
-    if (capture.capturer) capture.capturer->Destroy();
-  display_captures_.clear();
+  {
+    std::lock_guard lock(display_captures_mutex_);
+    for (auto& [_, capture] : display_captures_)
+      if (capture.capturer) capture.capturer->Destroy();
+    display_captures_.clear();
+  }
+  capture_method_.store("");
   wayland_share_ended_ = false;
   capture_stop_pending_ = false;
   owner_.screen_capturer_is_started_ = false;

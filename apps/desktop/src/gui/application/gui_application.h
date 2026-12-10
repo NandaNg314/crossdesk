@@ -26,6 +26,7 @@
 namespace crossdesk {
 
 class UpdateChecker;
+class UnattendedPower;
 namespace updater { class Controller; }
 
 // Slint application shell. GuiRuntime remains the owner of transport, media,
@@ -37,7 +38,7 @@ public:
 
   int Run(bool login_launch = false);
 #ifdef _WIN32
-  int RunUnattended(void* stop_event, void* heartbeat);
+  int RunUnattended(void* stop_event, UnattendedPower& power);
 #endif
 
 private:
@@ -69,14 +70,22 @@ private:
   void Tick();
   void UpdateTickInterval();
 #ifdef _WIN32
+  bool stop_service_on_tray_exit_ = false;
   void TickLocalHost();
+  void FinishHostProxySave(uint64_t request, bool accepted);
+  uint64_t host_proxy_save_request_ = 0;
+  bool host_proxy_save_gallery_ = false;
+  int host_proxy_draft_version_ = 0;
+  std::string previous_host_proxy_;
   void PollHostPresence(uint64_t now);
   std::unique_ptr<ServiceQueryWorker> host_presence_worker_;
   uint64_t next_host_presence_query_ = 0;
   std::optional<bool> service_host_online_;
+  bool service_host_restarting_ = false;
   bool service_host_in_other_session_ = false;
 #endif
   void PollUpdateCheck();
+  std::string DiagnosticReport(bool failure) const;
   void ExportDiagnosticLogs();
   void PollDiagnosticExport();
   void ShareLocalCursorState();
@@ -84,6 +93,10 @@ private:
   void HandlePasswordChangeResult();
   void HandleCredentialRecovery();
   void SyncMainWindow();
+  void ManageInvite(bool lan, const std::string& action, int minutes = 0,
+                    int uses = TemporaryPassword::unlimited);
+  void SyncTemporaryPassword();
+  bool invite_was_online_ = false;
   void ShowGalleryWindow();
   void CloseGalleryWindow();
   void SyncWindowGeometry(bool gallery_window);
@@ -115,7 +128,10 @@ private:
   void SyncStreamWindows();
   void InitializeStreamWindow(StreamView& view);
   void SyncStreamWindow(StreamView& view);
+  void SyncStreamDisplayTabs(StreamView& view, bool connected);
   void SyncDisplayWindows(StreamView& view);
+  void BindDisplayWindowInput(StreamView& view, int slot);
+  bool SwitchStreamDisplay(StreamView& view, int slot);
   void SyncSessionUnlock(StreamView& view);
   void SyncStreamCursor(StreamView& view);
   void ShowStreamWindow(const std::shared_ptr<RemoteSession>& session);
@@ -134,8 +150,10 @@ private:
   void SyncStreamKeyboardFocus();
   bool RequestWindowFullscreen(StreamView& view);
   bool WindowFullscreenKeyDown();
-  void SetStreamKeyboardFocus(StreamView& view, bool focused);
-  bool AcceptStreamInput(StreamView& view);
+  void SetStreamKeyboardFocus(StreamView& view, bool focused, int slot = -1);
+  void RestoreClipboardFocus(RemoteSession& session);
+  bool UpdateStreamKeyboardCapture(StreamView& view);
+  bool AcceptStreamInput(StreamView& view, int slot = -1);
   void SyncIncomingControllers();
   void SyncTrustedDevices();
   void SyncFileTransferNotifications();
@@ -155,7 +173,7 @@ private:
   bool PersistSettingsFromUi(bool gallery_window);
   void StopIdConnections();
   bool CanChangeIpOnlyPolicy() const;
-  bool SaveIpOnlyPolicy(bool only);
+  bool SaveNetworkAccess(bool enable_ip, bool only);
   void SyncIpOnlyPolicyUi();
 #if _WIN32
   uint64_t next_ip_only_conflict_check_ = 0;
@@ -169,6 +187,8 @@ private:
 #endif
   void ConnectFromUi(const std::string &remote_id);
   void DisconnectSession(const std::string &remote_id);
+  void RequestDisconnectLock(StreamView& view);
+  uint32_t next_disconnect_lock_request_ = 0;
   void CloseDisconnectedSessions();
   void ResetPointerMotion();
   bool PrepareSensitivityCapture(StreamView& view, VideoPoint local, bool pressed);
@@ -178,10 +198,14 @@ private:
   std::optional<VideoPoint> MapRemotePointer(RemoteSession& session, float x, float y,
                                              bool apply_sensitivity = true);
   void SyncPointerShift(bool shift);
+  void FlushPointerMove();
   void SendPointerInput(int button, int kind, float x, float y, bool shift,
                         bool relative = false);
   void SendScrollInput(float delta_x, float delta_y, float x, float y, bool shift,
-                       bool relative = false);
+                       bool precise, bool relative = false);
+#if defined(_WIN32) || defined(__APPLE__) || (defined(__linux__) && !defined(__OHOS__))
+  KeyboardLayoutMode CurrentKeyboardLayoutMode();
+#endif
   void SendKeyInput(const std::string &text, bool pressed, bool control,
                     bool alt, bool shift, bool meta);
   void Cleanup();
@@ -195,6 +219,7 @@ private:
   bool OpenUrl(const std::string &url);
 
   std::unique_ptr<SlintUi> ui_;
+  std::shared_ptr<std::function<void()>> drain_keyboard_;
   std::unique_ptr<UpdateChecker> update_checker_;
 #if CROSSDESK_HAS_UPDATER
   std::unique_ptr<updater::Controller> updater_;
