@@ -1,17 +1,17 @@
 {
-  "version": "1.7.9-1",
+  "version": "1.7.9-2",
   "releaseDate": "2026-12-10",
-  "patch": "1. 同步上游 kunkundi/crossdesk dev (3916da0c) 与 minirtc (8ab79fd) 共 261 个提交（涵盖官方 v1.7.9 / v1.7.9-1）\n2. Windows 端：麦克风双向音频（内置 VB-CABLE 驱动包）、实时设备预览、断连自动锁屏、自定义光标形状、信令/会话代理、重连保留剪贴板、WGC 缩放与服务修复工具\n3. Android 端：重建 16KB 页对齐 arm64-v8a 原生库、修复控屏时系统侧滑返回失效、修复无面板按返回键弹出断开确认框、支持麦克风与外接键盘布局输入\n4. 保留 15–240 fps 高帧率、自定义码率上限、UU 远程双段虚拟鼠标及输入法防误粘贴护栏",
+  "patch": "1. Windows 被控端：修复微信输入法（WeType）/ 微软拼音及 Electron（Antigravity/VS Code/Chrome）下全角中文标点被 VK_PACKET 吞掉的问题，采用本机同步原子静默剪贴板粘贴 + 64MB 无损快照还原 + Win+V/监听双隔离\n2. Android 控制端：修复输入框非空时软键盘中文标点 KeyEvent 被吞、resetContext 提前失效 InputConnection 及快捷标点重启输入法问题\n3. 包含上游 v1.7.9 / v1.7.9-1 全部特性（麦克风语音、实时预览、断连锁屏、自定义光标、16KB 对齐原生库）并保留高帧率/自定义码率/UU 虚拟鼠标/侧滑返回修复",
   "downloads": {
     "windows-x64": {
-      "version": "1.7.9-1",
-      "filename": "crossdesk-win-x64-v1.7.9-1.exe",
-      "url": "https://github.com/NandaNg314/crossdesk/releases/download/v1.7.9-1/crossdesk-win-x64-v1.7.9-1.exe"
+      "version": "1.7.9-2",
+      "filename": "crossdesk-win-x64-v1.7.9-2.exe",
+      "url": "https://github.com/NandaNg314/crossdesk/releases/download/v1.7.9-2/crossdesk-win-x64-v1.7.9-2.exe"
     },
     "windows-x64-portable": {
-      "version": "1.7.9-1",
-      "filename": "crossdesk-win-x64-portable-v1.7.9-1.zip",
-      "url": "https://github.com/NandaNg314/crossdesk/releases/tag/v1.7.9-1"
+      "version": "1.7.9-2",
+      "filename": "crossdesk-win-x64-portable-v1.7.9-2.zip",
+      "url": "https://github.com/NandaNg314/crossdesk/releases/tag/v1.7.9-2"
     },
     "android-arm64": {
       "version": "1.7.9-2",
