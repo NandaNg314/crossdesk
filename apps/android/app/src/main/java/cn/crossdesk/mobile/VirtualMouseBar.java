@@ -68,6 +68,8 @@ final class VirtualMouseBar extends FrameLayout {
     private final FrameLayout expandedShell;
     private final MouseSilhouetteView silhouetteView;
     final int pointerLift;
+    private final Path pointer = new Path();
+    private final Paint pointerPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RemoteMouseInput input;
     private final MobileUi ui;
     private final float density;

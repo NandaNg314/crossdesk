@@ -100,6 +100,8 @@ final class RemoteVideoView extends FrameLayout implements SurfaceHolder.Callbac
     private static final int NO_MOUSE = Integer.MIN_VALUE;
     private int penPointer = -1, penDevice = NO_MOUSE;
     private boolean nativePenStroke;
+    private final java.util.HashSet<Integer> contacts = new java.util.HashSet<>();
+    private boolean nativeTouch, gameMode;
     private final RemoteViewport viewport = new RemoteViewport();
     private final RemoteViewport pictureInPictureViewport = new RemoteViewport();
     private final PointerBallistics.ScrollAccumulator scrollAccumulator = new PointerBallistics.ScrollAccumulator();
@@ -321,6 +323,7 @@ final class RemoteVideoView extends FrameLayout implements SurfaceHolder.Callbac
     void releaseMouse() {
         cancelTimers();
         cancelPen();
+        cancelContacts();
         syncHardwareMouseButtons(0);
         mouseInput.releaseAll();
         dragging = false;
@@ -717,6 +720,75 @@ final class RemoteVideoView extends FrameLayout implements SurfaceHolder.Callbac
         else mouseInput.gestureLeft(false);
         penPointer = -1;
         penDevice = NO_MOUSE;
+    }
+
+    void setNativeTouch(boolean value) {
+        if (nativeTouch == value) return;
+        releaseMouse();
+        nativeTouch = value;
+    }
+
+    void setGameMode(boolean active) {
+        releaseMouse();
+        gameMode = active;
+        refreshCursorVisibility();
+    }
+
+    void cancelContacts() {
+        if (contacts.isEmpty()) return;
+        contacts.clear();
+        session.touch(new float[0]);
+    }
+
+    boolean acceptsGameTaps() {
+        return gameMode && !nativeTouch && !pictureInPicture && !viewOnly && !session.isViewOnly() && session.supportsNativeTouch();
+    }
+
+    void sendGameTap(float px, float py) {
+        if (!acceptsGameTaps() || !viewport.contains(px, py)) return;
+        float nx = viewport.normalizedX(px), ny = viewport.normalizedY(py);
+        viewport.recordPrimaryInput(ny);
+        if (remoteFocusChanged != null) remoteFocusChanged.run();
+        session.touch(new float[]{0, 0, nx, ny});
+        session.touch(new float[]{0, 2, nx, ny});
+    }
+
+    boolean handleNativeTouch(MotionEvent event) {
+        if (!nativeTouch || pictureInPicture || viewOnly || session.isViewOnly() || !session.supportsNativeTouch()) return false;
+        int action = event.getActionMasked();
+        if (action == MotionEvent.ACTION_CANCEL) { cancelContacts(); return true; }
+        if (contacts.isEmpty() && action != MotionEvent.ACTION_DOWN && action != MotionEvent.ACTION_POINTER_DOWN) return true;
+        float[] frame = new float[4 * Math.min(event.getPointerCount(), 10)];
+        int size = 0;
+        for (int i = 0; i < event.getPointerCount(); i++) {
+            if (event.getToolType(i) != MotionEvent.TOOL_TYPE_FINGER) continue;
+            int id = event.getPointerId(i);
+            float px = event.getX(i), py = event.getY(i);
+            int phase = 1;
+            if (action != MotionEvent.ACTION_MOVE) {
+                if (i != event.getActionIndex()) continue;
+                if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) {
+                    if (!viewport.contains(px, py) || contacts.size() >= 10 || !contacts.add(id)) continue;
+                    if (contacts.size() == 1) {
+                        viewport.recordPrimaryInput(viewport.normalizedY(py));
+                        if (remoteFocusChanged != null) remoteFocusChanged.run();
+                    }
+                    phase = 0;
+                } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP) {
+                    phase = 2;
+                } else continue;
+            }
+            if (!contacts.contains(id)) continue;
+            frame[size++] = id;
+            frame[size++] = phase;
+            frame[size++] = viewport.normalizedX(px);
+            frame[size++] = viewport.normalizedY(py);
+            if (phase == 2) contacts.remove(id);
+        }
+        if (size > 0) {
+            session.touch(size == frame.length ? frame : java.util.Arrays.copyOf(frame, size));
+        }
+        return true;
     }
 
     private void penSample(MotionEvent event, int index, int history, int phase) {
