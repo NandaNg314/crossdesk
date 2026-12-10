@@ -33,6 +33,9 @@ class Clipboard {
   static TextWriteResult TrySetText(const std::string& text,
                                     std::optional<uint64_t> expected_change,
                                     uint64_t* written_sequence = nullptr);
+  // True when the current clipboard carries the Windows monitor-exclusion marker
+  // (e.g. transient internal punctuation paste), so sync must ignore it.
+  static bool IsMonitorExcluded();
 #endif
 
   static bool SetText(const std::string& text);

@@ -559,6 +559,12 @@ void ClipboardController::HandleLocalUpdate(LocalUpdate update) {
   const auto now = std::chrono::steady_clock::now();
   if (update == LocalUpdate::Poll && now < next_poll_) return;
   const auto change = ClipboardChangeCount();
+#ifdef _WIN32
+  if (Clipboard::IsMonitorExcluded()) {
+    if (change) sampled_change_ = change;
+    return;
+  }
+#endif
   // SDL notifications and focus changes bypass the fallback delay. Backends
   // without a sequence number only resample occasionally for missed events.
   const auto poll_interval = change ? std::chrono::milliseconds(250) : std::chrono::seconds(2);

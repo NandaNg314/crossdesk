@@ -9,7 +9,9 @@
 
 #include <Windows.h>
 
+#include <cstring>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "remote_action.h"
@@ -17,19 +19,62 @@
 
 namespace crossdesk {
 
+inline bool DecodeUtf8ToWideText(const std::string& text,
+                                 std::wstring& characters) {
+  characters.clear();
+  if (text.empty() || text.size() > kMaxTextInputBytes ||
+      text.find('\0') != std::string::npos) return false;
+  const int bytes = static_cast<int>(text.size());
+  const int length = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,
+                                         text.data(), bytes, nullptr, 0);
+  if (length == 0) return false;
+  characters.assign(length, L'\0');
+  return MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), bytes,
+                             characters.data(), length) == length;
+}
+
+inline bool IsWindowsImeSwallowedPunctuation(wchar_t ch) {
+  // Chinese / CJK & fullwidth punctuation blocks that Chinese TSF IMEs (WeType,
+  // Microsoft Pinyin) and Chromium/Electron frequently swallow when injected as
+  // synthetic VK_PACKET (KEYEVENTF_UNICODE) keystrokes.
+  if (ch >= 0x3000 && ch <= 0x303F) return true;  // 。 、 《 》 【 】 「 」 etc.
+  if (ch >= 0xFF00 && ch <= 0xFFEF) return true;  // ， ？ ！ ： ； （ ） ～ ￥ etc.
+  if (ch >= 0x2010 && ch <= 0x2027) return true;  // — “ ” ‘ ’ … · etc.
+  if (ch >= 0x2030 && ch <= 0x205E) return true;  // ‹ › ‼ ‽ etc.
+  if (ch >= 0xFE10 && ch <= 0xFE6F) return true;  // Vertical & CJK compat punctuation.
+  if (ch == 0x00B7) return true;                  // Middle dot (·).
+  return false;
+}
+
+inline bool NeedsWindowsClipboardPunctuationBypass(const std::string& text) {
+  std::wstring characters;
+  if (!DecodeUtf8ToWideText(text, characters)) return false;
+  for (wchar_t ch : characters) {
+    if (IsWindowsImeSwallowedPunctuation(ch)) return true;
+  }
+  return false;
+}
+
+inline bool IsWindowsTerminalForegroundWindow() {
+  const HWND fg = GetForegroundWindow();
+  if (!fg) return false;
+  wchar_t cls[128]{};
+  const int len =
+      GetClassNameW(fg, cls, static_cast<int>(sizeof(cls) / sizeof(cls[0])));
+  if (len <= 0) return false;
+  return _wcsicmp(cls, L"ConsoleWindowClass") == 0 ||
+         _wcsicmp(cls, L"CASCADIA_HOSTING_WINDOW_CLASS") == 0 ||
+         _wcsicmp(cls, L"mintty") == 0 ||
+         _wcsicmp(cls, L"org.wezfurlong.wezterm") == 0 ||
+         _wcsicmp(cls, L"PuTTY") == 0 ||
+         _wcsicmp(cls, L"VirtualConsoleClass") == 0;
+}
+
 inline bool BuildWindowsTextInputs(const std::string& text,
                                    std::vector<INPUT>& inputs) {
   inputs.clear();
-  if (text.empty() || text.size() > kMaxTextInputBytes ||
-      text.find('\0') != std::string::npos) return false;
-  // Validate the entire commit before injecting any characters.
-  const int bytes = static_cast<int>(text.size());
-  const int length = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,
-                                        text.data(), bytes, nullptr, 0);
-  if (length == 0) return false;
-  std::wstring characters(length, L'\0');
-  if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), bytes,
-                          characters.data(), length) != length) return false;
+  std::wstring characters;
+  if (!DecodeUtf8ToWideText(text, characters)) return false;
 
   inputs.reserve(characters.size() * 2);
   for (size_t index = 0; index < characters.size(); ++index) {
@@ -64,6 +109,226 @@ UINT SendWindowsTextInputs(std::vector<INPUT>& inputs, Sender send) {
   if (sent < count && sent % 2 != 0) send(&inputs[sent], 1);
   SetLastError(error != ERROR_SUCCESS ? error : ERROR_GEN_FAILURE);
   return sent;
+}
+
+namespace windows_text_detail {
+
+struct SavedClipboardFormat {
+  UINT format = 0;
+  std::vector<unsigned char> bytes;
+};
+
+inline bool OpenClipboardWithRetry() {
+  for (int attempt = 0; attempt < 4; ++attempt) {
+    if (OpenClipboard(nullptr)) return true;
+    Sleep(5);
+  }
+  return false;
+}
+
+inline bool SetClipboardDwordFormat(UINT format, DWORD value) {
+  if (format == 0) return false;
+  HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, sizeof(DWORD));
+  if (!mem) return false;
+  auto* dst = static_cast<DWORD*>(GlobalLock(mem));
+  if (!dst) {
+    GlobalFree(mem);
+    return false;
+  }
+  *dst = value;
+  GlobalUnlock(mem);
+  if (!SetClipboardData(format, mem)) {
+    GlobalFree(mem);
+    return false;
+  }
+  return true;
+}
+
+inline void MarkClipboardTransientSilent() {
+  static const UINT kExcludeMonitor =
+      RegisterClipboardFormatW(L"ExcludeClipboardContentFromMonitorProcessing");
+  static const UINT kIncludeHistory =
+      RegisterClipboardFormatW(L"CanIncludeInClipboardHistory");
+  static const UINT kUploadCloud =
+      RegisterClipboardFormatW(L"CanUploadClipboardContentToCloud");
+  SetClipboardDwordFormat(kExcludeMonitor, 0);
+  SetClipboardDwordFormat(kIncludeHistory, 0);
+  SetClipboardDwordFormat(kUploadCloud, 0);
+}
+
+inline bool IsSafeBackupClipboardFormat(UINT format) {
+  switch (format) {
+    case CF_UNICODETEXT:
+    case CF_TEXT:
+    case CF_OEMTEXT:
+    case CF_LOCALE:
+    case CF_HDROP:
+    case CF_DIB:
+    case CF_DIBV5:
+      return true;
+    default:
+      break;
+  }
+  static const UINT kHtml = RegisterClipboardFormatW(L"HTML Format");
+  static const UINT kRtf = RegisterClipboardFormatW(L"Rich Text Format");
+  static const UINT kDropEffect =
+      RegisterClipboardFormatW(L"Preferred DropEffect");
+  static const UINT kPng = RegisterClipboardFormatW(L"PNG");
+  return format == kHtml || format == kRtf || format == kDropEffect ||
+         format == kPng;
+}
+
+inline bool SnapshotClipboardLocked(std::vector<SavedClipboardFormat>& backup,
+                                    bool& had_any_format) {
+  backup.clear();
+  had_any_format = false;
+  constexpr size_t kMaxBackupTotalBytes = 64u * 1024u * 1024u;
+  size_t total_bytes = 0;
+
+  // Windows automatically synthesizes CF_TEXT/CF_OEMTEXT from CF_UNICODETEXT
+  // and CF_DIB/CF_BITMAP from CF_DIBV5; skip redundant aliases to cut copy cost.
+  const bool has_unicode_text = IsClipboardFormatAvailable(CF_UNICODETEXT) != FALSE;
+  const bool has_dibv5 = IsClipboardFormatAvailable(CF_DIBV5) != FALSE;
+
+  for (UINT fmt = EnumClipboardFormats(0); fmt != 0;
+       fmt = EnumClipboardFormats(fmt)) {
+    had_any_format = true;
+    if (!IsSafeBackupClipboardFormat(fmt)) continue;
+    if (has_unicode_text && (fmt == CF_TEXT || fmt == CF_OEMTEXT)) continue;
+    if (has_dibv5 && fmt == CF_DIB) continue;
+    HANDLE handle = GetClipboardData(fmt);
+    if (!handle) continue;
+    const SIZE_T size = GlobalSize(handle);
+    if (size == 0 || size > kMaxBackupTotalBytes ||
+        total_bytes + size > kMaxBackupTotalBytes) {
+      // Never clobber an oversized image/payload the user copied.
+      return false;
+    }
+    const void* src = GlobalLock(handle);
+    if (!src) continue;
+    SavedClipboardFormat entry;
+    entry.format = fmt;
+    entry.bytes.resize(size);
+    std::memcpy(entry.bytes.data(), src, size);
+    GlobalUnlock(handle);
+    total_bytes += size;
+    backup.push_back(std::move(entry));
+  }
+  return true;
+}
+
+inline void RestoreClipboardLocked(
+    const std::vector<SavedClipboardFormat>& backup) {
+  if (!EmptyClipboard()) return;
+  for (const auto& entry : backup) {
+    if (entry.bytes.empty()) continue;
+    HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, entry.bytes.size());
+    if (!mem) continue;
+    void* dst = GlobalLock(mem);
+    if (!dst) {
+      GlobalFree(mem);
+      continue;
+    }
+    std::memcpy(dst, entry.bytes.data(), entry.bytes.size());
+    GlobalUnlock(mem);
+    if (!SetClipboardData(entry.format, mem)) {
+      GlobalFree(mem);
+    }
+  }
+  // Keep restore out of Win+V history and CrossDesk's own clipboard sync monitor.
+  MarkClipboardTransientSilent();
+}
+
+}  // namespace windows_text_detail
+
+// Host-local synchronous clipboard paste for Chinese/fullwidth punctuation on
+// the ordinary user desktop. Because clipboard write and Ctrl+V happen atomically
+// on the host itself (never across separate network channels), stale clipboard
+// contents can never be pasted; if clipboard access fails, returns false so the
+// caller seamlessly falls back to KEYEVENTF_UNICODE.
+template <typename Sender>
+bool TryInjectWindowsTextViaClipboard(const std::string& text, Sender send) {
+  if (IsWindowsTerminalForegroundWindow()) return false;
+  std::wstring characters;
+  if (!DecodeUtf8ToWideText(text, characters)) return false;
+
+  std::vector<windows_text_detail::SavedClipboardFormat> backup;
+  bool had_any_format = false;
+  DWORD written_seq = 0;
+
+  if (!windows_text_detail::OpenClipboardWithRetry()) return false;
+  if (!windows_text_detail::SnapshotClipboardLocked(backup, had_any_format)) {
+    CloseClipboard();
+    return false;
+  }
+
+  const size_t wide_bytes = (characters.size() + 1) * sizeof(wchar_t);
+  HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, wide_bytes);
+  if (!mem) {
+    CloseClipboard();
+    return false;
+  }
+  auto* dst = static_cast<wchar_t*>(GlobalLock(mem));
+  if (!dst) {
+    GlobalFree(mem);
+    CloseClipboard();
+    return false;
+  }
+  std::memcpy(dst, characters.c_str(), wide_bytes);
+  GlobalUnlock(mem);
+
+  if (!EmptyClipboard() || !SetClipboardData(CF_UNICODETEXT, mem)) {
+    GlobalFree(mem);
+    if (had_any_format) windows_text_detail::RestoreClipboardLocked(backup);
+    CloseClipboard();
+    return false;
+  }
+  windows_text_detail::MarkClipboardTransientSilent();
+  CloseClipboard();
+  written_seq = GetClipboardSequenceNumber();
+
+  // Send atomic Ctrl+V with both VK and hardware scan codes.
+  INPUT keys[4]{};
+  keys[0].type = INPUT_KEYBOARD;
+  keys[0].ki.wVk = VK_LCONTROL;
+  keys[0].ki.wScan = 0x1D;
+  keys[0].ki.dwExtraInfo = static_cast<ULONG_PTR>(kInjectedKeyboardInputMarker);
+
+  keys[1].type = INPUT_KEYBOARD;
+  keys[1].ki.wVk = 'V';
+  keys[1].ki.wScan = 0x2F;
+  keys[1].ki.dwExtraInfo = static_cast<ULONG_PTR>(kInjectedKeyboardInputMarker);
+
+  keys[2] = keys[1];
+  keys[2].ki.dwFlags = KEYEVENTF_KEYUP;
+
+  keys[3] = keys[0];
+  keys[3].ki.dwFlags = KEYEVENTF_KEYUP;
+
+  SetLastError(ERROR_SUCCESS);
+  const UINT sent = send(keys, 4);
+  if (sent != 4) {
+    // Release any modifier/key left down by a partial send.
+    if (sent == 1) send(&keys[3], 1);
+    else if (sent == 2) send(&keys[2], 2);
+    else if (sent == 3) send(&keys[3], 1);
+  }
+
+  if (sent == 4) {
+    // Give Electron/Chromium/WeChat time to consume CF_UNICODETEXT before restore.
+    Sleep(80);
+  }
+
+  if (GetClipboardSequenceNumber() == written_seq &&
+      windows_text_detail::OpenClipboardWithRetry()) {
+    if (had_any_format) {
+      windows_text_detail::RestoreClipboardLocked(backup);
+    } else if (EmptyClipboard()) {
+      windows_text_detail::MarkClipboardTransientSilent();
+    }
+    CloseClipboard();
+  }
+  return sent == 4;
 }
 
 }  // namespace crossdesk

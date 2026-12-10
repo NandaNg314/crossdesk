@@ -874,6 +874,17 @@ InputInjectionResult InjectTextInput(
     return BuildInputFailure("switch_interactive_desktop_failed", GetLastError(),
                              desktop_switch);
   }
+  const bool ordinary_user_desktop =
+      _wcsicmp(desktop.name().c_str(), L"Default") == 0 &&
+      (request.stage.empty() || request.stage == "user-desktop");
+  if (ordinary_user_desktop &&
+      crossdesk::NeedsWindowsClipboardPunctuationBypass(request.text) &&
+      crossdesk::TryInjectWindowsTextViaClipboard(
+          request.text, [](INPUT* batch, UINT count) {
+            return SendInput(count, batch, sizeof(INPUT));
+          })) {
+    return BuildInputSuccess(std::move(desktop_switch));
+  }
   const UINT sent = crossdesk::SendWindowsTextInputs(
       inputs, [](INPUT* batch, UINT count) {
         return SendInput(count, batch, sizeof(INPUT));

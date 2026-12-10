@@ -19,6 +19,12 @@ namespace {
 HWND g_clipboard_window = nullptr;
 constexpr const char* kClipboardWindowClass = "CrossDeskClipboardMonitor";
 
+UINT ExcludeMonitorClipboardFormat() {
+  static const UINT format =
+      RegisterClipboardFormatW(L"ExcludeClipboardContentFromMonitorProcessing");
+  return format;
+}
+
 struct CloseClipboardOnExit {
   bool open = true;
   void Close() {
@@ -37,6 +43,7 @@ HWND ClipboardOwnerWindow() {
 LRESULT CALLBACK ClipboardWindowProc(HWND window, UINT message, WPARAM wparam,
                                      LPARAM lparam) {
   if (message == WM_CLIPBOARDUPDATE) {
+    if (Clipboard::IsMonitorExcluded()) return 0;
     platform::HandleClipboardChange();
     return 0;
   }
@@ -144,6 +151,11 @@ std::optional<std::vector<std::string>> Clipboard::GetFiles(uint64_t* sequence) 
 }
 
 uint64_t Clipboard::ChangeCount() { return GetClipboardSequenceNumber(); }
+
+bool Clipboard::IsMonitorExcluded() {
+  const UINT format = ExcludeMonitorClipboardFormat();
+  return format != 0 && IsClipboardFormatAvailable(format) != FALSE;
+}
 
 bool Clipboard::SetFiles(const std::vector<std::string>& paths) {
   if (paths.empty()) return false;

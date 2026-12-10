@@ -554,6 +554,13 @@ InputOutcome KeyboardController::InjectRemoteText(const std::string& text) {
                                          owner_.local_service_available_.load(), process_elevated);
       },
       [&] {
+        if (NeedsWindowsClipboardPunctuationBypass(text) &&
+            TryInjectWindowsTextViaClipboard(
+                text, [](INPUT* batch, UINT count) {
+                  return SendInputOnUserDesktop(batch, count);
+                })) {
+          return DesktopInputResult{true, false, false};
+        }
         const UINT sent = SendWindowsTextInputs(
             inputs, [](INPUT* batch, UINT count) {
               return SendInputOnUserDesktop(batch, count);
