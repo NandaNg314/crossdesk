@@ -37,6 +37,8 @@ final class RemoteKeyboardInput extends EditText {
     private String committed = "";
     private boolean accepting, resetting, enterPending;
     private int batches, generation;
+    private int suppressedUnicodeUpKey = KeyEvent.KEYCODE_UNKNOWN;
+    private boolean suppressUnknownUnicodeUp;
     private final Runnable synchronize = this::flush;
     private final Runnable batchWatchdog = () -> {
         if (batches > 0) {
@@ -134,10 +136,11 @@ final class RemoteKeyboardInput extends EditText {
         main.removeCallbacks(batchWatchdog);
         batches = 0;
         if (accepting) {
-            accepting = false;
             finishEdit();
+            accepting = false;
         }
-        resetContext();
+        generation++;
+        clearBufferSilently();
     }
 
     void stop() {
@@ -175,6 +178,21 @@ final class RemoteKeyboardInput extends EditText {
             if (!hasFocus()) requestFocus();
         }
         resetContext();
+    }
+
+    /**
+     * Flush committed text and clear the local buffer without incrementing generation or
+     * restarting the active InputConnection (used before tapping quick punctuation pills).
+     */
+    void flushForDirectSend() {
+        batches = 0;
+        main.removeCallbacks(batchWatchdog);
+        if (!accepting || !hasBufferedState()) return;
+        if (composing()) {
+            BaseInputConnection.removeComposingSpans(getText());
+        }
+        finishEdit();
+        clearBufferSilently();
     }
 
     void clearPendingInput() {
@@ -223,19 +241,43 @@ final class RemoteKeyboardInput extends EditText {
         return super.performClick();
     }
 
-    private void resetContext() {
-        generation++;
+    private boolean hasBufferedState() {
+        return length() > 0 || !sent.isEmpty() || !committed.isEmpty() || enterPending || composing();
+    }
+
+    private void clearBufferSilently() {
         batches = 0;
+        suppressedUnicodeUpKey = KeyEvent.KEYCODE_UNKNOWN;
+        suppressUnknownUnicodeUp = false;
         main.removeCallbacks(synchronize);
         main.removeCallbacks(batchWatchdog);
         resetting = true;
         enterPending = false;
         sent = committed = "";
         BaseInputConnection.removeComposingSpans(getText());
-        getText().clear();
-        setSelection(0);
+        if (length() > 0) {
+            getText().clear();
+            setSelection(0);
+        }
         resetting = false;
-        if (accepting && hasFocus()) {
+    }
+
+    private void resetContext() {
+        if (!accepting) {
+            generation++;
+            clearBufferSilently();
+            return;
+        }
+        if (!hasBufferedState()) {
+            batches = 0;
+            main.removeCallbacks(synchronize);
+            main.removeCallbacks(batchWatchdog);
+            return;
+        }
+        // Clear the local buffer and ask the IME to resync without pre-incrementing generation,
+        // avoiding a dead window where commitText/sendKeyEvent is dropped before restart finishes.
+        clearBufferSilently();
+        if (hasFocus()) {
             InputMethodManager imm = getContext().getSystemService(InputMethodManager.class);
             if (imm != null) imm.restartInput(this);
         }
@@ -244,8 +286,9 @@ final class RemoteKeyboardInput extends EditText {
     private void schedule() {
         if (!resetting && accepting) {
             main.removeCallbacks(synchronize);
-            // Coalesce rapid letter-by-letter commits over 16ms while keeping Chinese candidate commits instant.
-            main.postDelayed(synchronize, 16L);
+            // Flush committed text/punctuation on the next UI frame so it never reorders behind
+            // immediate punctuation key events or Enter.
+            main.post(synchronize);
         }
     }
 
@@ -310,8 +353,64 @@ final class RemoteKeyboardInput extends EditText {
         return super.onKeyPreIme(keyCode, event);
     }
 
+    static String extractDirectUnicodeText(KeyEvent event) {
+        if (event == null) return null;
+        int action = event.getAction();
+        if (action == KeyEvent.ACTION_MULTIPLE) {
+            String chars = event.getCharacters();
+            return (chars != null && !chars.isEmpty()) ? chars : null;
+        }
+        if (action == KeyEvent.ACTION_DOWN) {
+            String chars = event.getCharacters();
+            if (chars != null && !chars.isEmpty()) {
+                return chars;
+            }
+            int raw = event.getUnicodeChar();
+            if ((raw & android.view.KeyCharacterMap.COMBINING_ACCENT) != 0) return null;
+            int cp = raw & android.view.KeyCharacterMap.COMBINING_ACCENT_MASK;
+            if (cp >= 0x80 && Character.isValidCodePoint(cp) && !Character.isISOControl(cp)) {
+                return new String(Character.toChars(cp));
+            }
+        }
+        return null;
+    }
+
+    private boolean consumeSuppressedUnicodeUp(KeyEvent event) {
+        if (event == null || event.getAction() != KeyEvent.ACTION_UP) return false;
+        int code = event.getKeyCode();
+        if (code == KeyEvent.KEYCODE_UNKNOWN && suppressUnknownUnicodeUp) {
+            suppressUnknownUnicodeUp = false;
+            return true;
+        }
+        if (code != KeyEvent.KEYCODE_UNKNOWN && code == suppressedUnicodeUpKey) {
+            suppressedUnicodeUpKey = KeyEvent.KEYCODE_UNKNOWN;
+            return true;
+        }
+        return false;
+    }
+
+    private void sendDirectUnicodeText(String text, KeyEvent sourceEvent) {
+        batches = 0;
+        main.removeCallbacks(batchWatchdog);
+        if (!composing()) {
+            finishEdit();
+            clearBufferSilently();
+        } else {
+            synchronize();
+        }
+        if (sourceEvent != null && sourceEvent.getAction() == KeyEvent.ACTION_DOWN) {
+            int code = sourceEvent.getKeyCode();
+            if (code == KeyEvent.KEYCODE_UNKNOWN) {
+                suppressUnknownUnicodeUp = true;
+            } else {
+                suppressedUnicodeUpKey = code;
+            }
+        }
+        sender.edit(0, text);
+    }
+
     @Override public boolean onKeyDown(int code, KeyEvent event) {
-        if (accepting && code == KeyEvent.KEYCODE_ENTER || accepting && code == KeyEvent.KEYCODE_NUMPAD_ENTER) {
+        if (accepting && (code == KeyEvent.KEYCODE_ENTER || code == KeyEvent.KEYCODE_NUMPAD_ENTER)) {
             enter();
             return true;
         }
@@ -319,10 +418,10 @@ final class RemoteKeyboardInput extends EditText {
             sender.key(8);
             return true;
         }
-        if (accepting && event != null && !composing() && length() == 0) {
-            int uchar = event.getUnicodeChar();
-            if (uchar >= 0x80) {
-                sender.edit(0, new String(Character.toChars(uchar)));
+        if (accepting) {
+            String direct = extractDirectUnicodeText(event);
+            if (direct != null) {
+                sendDirectUnicodeText(direct, event);
                 return true;
             }
         }
@@ -330,15 +429,21 @@ final class RemoteKeyboardInput extends EditText {
     }
 
     @Override public boolean onKeyMultiple(int keyCode, int repeatCount, KeyEvent event) {
-        if (accepting && event != null && event.getCharacters() != null && !event.getCharacters().isEmpty()) {
-            sender.edit(0, event.getCharacters());
-            return true;
+        if (accepting) {
+            String direct = extractDirectUnicodeText(event);
+            if (direct != null) {
+                sendDirectUnicodeText(direct, event);
+                return true;
+            }
         }
         return super.onKeyMultiple(keyCode, repeatCount, event);
     }
 
     @Override public boolean onKeyUp(int code, KeyEvent event) {
         if (accepting && (code == KeyEvent.KEYCODE_ENTER || code == KeyEvent.KEYCODE_NUMPAD_ENTER || code == KeyEvent.KEYCODE_DEL)) {
+            return true;
+        }
+        if (accepting && consumeSuppressedUnicodeUp(event)) {
             return true;
         }
         return super.onKeyUp(code, event);
@@ -412,14 +517,12 @@ final class RemoteKeyboardInput extends EditText {
 
             @Override public boolean sendKeyEvent(KeyEvent event) {
                 if (!active()) return false;
-                if (event != null && event.getAction() == KeyEvent.ACTION_MULTIPLE
-                        && event.getCharacters() != null && !event.getCharacters().isEmpty()) {
-                    sender.edit(0, event.getCharacters());
+                if (consumeSuppressedUnicodeUp(event)) {
                     return true;
                 }
-                if (event != null && event.getAction() == KeyEvent.ACTION_DOWN
-                        && !composing() && length() == 0 && event.getUnicodeChar() >= 0x80) {
-                    sender.edit(0, new String(Character.toChars(event.getUnicodeChar())));
+                String direct = extractDirectUnicodeText(event);
+                if (direct != null) {
+                    sendDirectUnicodeText(direct, event);
                     return true;
                 }
                 return super.sendKeyEvent(event);

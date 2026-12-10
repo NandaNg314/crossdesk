@@ -331,7 +331,7 @@ final class RemoteKeyboard extends LinearLayout {
 
     private void sendLiteralText(String value) {
         if (value == null || value.isEmpty()) return;
-        if (!computer) editor.finishInputContext();
+        if (!computer) editor.flushForDirectSend();
         actions.textEdit(0, value);
     }
 

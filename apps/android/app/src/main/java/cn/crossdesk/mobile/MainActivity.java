@@ -1707,12 +1707,9 @@ public final class MainActivity extends Activity implements NativeSession.Listen
                 && ((RemoteKeyboardInput) focus).isAcceptingInput();
         if (acceptsRemoteKeys() && (controls == null || !controls.menuOpen())
                 && !nonSessionEditor && !activeRemoteEditor) {
-            if (event.getAction() == KeyEvent.ACTION_MULTIPLE && event.getCharacters() != null && !event.getCharacters().isEmpty()) {
-                sendText(event.getCharacters());
-                return true;
-            }
-            if (event.getAction() == KeyEvent.ACTION_DOWN && event.getUnicodeChar() >= 0x80) {
-                sendText(new String(Character.toChars(event.getUnicodeChar())));
+            String directUnicode = RemoteKeyboardInput.extractDirectUnicodeText(event);
+            if (directUnicode != null) {
+                sendText(directUnicode);
                 return true;
             }
         }
