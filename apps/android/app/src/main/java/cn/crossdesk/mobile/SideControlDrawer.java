@@ -393,7 +393,7 @@ final class SideControlDrawer extends LinearLayout {
         });
         saveReceivedBtn.setTextSize(13);
         saveReceivedBtn.setMinHeight(ui.dp(38));
-        saveReceivedBtn.setBackground(ui.background(MobileUi.BLUE, 10));
+        saveReceivedBtn.setBackground(ui.background(ui.primaryFill, 10));
         LayoutParams saveLp = new LayoutParams(LayoutParams.MATCH_PARENT, ui.dp(38));
         saveLp.topMargin = ui.dp(6);
         body.addView(saveReceivedBtn, saveLp);
@@ -464,7 +464,7 @@ final class SideControlDrawer extends LinearLayout {
                     Math.round((PointerBallistics.sensitivityPercent(initialSensitivity) - PointerBallistics.SLIDER_MIN_PCT)
                             / (float) PointerBallistics.SLIDER_STEP_PCT)));
             slider.setProgress(initialProgress);
-            slider.setProgressTintList(ColorStateList.valueOf(MobileUi.BLUE));
+            slider.setProgressTintList(ColorStateList.valueOf(ui.blue));
             slider.setThumbTintList(ColorStateList.valueOf(Color.WHITE));
             slider.setProgressBackgroundTintList(ColorStateList.valueOf(0x38FFFFFF));
             slider.setContentDescription(L10n.tr("指针速度"));
@@ -721,7 +721,7 @@ final class SideControlDrawer extends LinearLayout {
                 networkDetails[i].setText(values[i]);
             }
         }
-        networkDetails[CONNECTION_MODE].setTextColor(direct ? MobileUi.BLUE : TEXT_PRIMARY);
+        networkDetails[CONNECTION_MODE].setTextColor(direct ? 0xFF60A5FA : TEXT_PRIMARY);
         networkDetails[ENCRYPTION].setTextColor(network.report != null && network.report.srtp ? 0xFF30D158 : TEXT_SECONDARY);
         encryptionLock.setVisibility(network.report != null && network.report.srtp ? VISIBLE : GONE);
         encryptionOpen.setVisibility(network.report != null && !network.report.srtp ? VISIBLE : GONE);
@@ -782,7 +782,7 @@ final class SideControlDrawer extends LinearLayout {
         if (privacyRowView != null && privacyValueLabel != null) {
             boolean canToggle = privacy.canToggle(now);
             privacyValueLabel.setText(privacy.active() ? L10n.tr("已开启") : L10n.tr("已关闭"));
-            privacyValueLabel.setTextColor(privacy.active() ? MobileUi.BLUE : TEXT_SECONDARY);
+            privacyValueLabel.setTextColor(privacy.active() ? 0xFF60A5FA : TEXT_SECONDARY);
             privacyRowView.setEnabled(canToggle);
             privacyRowView.setAlpha(canToggle ? 1f : 0.45f);
         }
@@ -812,21 +812,21 @@ final class SideControlDrawer extends LinearLayout {
         footer.setPadding(ui.dp(14), ui.dp(8), ui.dp(14), ui.dp(10));
         AlertDialog[] ref = new AlertDialog[1];
 
-        TextView newBtn = dialogChip("+ " + L10n.tr("新建"), MobileUi.BLUE, Color.WHITE, () -> {
+        TextView newBtn = dialogChip("+ " + L10n.tr("新建"), ui.primaryFill, Color.WHITE, () -> {
             if (ref[0] != null) ref[0].dismiss();
             promptCreateOrRenameProfile(true, null);
         });
-        TextView renameBtn = dialogChip(L10n.tr("改名"), 0xFFE9E9EF, MobileUi.INK, () -> {
+        TextView renameBtn = dialogChip(L10n.tr("改名"), ui.control, ui.ink, () -> {
             if (ref[0] != null) ref[0].dismiss();
             promptCreateOrRenameProfile(false, keymapStore.activeProfile());
         });
-        TextView dupBtn = dialogChip(L10n.tr("复制"), 0xFFE9E9EF, MobileUi.INK, () -> {
+        TextView dupBtn = dialogChip(L10n.tr("复制"), ui.control, ui.ink, () -> {
             if (ref[0] != null) ref[0].dismiss();
             keymapStore.duplicateProfile(keymapStore.activeProfile().id);
             host.onKeymapChanged();
             rebuild();
         });
-        TextView delBtn = dialogChip(L10n.tr("删除"), 0x20FF3B30, MobileUi.RED, () -> {
+        TextView delBtn = dialogChip(L10n.tr("删除"), ui.errorSurface, ui.red, () -> {
             if (ref[0] != null) ref[0].dismiss();
             confirmDeleteProfile(keymapStore.activeProfile());
         });
@@ -860,9 +860,9 @@ final class SideControlDrawer extends LinearLayout {
         input.setText(initial);
         input.setSelection(initial.length());
         input.setTextSize(15);
-        input.setTextColor(MobileUi.INK);
+        input.setTextColor(ui.ink);
         input.setPadding(ui.dp(12), 0, ui.dp(12), 0);
-        input.setBackground(ui.background(MobileUi.BACKGROUND, 10));
+        input.setBackground(ui.background(ui.input, 10));
         input.setFilters(new InputFilter[]{new InputFilter.LengthFilter(32)});
 
         LinearLayout wrap = ui.column();
@@ -920,7 +920,7 @@ final class SideControlDrawer extends LinearLayout {
         tile.setGravity(Gravity.CENTER);
         tile.setPadding(ui.dp(4), ui.dp(6), ui.dp(4), ui.dp(6));
         int bgColor = destructive ? 0x22FF453A : active ? 0x332E7ADB : CARD_BG;
-        int strokeColor = destructive ? 0x40FF453A : active ? MobileUi.BLUE : CARD_BORDER;
+        int strokeColor = destructive ? 0x40FF453A : active ? ui.primaryFill : CARD_BORDER;
         int fgColor = destructive ? 0xFFFF5E57 : active ? 0xFF70B2FF : TEXT_PRIMARY;
         GradientDrawable bg = ui.background(bgColor, 12);
         bg.setStroke(Math.max(1, ui.dp(0.8f)), strokeColor);
@@ -1033,7 +1033,7 @@ final class SideControlDrawer extends LinearLayout {
                 boolean active = i == sel;
                 items[i].setTextColor(active ? Color.WHITE : TEXT_SECONDARY);
                 items[i].setTypeface(Typeface.create("sans-serif-medium", active ? Typeface.BOLD : Typeface.NORMAL));
-                items[i].setBackground(ui.background(active ? MobileUi.BLUE : Color.TRANSPARENT, 8));
+                items[i].setBackground(ui.background(active ? ui.primaryFill : Color.TRANSPARENT, 8));
             }
         };
         final int[] current = {Math.max(0, Math.min(titles.length - 1, selectedIndex))};

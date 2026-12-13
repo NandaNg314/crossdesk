@@ -237,7 +237,6 @@ final class RemoteKeyboard extends LinearLayout {
 
         render();
     }
-
     private boolean dark() {
         // Remote desktop canvas is always dark; keep keyboard bar sleek dark-translucent so it blends naturally.
         return true;
@@ -560,13 +559,13 @@ final class RemoteKeyboard extends LinearLayout {
             mainTabs[i].setSelected(active);
             mainTabs[i].setTypeface(Typeface.create("sans-serif-medium", active ? Typeface.BOLD : Typeface.NORMAL));
             mainTabs[i].setTextColor(active ? Color.WHITE : 0xFFC8CCD6);
-            mainTabs[i].setBackground(ui.background(active ? MobileUi.BLUE : Color.TRANSPARENT, 6));
+            mainTabs[i].setBackground(ui.background(active ? ui.primaryFill : Color.TRANSPARENT, 6));
         }
 
         quickToggleBtn.setVisibility(compactIme ? VISIBLE : GONE);
         if (compactIme) {
             quickToggleBtn.setTextColor(quickBarExpandedInCompact ? Color.WHITE : 0xFFC8CCD6);
-            quickToggleBtn.setBackground(ui.background(quickBarExpandedInCompact ? MobileUi.BLUE : 0xFF252830, 6));
+            quickToggleBtn.setBackground(ui.background(quickBarExpandedInCompact ? ui.primaryFill : 0xFF252830, 6));
         }
 
         // Shortcut tab header actions
@@ -586,7 +585,7 @@ final class RemoteKeyboard extends LinearLayout {
             editShortcutBtn.setTextColor(foreground());
             resetShortcutBtn.setBackground(ui.background(chipBg, 7));
             resetShortcutBtn.setTextColor(foreground());
-            doneShortcutBtn.setBackground(ui.background(MobileUi.BLUE, 7));
+            doneShortcutBtn.setBackground(ui.background(ui.primaryFill, 7));
             doneShortcutBtn.setTextColor(Color.WHITE);
         }
 
@@ -607,7 +606,7 @@ final class RemoteKeyboard extends LinearLayout {
             imeToggleLangBtn.setTextColor(foreground());
             imeBackspaceBtn.setBackground(ui.background(actionChipBg, 7));
             imeBackspaceBtn.setTextColor(foreground());
-            imeEnterBtn.setBackground(ui.background(MobileUi.BLUE, 7));
+            imeEnterBtn.setBackground(ui.background(ui.primaryFill, 7));
             imeEnterBtn.setTextColor(Color.WHITE);
 
             if (showQuick) {
@@ -644,7 +643,7 @@ final class RemoteKeyboard extends LinearLayout {
         for (int i = 0; i < btns.length; i++) {
             boolean active = pcSubPage == i;
             btns[i].setTextColor(active ? Color.WHITE : foreground());
-            btns[i].setBackground(ui.background(active ? MobileUi.BLUE : (isDark ? 0xFF2B2E36 : 0xFFD9DCE2), 7));
+            btns[i].setBackground(ui.background(active ? ui.primaryFill : (isDark ? 0xFF2B2E36 : 0xFFD9DCE2), 7));
         }
     }
 
@@ -726,7 +725,7 @@ final class RemoteKeyboard extends LinearLayout {
         stickyBtn.setTextSize(11);
         stickyBtn.setPadding(ui.dp(7), 0, ui.dp(7), 0);
         stickyBtn.setBackground(ui.background(
-                stickyComboMode ? MobileUi.BLUE : (isDark ? 0xFF2B2E36 : 0xFFD2D6DE), 7));
+                stickyComboMode ? ui.primaryFill : (isDark ? 0xFF2B2E36 : 0xFFD2D6DE), 7));
         stickyBtn.setTextColor(stickyComboMode ? Color.WHITE : foreground());
         LayoutParams stickyLp = new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT);
         stickyLp.setMargins(ui.dp(2), ui.dp(1), ui.dp(2), ui.dp(1));
@@ -751,7 +750,7 @@ final class RemoteKeyboard extends LinearLayout {
             boolean active = isModifierActive(modCode);
             TextView modBtn = smallButton(KeyCatalog.modifierName(modCode, hostPlatform), () -> toggleModifier(modCode));
             modBtn.setTextSize(12);
-            modBtn.setBackground(ui.background(active ? MobileUi.BLUE : (isDark ? 0xFF30343D : 0xFFD5D9E0), 7));
+            modBtn.setBackground(ui.background(active ? ui.primaryFill : (isDark ? 0xFF30343D : 0xFFD5D9E0), 7));
             modBtn.setTextColor(active ? Color.WHITE : foreground());
             LayoutParams lp = new LayoutParams(0, LayoutParams.MATCH_PARENT, 1f);
             lp.setMargins(ui.dp(2), ui.dp(1), ui.dp(2), ui.dp(1));
@@ -1060,7 +1059,7 @@ final class RemoteKeyboard extends LinearLayout {
             }
             if ("⌫".equals(shown)) key.setContentDescription(L10n.tr("退格"));
 
-            int normalColor = spec.vk == -99 ? MobileUi.BLUE
+            int normalColor = spec.vk == -99 ? ui.primaryFill
                     : spec.special ? (isDark ? 0xFF2D313A : 0xFFD2D7DF)
                     : (isDark ? 0xFF3A3F48 : Color.WHITE);
             if (spec.vk == -99) key.setTextColor(Color.WHITE);

@@ -99,6 +99,7 @@ final class SessionControls extends FrameLayout {
     private boolean mouseVisible = true, pictureInPicture, viewOnly;
     private boolean lastNotifiedExpandedMouseVisible;
     private String hostPlatform = "windows";
+    private TextView viewOnlyNotice;
     private NativeSession gameSession;
     private RemoteVideoView gameVideo;
     private GamePadView gamePad;
@@ -532,10 +533,32 @@ final class SessionControls extends FrameLayout {
         if (value) {
             releaseTransientInputs();
             closeKeyboard();
+        } else {
+            hideViewOnlyNotice();
         }
         drawer.refreshState();
         positionMouse();
         keymapUpdated.run();
+    }
+
+    void showViewOnlyNotice() {
+        hideViewOnlyNotice();
+        TextView notice = ui.text(L10n.tr("当前处于仅观看模式"), 20, false);
+        notice.setGravity(Gravity.CENTER);
+        notice.setTextColor(Color.WHITE);
+        notice.setBackground(ui.background(0xB0202024, 14));
+        notice.setPadding(ui.dp(20), ui.dp(12), ui.dp(20), ui.dp(12));
+        LayoutParams layout = new LayoutParams(-2, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        layout.setMargins(ui.dp(16), ui.dp(64), ui.dp(16), 0);
+        addView(notice, layout);
+        viewOnlyNotice = notice;
+        notice.postDelayed(this::hideViewOnlyNotice, 3000);
+    }
+
+    private void hideViewOnlyNotice() {
+        if (viewOnlyNotice == null) return;
+        removeView(viewOnlyNotice);
+        viewOnlyNotice = null;
     }
 
     void refreshOrientation() {
@@ -765,6 +788,7 @@ final class SessionControls extends FrameLayout {
     }
 
     void videoSettings(RemoteVideoSettings value) {
+        if (gameVideo != null) gameVideo.setStreamFrameRate(value.applied.frameRate);
         drawer.setVideoSettings(value);
     }
 

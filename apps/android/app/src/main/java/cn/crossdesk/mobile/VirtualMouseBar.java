@@ -942,7 +942,7 @@ final class VirtualMouseBar extends FrameLayout {
 
             paint.setStyle(Paint.Style.STROKE);
             paint.setStrokeWidth(seamStroke);
-            paint.setColor(wheelActive ? MobileUi.BLUE : 0xFF8891A2);
+            paint.setColor(wheelActive ? 0xFF2E7ADB : 0xFF8891A2);
             canvas.drawRoundRect(wheelRect, wheelR, wheelR, paint);
 
             // Solid upward & downward triangles + center pivot dot inside wheel
@@ -951,7 +951,7 @@ final class VirtualMouseBar extends FrameLayout {
             float triH = 3.8f * u;
 
             float upTipY = wheelRect.top + 6.4f * u;
-            paint.setColor(wheelActive && wheelDir > 0 ? MobileUi.BLUE : 0xFF768092);
+            paint.setColor(wheelActive && wheelDir > 0 ? 0xFF2E7ADB : 0xFF768092);
             triPath.reset();
             triPath.moveTo(cx, upTipY);
             triPath.lineTo(cx - triHalfW, upTipY + triH);
@@ -963,7 +963,7 @@ final class VirtualMouseBar extends FrameLayout {
             canvas.drawCircle(cx, wheelRect.centerY(), Math.max(0.9f * density, 1.35f * u), paint);
 
             float downTipY = wheelRect.bottom - 6.4f * u;
-            paint.setColor(wheelActive && wheelDir < 0 ? MobileUi.BLUE : 0xFF768092);
+            paint.setColor(wheelActive && wheelDir < 0 ? 0xFF2E7ADB : 0xFF768092);
             triPath.reset();
             triPath.moveTo(cx, downTipY);
             triPath.lineTo(cx - triHalfW, downTipY - triH);
@@ -978,7 +978,7 @@ final class VirtualMouseBar extends FrameLayout {
             float midR = 7.5f * u;
 
             paint.setStyle(Paint.Style.FILL);
-            paint.setColor(middlePressed ? MobileUi.BLUE : 0xFFF4F7FD);
+            paint.setColor(middlePressed ? 0xFF2E7ADB : 0xFFF4F7FD);
             canvas.drawRoundRect(midRect, midR, midR, paint);
 
             paint.setStyle(Paint.Style.STROKE);

@@ -14,6 +14,7 @@ final class RemoteViewport {
     private float mouseReserveRight, mouseReserveBottom;
     private float scale = 1, offsetX, offsetY;
     private boolean fillScreen;
+    private boolean freelyPanned;
 
     boolean setVirtualMouseReserve(float rightPx, float bottomPx) {
         float nextR = Math.max(0f, rightPx);
@@ -57,15 +58,18 @@ final class RemoteViewport {
 
     int baseWidth() { return baseWidth; }
     int baseHeight() { return baseHeight; }
+    int fittedRight() { return baseLeft + baseWidth; }
+    int fittedBottom() { return baseTop + baseHeight; }
     float scale() { return scale; }
     float offsetX() { return offsetX; }
     float offsetY() { return offsetY + keyboardMouseOffset - keyboardLift(); }
     float width() { return baseWidth * scale; }
     float height() { return baseHeight * scale; }
-    float left() { return baseLeft + baseWidth * (1 - scale) / 2 + offsetX; }
+    float left() { return baseLeft + baseWidth * (1 - scale) / 2 + offsetX(); }
     private float basePictureTop() { return baseTop + baseHeight * (1 - scale) / 2 + offsetY; }
     float top() { return basePictureTop() + keyboardMouseOffset - keyboardLift(); }
     boolean isZoomed() { return scale > 1.001f; }
+    boolean canManuallyPan() { return isZoomed() || keyboardInset > 0 && fittedBottom() > visibleHeight(); }
     int visibleHeight() { return Math.max(0, containerHeight - keyboardInset); }
     private boolean canPanForPointer() { return isZoomed() && !fixedPicture; }
     void setFixedPicture(boolean value) {
@@ -102,7 +106,7 @@ final class RemoteViewport {
         return normalizedY(clamp(top() + y * height(), 0, maxY));
     }
 
-    // Translate the desktop just enough to keep the hot spot and its attached keys reachable.
+    // Pan the zoomed desktop just enough to keep the virtual pointer visible.
     void fitMouseBar(float x, float y, float maxX, float maxY) {
         if (!canPanForPointer()) return;
         float startY = basePictureTop() - keyboardLift();
@@ -111,6 +115,14 @@ final class RemoteViewport {
         float adjustment = boundedPan(clamp(py, 0, maxY) - py, startY, height(), containerHeight);
         if (keyboardInset > 0) keyboardMouseOffset = adjustment;
         else offsetY += adjustment;
+    }
+
+    void panDesktop(float dx, float dy, float tipX, float tipY) {
+        float moveX = clamp(dx, Math.min(0, tipX - left() - width()), Math.max(0, tipX - left()));
+        float moveY = clamp(dy, Math.min(0, tipY - top() - height()), Math.max(0, tipY - top()));
+        if (moveX == 0 && moveY == 0) return;
+        freelyPanned = true;
+        panBy(moveX, moveY);
     }
 
     void clearMouseBarAdjustment() { keyboardMouseOffset = 0; }
@@ -138,7 +150,7 @@ final class RemoteViewport {
         if (dx == 0 && dy == 0) return;
         if (keyboardInset > 0) {
             float visibleOffset = offsetY();
-            if (visibleOffset != offsetY) edgePanned = true;
+            if (isZoomed() && visibleOffset != offsetY) edgePanned = true;
             offsetY = visibleOffset;
             keyboardAnchorY = pinchLift = Float.NaN;
             clearMouseBarAdjustment();
@@ -254,10 +266,10 @@ final class RemoteViewport {
         }
     }
 
-    private void resetTransform() {
+    void resetTransform() {
         scale = 1;
         offsetX = offsetY = 0;
-        edgePanned = false;
+        edgePanned = freelyPanned = false;
         clearMouseBarAdjustment();
     }
     void reset() {
@@ -266,6 +278,13 @@ final class RemoteViewport {
     }
 
     void constrainOffset() {
+        if (freelyPanned) {
+            float limitX = (containerWidth + width()) / 2 - 1;
+            float limitY = (containerHeight + height()) / 2 - 1;
+            offsetX = clamp(offsetX, -limitX, limitX);
+            offsetY = clamp(offsetY, -limitY, limitY);
+            return;
+        }
         float extraLeftShift = (mouseReserveRight > 0f && containerWidth > 0)
                 ? Math.min(mouseReserveRight, containerWidth * 0.45f)
                 : 0f;
@@ -279,7 +298,10 @@ final class RemoteViewport {
         float halfSpanY = baseHeight * (scale - 1) / 2;
         float minimumY = -halfSpanY - extraUpShift;
         float maximumY = halfSpanY;
-        if (edgePanned && keyboardInset > 0) {
+        if (!isZoomed() && keyboardInset > 0) {
+            minimumY = Math.min(minimumY, Math.min(0, visibleHeight() - fittedBottom()));
+            maximumY = 0;
+        } else if (edgePanned && keyboardInset > 0) {
             // Reserve 20% of the unobscured height when soft keyboard is open so bottom content
             // remains reachable above the keyboard.
             int availableHeight = Float.isNaN(keyboardAnchorY) ? Math.max(0, containerHeight - keyboardInset) : containerHeight;

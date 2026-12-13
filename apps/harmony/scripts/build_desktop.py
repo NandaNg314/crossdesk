@@ -155,7 +155,8 @@ def main():
         with tarfile.open(archive) as tar:
             tar.extractall(CACHE, filter='data')
     patches = [PORT / name for name in ['font-discovery.patch', 'os-services.patch', 'window-properties.patch']]
-    patches.append(ROOT / f'deps/thirdparty/slint/patches/{SLINT_VERSION}-mouse-button-grab.patch')
+    patches.extend(ROOT / f'deps/thirdparty/slint/patches/{SLINT_VERSION}-{name}.patch'
+                   for name in ['mouse-button-grab', 'timer-destruction'])
     # A changed patch cannot reverse its older installed version. Restore only
     # our patch targets from the verified archive before applying the full set.
     targets = {line[6:] for patch in patches for line in patch.read_text().splitlines()
@@ -191,7 +192,7 @@ def main():
     generated.mkdir(exist_ok=True)
     cpp_files = [generated / f'crossdesk_ui_{index}.cpp' for index in range(4)]
     command = [compiler, ROOT / 'apps/desktop/src/gui/ui/crossdesk_ui.slint', '-f', 'cpp',
-               '-o', generated / 'crossdesk_ui.h', '--style', 'fluent-light',
+               '-o', generated / 'crossdesk_ui.h', '--style', 'fluent',
                '--embed-resources=embed-files', '--cpp-namespace', 'crossdesk::ui']
     for path in cpp_files:
         command += ['--cpp-file', path]

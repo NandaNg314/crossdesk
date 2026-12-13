@@ -141,9 +141,11 @@ void ResetHostInfo(HostInfo& info) {
   info.supports_deskhub_fps15 = false;
   info.supports_deskhub_bandwidth = false;
   info.supports_file_browser = false;
+  info.supports_file_drag_out = false;
   info.supports_chunked_clipboard_text = false;
   info.supports_clipboard_write_ack = false;
   info.supports_file_clipboard = false;
+  info.supports_clipboard_folders = false;
   info.file_clipboard_version = 0;
   info.supports_cursor_image = false;
 }
@@ -476,9 +478,11 @@ std::string RemoteAction::ToJson(const RemoteAction& action) {
           {"supports_deskhub_fps15", action.i.supports_deskhub_fps15},
           {"supports_deskhub_bandwidth", action.i.supports_deskhub_bandwidth},
           {"supports_file_browser", action.i.supports_file_browser},
+          {"supports_file_drag_out", action.i.supports_file_drag_out},
           {"supports_clipboard_write_ack", action.i.supports_clipboard_write_ack},
           {"supports_chunked_clipboard_text", action.i.supports_chunked_clipboard_text},
           {"supports_file_clipboard", action.i.supports_file_clipboard},
+          {"supports_clipboard_folders", action.i.supports_clipboard_folders},
           {"file_clipboard_version", action.i.file_clipboard_version},
           {"supports_cursor_image", action.i.supports_cursor_image}};
       if (action.lock_on_disconnect.has_value()) {
@@ -895,12 +899,14 @@ bool RemoteAction::FromJson(const std::string& json_string,
             host_info_object.value("supports_deskhub_bandwidth", false);
         output.i.supports_file_browser =
             host_info_object.value("supports_file_browser", false);
+        output.i.supports_file_drag_out = host_info_object.value("supports_file_drag_out", false);
         output.i.supports_clipboard_write_ack = host_info_object.value("supports_clipboard_write_ack", false);
         output.i.supports_chunked_clipboard_text =
             host_info_object.value("supports_chunked_clipboard_text", false);
         output.i.supports_file_clipboard =
             host_info_object.value("supports_file_clipboard", false);
         output.i.file_clipboard_version = host_info_object.value("file_clipboard_version", 0);
+        output.i.supports_clipboard_folders = host_info_object.value("supports_clipboard_folders", false);
         output.i.supports_cursor_image = host_info_object.value("supports_cursor_image", false);
         const std::string host_name =
             host_info_object.at("host_name").get<std::string>();

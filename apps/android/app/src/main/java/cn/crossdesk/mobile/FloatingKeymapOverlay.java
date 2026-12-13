@@ -451,7 +451,7 @@ final class FloatingKeymapOverlay extends FrameLayout {
 
         void applyHighlight(boolean pressed) {
             int radiusDp = Math.round(Math.min(widthPx, heightPx) / (2f * getResources().getDisplayMetrics().density));
-            GradientDrawable shape = ui.background(pressed ? MobileUi.BLUE : 0xCC1C1C22, radiusDp);
+            GradientDrawable shape = ui.background(pressed ? ui.primaryFill : 0xCC1C1C22, radiusDp);
             shape.setStroke(Math.max(1, ui.dp(1f)), pressed ? 0x99FFFFFF : 0x42FFFFFF);
             view.setBackground(shape);
             view.setScaleX(pressed ? 0.96f : 1.0f);

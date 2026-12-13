@@ -104,6 +104,7 @@ struct RTCState {
   crossdesk::mobile_controller::MobileCursorPresentation cursor;
   crossdesk::mobile_controller::GameInput game;
   crossdesk::mobile_controller::GamePointer game_pointer;
+  bool wayland_pointer = false;
   void GameEvent(crossdesk::mobile_controller::GameControl control, float x = 0,
                  float y = 0, int binding = 0) {
     game.Update(control, x, y, binding, game_pointer, [this](const RemoteAction& action) {
@@ -125,7 +126,7 @@ struct RTCState {
   int signal_port = 0;
   bool force_relay = false;
   MiniRtcVideoDegradationPreference video_adaptation_policy =
-      MiniRtcVideoDegradationPreference::MaintainResolution;
+      MiniRtcVideoDegradationPreferenceMaintainResolution;
   bool identity_ready = false;
   std::deque<PresenceRequest> presence_requests;
   bool identity_recovery_attempted = false;
@@ -532,7 +533,7 @@ void OnNetworkStats(const char *peer_id, size_t peer_id_size,
   auto *context = static_cast<CallbackContext *>(user_data);
   CrossDeskRTCBridge *owner = context ? context->owner : nil;
   if (!owner) return;
-  if (context->role == PeerRole::Identity && mode == MiniRtcTraversalMode::MiniRtcTraversalUnknown &&
+  if (context->role == PeerRole::Identity && mode == MiniRtcTraversalUnknown &&
       peer_id && peer_id_size > 0) {
     [owner handleProvisionedIdentity:std::string(peer_id, peer_id_size)
                            generation:context->generation];
@@ -556,8 +557,8 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
   params.av1_encoding = false;
   params.turn_mode = MiniRtcTurnAutoUdpTcp;
   params.enable_srtp = true;
-  params.video_content_type = MiniRtcVideoContentType::ScreenContent;
-  params.video_quality = MiniRtcVideoQuality::MiniRtcVideoQualityHigh;
+  params.video_content_type = MiniRtcVideoContentTypeScreenContent;
+  params.video_quality = MiniRtcVideoQualityHigh;
   params.video_frame_rate = 60;
   params.video_degradation_preference = state.video_adaptation_policy;
   params.on_receive_video_buffer = nullptr;
@@ -820,16 +821,16 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
     switch (policy) {
       case CrossDeskVideoAdaptationPolicyFrameRatePriority:
         self->_state->video_adaptation_policy =
-            MiniRtcVideoDegradationPreference::MaintainFrameRate;
+            MiniRtcVideoDegradationPreferenceMaintainFrameRate;
         break;
       case CrossDeskVideoAdaptationPolicyBalanced:
         self->_state->video_adaptation_policy =
-            MiniRtcVideoDegradationPreference::Balanced;
+            MiniRtcVideoDegradationPreferenceBalanced;
         break;
       case CrossDeskVideoAdaptationPolicyQualityPriority:
       default:
         self->_state->video_adaptation_policy =
-            MiniRtcVideoDegradationPreference::MaintainResolution;
+            MiniRtcVideoDegradationPreferenceMaintainResolution;
         break;
     }
   });
@@ -1151,8 +1152,21 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
   if (raw_delta == 0) return;
   const int flag = vertical ? 7 : 8;
   const int wheel = static_cast<int>(std::clamp<NSInteger>(raw_delta, -120, 120));
-  const std::string message = MouseJSON(x, y, wheel, flag);
-  [self sendMessage:message reliable:YES stream:kMouseStream];
+  const uint64_t generation = _activeControllerGeneration.load();
+  dispatch_async(_rtcQueue, ^{
+    if (![self isControllerGenerationActive:generation] || self.viewOnly) return;
+    auto &state = *self->_state;
+    if (!state.controller_peer) return;
+    const bool linux_host = state.cursor.platform == crossdesk::HostPlatform::Linux;
+    const bool invert = linux_host && (vertical == state.wayland_pointer);
+    state.cursor.NoteInput();
+    if (linux_host) {
+      const auto move = MouseJSON(x, y, 0, 0);
+      MiniRtcSendReliableDataFrame(state.controller_peer, move.data(), move.size(), kMouseStream);
+    }
+    const auto scroll = MouseJSON(x, y, invert ? -wheel : wheel, flag);
+    MiniRtcSendReliableDataFrame(state.controller_peer, scroll.data(), scroll.size(), kMouseStream);
+  });
 }
 
 - (void)sendWindowsKeyCode:(NSUInteger)keyCode isDown:(BOOL)isDown {
@@ -1279,11 +1293,19 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
   [self sendMessage:action.to_json() reliable:YES stream:kControlStream];
 }
 
-- (void)sendClipboardText:(NSString *)text {
-  NSData *utf8 = [text dataUsingEncoding:NSUTF8StringEncoding];
-  if (!utf8.length || utf8.length > kMaxClipboardBytes) return;
-  const std::string bytes(static_cast<const char *>(utf8.bytes), utf8.length);
-  [self sendMessage:bytes reliable:YES stream:kClipboardStream];
+- (void)sendClipboardText:(NSString *)text completion:(void (^)(BOOL))completion {
+  NSData *data = [text dataUsingEncoding:NSUTF8StringEncoding];
+  if (!data.length || data.length > kMaxClipboardBytes) { completion(NO); return; }
+  const uint64_t generation = _activeControllerGeneration.load();
+  dispatch_async(_rtcQueue, ^{
+    if (![self isControllerGenerationActive:generation]) return;
+    const BOOL sent = !self.viewOnly && self->_state->controller_peer &&
+        MiniRtcSendReliableDataFrame(self->_state->controller_peer,
+            static_cast<const char *>(data.bytes), data.length, kClipboardStream) == 0;
+    DispatchMain(^{
+      if ([self isControllerGenerationActive:generation]) completion(sent);
+    });
+  });
 }
 
 - (void)sendFileAtURL:(NSURL *)fileURL {
@@ -2243,10 +2265,12 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
     const BOOL supports_touch = action.i.supports_native_touch;
     const BOOL supports_relative_mouse = action.i.supports_relative_mouse;
     const auto host_platform = action.i.platform;
+    const bool wayland_pointer = action.i.uses_wayland_pointer;
     dispatch_async(_rtcQueue, ^{
       if (![self isControllerGenerationActive:generation]) return;
       self->_state->game_pointer.relative = supports_relative_mouse;
       self->_state->cursor.platform = host_platform;
+      self->_state->wayland_pointer = wayland_pointer;
     });
     NSString *platform = [NSString stringWithUTF8String:
         crossdesk::HostPlatformName(action.i.platform)];
@@ -2519,8 +2543,8 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
       traffic(stats->data_inbound_stats, stats->data_outbound_stats),
       traffic(stats->total_inbound_stats, stats->total_outbound_stats),
       stats->rtt_ms, static_cast<BOOL>(stats->srtp_active),
-      mode == MiniRtcTraversalMode::MiniRtcTraversalP2P ? CrossDeskTraversalModeDirect
-      : mode == MiniRtcTraversalMode::MiniRtcTraversalRelay ? CrossDeskTraversalModeRelay
+      mode == MiniRtcTraversalP2P ? CrossDeskTraversalModeDirect
+      : mode == MiniRtcTraversalRelay ? CrossDeskTraversalModeRelay
                                     : CrossDeskTraversalModeUnknown, {}};
   CopyCString(snapshot.relayProtocol, sizeof(snapshot.relayProtocol), stats->relay_protocol);
   NSString *decoder = [[NSString alloc]

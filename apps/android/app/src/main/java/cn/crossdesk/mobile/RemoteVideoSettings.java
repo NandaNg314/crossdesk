@@ -19,7 +19,7 @@ final class RemoteVideoSettings {
         L10n.tr("始终保持较高分辨率，带宽不足时通过降低帧率来保证画面清晰度。"),
         L10n.tr("兼顾清晰度和流畅度，只在持续压力下逐步降低分辨率。")};}
     static boolean validFrameRate(long rate) {
-        return rate == 30 || rate == 60 || rate == 120 || rate == 144;
+        return rate >= 15 && rate <= 240;
     }
     static final class Values {
         final int quality,frameRate,preference,maxBitrateBps;

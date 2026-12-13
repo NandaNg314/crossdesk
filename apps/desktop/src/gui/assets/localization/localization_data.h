@@ -427,6 +427,10 @@ inline constexpr TranslationRow kTranslationRows[] = {
   {"特别赞助", {"特别赞助", "Special sponsors", "Особые спонсоры", "特別贊助", "特別協賛", "특별 후원", "Besondere Sponsoren", "Sponsors spéciaux", "Patrocinadores especiales", "Patrocinadores especiais", "Özel sponsorlar", "נותני חסות מיוחדים"}},
   {"赞助支持", {"赞助支持", "Sponsorship", "Поддержка проекта", "贊助支援", "開発を支援", "후원", "Sponsoring", "Parrainage", "Patrocinio", "Patrocínio", "Sponsorluk desteği", "תמיכה בפרויקט"}},
   {"跟随系统", {"跟随系统", "Follow system", "Как в системе", "跟隨系統", "システム設定に従う", "시스템 설정 따르기", "Systemsprache", "Langue du système", "Idioma del sistema", "Idioma do sistema", "Sistem dilini kullan", "לפי המערכת"}},
+  {"主题模式", {"主题模式", "Theme", "Тема оформления", "主題模式", "外観テーマ", "테마", "Design", "Thème", "Tema", "Tema", "Tema", "ערכת נושא"}},
+  {"跟随系统主题", {"跟随系统", "Follow system", "Как в системе", "跟隨系統", "システム設定", "시스템 설정", "Systemstandard", "Système", "Según el sistema", "Do sistema", "Sistem varsayılanı", "לפי המערכת"}},
+  {"亮色", {"亮色", "Light", "Светлая", "亮色", "ライト", "라이트", "Hell", "Clair", "Claro", "Claro", "Açık", "בהיר"}},
+  {"暗色", {"暗色", "Dark", "Тёмная", "暗色", "ダーク", "다크", "Dunkel", "Sombre", "Oscuro", "Escuro", "Koyu", "כהה"}},
   {"跟随设备设置", {"跟随设备设置", "Follow device settings", "Настройки устройства", "跟隨裝置設定", "デバイスの設定に従ってください", "기기 설정을 따르세요.", "Befolgen Sie die Geräteeinstellungen", "Suivre les paramètres de l'appareil", "Siga la configuración del dispositivo", "Siga as configurações do dispositivo", "Cihaz ayarlarını kullan", "לפי הגדרות המכשיר"}},
   {"跨页 ", {"跨页 ", "Other pages ", "Вне страницы ", "跨頁 ", "その他のページ ", "기타 페이지 ", "Andere Seiten ", "Autres pages ", "Otras páginas ", "Outras páginas ", "Diğer sayfalar: ", "בדפים אחרים "}},
   {"软件许可", {"软件许可", "Software license", "Лицензия программы", "軟體許可", "ソフトウェアライセンス", "소프트웨어 라이센스", "Softwarelizenz", "Licence du logiciel", "Licencia de software", "Licença de software", "Yazılım lisansı", "רישיון התוכנה"}},
@@ -678,6 +682,7 @@ inline constexpr TranslationRow kTranslationRows[] = {
   {"请先在设置中开启剪贴板同步", {"请先在设置中开启剪贴板同步", "Turn on clipboard sync in Settings first", "Сначала включите синхронизацию буфера обмена в настройках", "請先在設定中開啟剪貼簿同步", "先に設定でクリップボード同期をオンにしてください", "먼저 설정에서 클립보드 동기화를 켜세요", "Zuerst die Synchronisierung der Zwischenablage in den Einstellungen aktivieren", "Activez d’abord la synchronisation du presse-papiers dans les paramètres", "Primero, activa la sincronización del portapapeles en los ajustes", "Primeiro, ative a sincronização da área de transferência nas configurações", "Önce ayarlardan pano eşitlemeyi açın", "תחילה יש להפעיל את סנכרון לוח העריכה בהגדרות"}},
   {"无法发送到此位置，请在文件管理器中选择目标目录。", {"无法发送到此位置，请在文件管理器中选择目标目录。", "Cannot send to this location. Choose a destination in the file manager.", "Не удалось отправить в это место. Выберите папку в файловом менеджере.", "無法傳送到此位置，請在檔案管理員中選擇目的資料夾。", "この場所には送信できません。ファイルマネージャーで送信先を選んでください。", "이 위치로 보낼 수 없습니다. 파일 관리자에서 대상 폴더를 선택하세요.", "Senden an diesen Ort fehlgeschlagen. Wählen Sie einen Zielordner im Dateimanager.", "Impossible d’envoyer à cet emplacement. Choisissez un dossier dans le gestionnaire de fichiers.", "No se puede enviar a esta ubicación. Elige una carpeta de destino en el gestor de archivos.", "Não foi possível enviar para este local. Escolha a pasta de destino no gerenciador de arquivos.", "Bu konuma gönderilemiyor. Dosya yöneticisinde bir hedef klasör seçin.", "לא ניתן לשלוח למיקום זה. יש לבחור תיקיית יעד במנהל הקבצים."}},
   {"仅观看", {"仅观看", "View only", "Только просмотр", "僅觀看", "閲覧のみ", "보기 전용", "Nur Ansicht", "Visualisation uniquement", "Solo visualización", "Somente visualização", "Yalnızca görüntüle", "צפייה בלבד"}},
+  {"当前处于仅观看模式", {"当前处于仅观看模式", "View-only mode is active", "Включён режим просмотра", "目前處於僅觀看模式", "閲覧専用モードです", "보기 전용 모드입니다", "Nur-Ansicht-Modus ist aktiv", "Le mode lecture seule est activé", "El modo de solo visualización está activo", "O modo somente visualização está ativo", "Yalnızca görüntüleme modu etkin", "מצב צפייה בלבד פעיל"}},
   {"开启仅观看", {"开启仅观看", "Turn on view-only mode", "Включить режим просмотра", "開啟僅觀看模式", "閲覧専用モードにする", "보기 전용 모드 켜기", "Ansichtsmodus aktivieren", "Activer le mode visualisation seule", "Activar el modo de solo visualización", "Ativar o modo somente visualização", "Yalnızca görüntüleme modunu aç", "הפעלת מצב צפייה בלבד"}},
   {"恢复控制", {"恢复控制", "Resume control", "Возобновить управление", "恢復控制", "操作を再開", "제어 재개", "Steuerung fortsetzen", "Reprendre le contrôle", "Reanudar el control", "Retomar o controle", "Denetimi sürdür", "חידוש השליטה"}},
   {"游戏模式", {"游戏模式", "Game mode", "Игровой режим", "遊戲模式", "ゲームモード", "게임 모드", "Spielmodus", "Mode jeu", "Modo de juego", "Modo de jogo", "Oyun modu", "מצב משחק"}},
@@ -799,6 +804,18 @@ inline constexpr TranslationRow kTranslationRows[] = {
   {"到期或次数用完后失效，可随时撤销。", {"到期或次数用完后失效，可随时撤销。", "Valid until expiry or the last use. You can revoke it at any time.", "Действует до истечения срока или исчерпания лимита. Можно отозвать в любой момент.", "到期或次數用完後失效，可隨時撤銷。", "期限が切れるか回数を使い切ると無効になります。いつでも取り消せます。", "기간이 만료되거나 횟수를 모두 사용하면 만료되며 언제든 취소할 수 있습니다.", "Gültig bis zum Ablauf oder bis zur letzten Nutzung. Jederzeit widerrufbar.", "Valable jusqu’à expiration ou épuisement des utilisations. Révocable à tout moment.", "Válida hasta que caduque o se agoten los usos. Puedes revocarla en cualquier momento.", "Válida até expirar ou atingir o limite de usos. Pode ser revogada a qualquer momento.", "Süre dolana veya kullanım hakkı bitene kadar geçerlidir. İstediğiniz zaman iptal edebilirsiniz.", "הסיסמה תקפה עד לפקיעת התוקף או לסיום מכסת השימושים. ניתן לבטל אותה בכל עת."}},
   {"控制端", {"控制端", "Controller", "Управляющее устройство", "控制端", "操作端末", "제어 기기", "Controller", "Appareil de contrôle", "Controlador", "Controlador", "Denetleyici", "מכשיר שולט"}},
   {"被控端", {"被控端", "Host", "Удалённое устройство", "被控端", "接続先端末", "원격 기기", "Host", "Hôte", "Anfitrión", "Host", "Uzak cihaz", "מכשיר נשלט"}},
+  {"信令服务器", {"信令服务器", "Signaling server", "Сервер сигнализации", "信令伺服器", "シグナリングサーバー", "시그널링 서버", "Signalisierungsserver", "Serveur de signalisation", "Servidor de señalización", "Servidor de sinalização", "Sinyal sunucusu", "שרת איתות"}},
+  {"公共服务器", {"公共服务器", "Public server", "Публичный сервер", "公共伺服器", "公開サーバー", "공용 서버", "Öffentlicher Server", "Serveur public", "Servidor público", "Servidor público", "Genel sunucu", "שרת ציבורי"}},
+  {"管理", {"管理", "Manage", "Управление", "管理", "管理", "관리", "Verwalten", "Gérer", "Gestionar", "Gerenciar", "Yönet", "ניהול"}},
+  {"移除", {"移除", "Remove", "Убрать", "移除", "取り除く", "제거", "Entfernen", "Retirer", "Quitar", "Remover", "Kaldır", "הסרה"}},
+  {"名称（可选）", {"名称（可选）", "Name (optional)", "Название (необязательно)", "名稱（選填）", "名前（任意）", "이름(선택)", "Name (optional)", "Nom (facultatif)", "Nombre (opcional)", "Nome (opcional)", "Ad (isteğe bağlı)", "שם (אופציונלי)"}},
+  {"仅移除列表项，保留设备身份和历史记录。", {"仅移除列表项，保留设备身份和历史记录。", "Remove from the list only? Device ID and history will be kept.", "Убрать из списка? ID и история сохранятся.", "僅從清單移除，保留裝置身分和歷史記錄。", "リストから削除しますか？端末 ID と履歴は保持されます。", "목록에서만 삭제할까요? 기기 ID와 기록은 유지됩니다.", "Nur aus der Liste entfernen? Geräte-ID und Verlauf bleiben erhalten.", "Retirer de la liste ? L’identifiant et l’historique seront conservés.", "¿Quitar de la lista? Se conservarán el ID y el historial.", "Remover da lista? O ID e o histórico serão mantidos.", "Yalnızca listeden kaldırılsın mı? Cihaz kimliği ve geçmiş korunur.", "להסיר מהרשימה בלבד? מזהה המכשיר וההיסטוריה יישמרו."}},
+  {"正在切换服务器…", {"正在切换服务器…", "Switching servers…", "Смена сервера…", "正在切換伺服器…", "サーバーを切り替え中…", "서버 전환 중…", "Serverwechsel…", "Changement de serveur…", "Cambiando de servidor…", "Trocando de servidor…", "Sunucu değiştiriliyor…", "מתבצע מעבר שרת…"}},
+  {"请确认此服务器是否签发了旧 ID。仅在确认后使用旧 ID 登录。", {"请确认此服务器是否签发了旧 ID。仅在确认后使用旧 ID 登录。", "Only use the previous ID if this server issued it.", "Используйте прежний ID, только если его выдал этот сервер.", "請確認此伺服器是否核發了舊 ID。確認後才使用舊 ID 登入。", "このサーバーが発行した場合のみ以前の ID を使用してください。", "이 서버에서 발급한 경우에만 이전 ID를 사용하세요.", "Bisherige ID nur verwenden, wenn dieser Server sie vergeben hat.", "Utilisez l’ancien ID uniquement si ce serveur l’a attribué.", "Usa el ID anterior solo si lo emitió este servidor.", "Use o ID anterior apenas se este servidor o emitiu.", "Önceki kimliği yalnızca bu sunucu verdiyse kullanın.", "יש להשתמש במזהה הקודם רק אם הונפק בשרת זה."}},
+  {"使用旧 ID 登录", {"使用旧 ID 登录", "Use previous ID", "Войти с прежним ID", "使用舊 ID 登入", "以前の ID でログイン", "이전 ID로 로그인", "Bisherige ID verwenden", "Utiliser l’ancien ID", "Usar ID anterior", "Usar ID anterior", "Önceki kimliği kullan", "שימוש במזהה הקודם"}},
+  {"连接失败", {"连接失败", "Connection failed", "Соединение не удалось", "連線失敗", "接続に失敗しました", "연결 실패", "Verbindung fehlgeschlagen", "Échec de la connexion", "Error de conexión", "Falha na conexão", "Bağlantı kurulamadı", "החיבור נכשל"}},
+  {"服务器证书无效或已过期", {"服务器证书无效或已过期", "Invalid or expired server certificate", "Сертификат сервера недействителен или просрочен", "伺服器憑證無效或已過期", "サーバー証明書が無効か期限切れです", "서버 인증서가 유효하지 않거나 만료되었습니다", "Serverzertifikat ungültig oder abgelaufen", "Certificat du serveur invalide ou expiré", "Certificado del servidor no válido o caducado", "Certificado do servidor inválido ou expirado", "Sunucu sertifikası geçersiz veya süresi dolmuş", "אישור השרת אינו תקף או שפג תוקפו"}},
+  {"请先在原服务器完成密码修改。", {"请先在原服务器完成密码修改。", "Finish the password change on the original server first.", "Сначала завершите смену пароля на исходном сервере.", "請先在原伺服器完成密碼變更。", "元のサーバーでパスワード変更を完了してください。", "기존 서버에서 비밀번호 변경을 먼저 완료하세요.", "Zuerst die Passwortänderung auf dem ursprünglichen Server abschließen.", "Terminez d’abord le changement de mot de passe sur le serveur d’origine.", "Completa el cambio de contraseña en el servidor original primero.", "Conclua a alteração da senha no servidor original primeiro.", "Önce asıl sunucuda parola değişikliğini tamamlayın.", "תחילה יש לסיים את שינוי הסיסמה בשרת המקורי."}},
 };
 
 struct NamedTranslation { const char* name; const char* literal; };
@@ -1191,6 +1208,20 @@ inline constexpr NamedTranslation kNamedTranslations[] = {
   {"stream_requesting_lock", "正在请求锁屏…"},
   {"stream_lock_unconfirmed", "未能确认锁屏，连接已保留。"},
   {"tray_service_stop_error", "无法确认 CrossDesk 服务已停止，远程访问可能仍然可用。"},
+  {"signal_server_label", "信令服务器"},
+  {"server_public", "公共服务器"},
+  {"server_manage", "管理"},
+  {"server_add", "添加"},
+  {"server_remove", "移除"},
+  {"server_name", "名称（可选）"},
+  {"server_keep", "仅移除列表项，保留设备身份和历史记录。"},
+  {"server_busy", "有远程会话或密码修改正在进行，暂时不能更改连接设置。"},
+  {"server_connecting", "正在切换服务器…"},
+  {"server_legacy", "请确认此服务器是否签发了旧 ID。仅在确认后使用旧 ID 登录。"},
+  {"server_reuse", "使用旧 ID 登录"},
+  {"server_switch_failed", "连接失败"},
+  {"server_tls", "服务器证书无效或已过期"},
+  {"server_recovery", "请先在原服务器完成密码修改。"},
 };
 inline constexpr const char* kSlintLiterals[] = {
   "此端口已被占用，",
@@ -1876,7 +1907,21 @@ inline constexpr const char* kSlintLiterals[] = {
   X(stream_other_controllers) \
   X(stream_requesting_lock) \
   X(stream_lock_unconfirmed) \
-  X(tray_service_stop_error)
+  X(tray_service_stop_error) \
+  X(signal_server_label) \
+  X(server_public) \
+  X(server_manage) \
+  X(server_add) \
+  X(server_remove) \
+  X(server_name) \
+  X(server_keep) \
+  X(server_busy) \
+  X(server_connecting) \
+  X(server_legacy) \
+  X(server_reuse) \
+  X(server_switch_failed) \
+  X(server_tls) \
+  X(server_recovery)
 
 }  // namespace localization
 }  // namespace crossdesk

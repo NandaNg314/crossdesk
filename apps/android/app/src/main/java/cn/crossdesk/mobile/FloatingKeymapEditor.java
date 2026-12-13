@@ -136,7 +136,7 @@ final class FloatingKeymapEditor extends FrameLayout {
         addBarButton(topBar, "+ " + L10n.tr("鼠标/功能"), 0xFF26262C, Color.WHITE, this::promptAddMouseOrAction);
         addBarButton(topBar, L10n.tr("清空"), 0x24FF453A, 0xFFFF6961, this::confirmClearAll);
         addBarButton(topBar, L10n.tr("取消"), 0xFF26262C, 0xFFD1D1D6, listener::onCancelled);
-        addBarButton(topBar, L10n.tr("保存"), MobileUi.BLUE, Color.WHITE, this::commitSave);
+        addBarButton(topBar, L10n.tr("保存"), ui.primaryFill, Color.WHITE, this::commitSave);
 
         LayoutParams topParams = new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT,
                 Gravity.TOP | Gravity.CENTER_HORIZONTAL);
@@ -342,7 +342,7 @@ final class FloatingKeymapEditor extends FrameLayout {
             }
             int radiusDp = Math.round(Math.min(wPx, hPx) / (2f * getResources().getDisplayMetrics().density));
             GradientDrawable bg = ui.background(selected ? 0xE6223554 : 0xCC1C1C22, radiusDp);
-            bg.setStroke(ui.dp(selected ? 2f : 1f), selected ? MobileUi.BLUE : 0x55FFFFFF);
+            bg.setStroke(ui.dp(selected ? 2f : 1f), selected ? ui.primaryFill : 0x55FFFFFF);
             node.setBackground(bg);
             node.setAlpha(widget.opacity);
 
@@ -538,8 +538,8 @@ final class FloatingKeymapEditor extends FrameLayout {
         java.util.function.IntConsumer selectCategory = catIndex -> {
             for (int i = 0; i < catTabs.length; i++) {
                 boolean active = i == catIndex;
-                catTabs[i].setTextColor(active ? Color.WHITE : MobileUi.INK);
-                catTabs[i].setBackground(ui.background(active ? MobileUi.BLUE : 0xFFE9E9EF, 8));
+                catTabs[i].setTextColor(active ? Color.WHITE : ui.ink);
+                catTabs[i].setBackground(ui.background(active ? ui.primaryFill : ui.control, 8));
             }
             keyGrid.removeAllViews();
             List<KeyCatalog.Entry> items = KeyCatalog.byCategory(catIndex);
@@ -558,7 +558,7 @@ final class FloatingKeymapEditor extends FrameLayout {
                     boolean active = entry.code == currentKey;
                     TextView btn = ui.action(KeyCatalog.isModifier(entry.code)
                                     ? KeyCatalog.modifierName(entry.code, platform) : entry.shortLabel,
-                            active ? Color.WHITE : MobileUi.INK,
+                            active ? Color.WHITE : ui.ink,
                             () -> {
                                 if (holder[0] != null) holder[0].dismiss();
                                 picked.accept(entry);
@@ -566,7 +566,7 @@ final class FloatingKeymapEditor extends FrameLayout {
                     btn.setTextSize(12);
                     btn.setMinHeight(0);
                     btn.setSingleLine(true);
-                    btn.setBackground(ui.background(active ? MobileUi.BLUE : 0xFFF2F2F7, 8));
+                    btn.setBackground(ui.background(active ? ui.primaryFill : ui.control, 8));
                     row.addView(btn, cell);
                 }
                 LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
@@ -584,7 +584,7 @@ final class FloatingKeymapEditor extends FrameLayout {
         }
         for (int i = 0; i < cats.length; i++) {
             final int cat = i;
-            TextView tab = ui.action(cats[i], MobileUi.INK, () -> selectCategory.accept(cat));
+            TextView tab = ui.action(cats[i], ui.ink, () -> selectCategory.accept(cat));
             tab.setTextSize(12);
             tab.setMinHeight(0);
             tab.setPadding(ui.dp(10), 0, ui.dp(10), 0);
@@ -623,12 +623,12 @@ final class FloatingKeymapEditor extends FrameLayout {
         final int[] chosenKey = {existing != null ? existing.key : 'C'};
 
         TextView preview = ui.text("", 14, true);
-        preview.setTextColor(MobileUi.BLUE);
+        preview.setTextColor(ui.blue);
 
         EditText customLabel = dialogInput(existing == null ? "" : existing.label, L10n.tr("自定义按钮文字（留空自动生成）"));
         customLabel.setFilters(new InputFilter[]{new InputFilter.LengthFilter(24)});
 
-        TextView keyButton = ui.action("", MobileUi.INK, null);
+        TextView keyButton = ui.action("", ui.ink, null);
         keyButton.setTextSize(13);
         keyButton.setMinHeight(ui.dp(40));
         keyButton.setBackground(ui.background(0xFFF2F2F7, 10));
@@ -663,7 +663,7 @@ final class FloatingKeymapEditor extends FrameLayout {
             refreshPreview.run();
         }));
         keyRow.addView(keyButton, new LinearLayout.LayoutParams(0, ui.dp(40), 1f));
-        TextView clearKeyBtn = ui.action(L10n.tr("仅修饰键"), MobileUi.SECONDARY, () -> {
+        TextView clearKeyBtn = ui.action(L10n.tr("仅修饰键"), ui.secondary, () -> {
             chosenKey[0] = 0;
             refreshPreview.run();
         });
@@ -763,10 +763,10 @@ final class FloatingKeymapEditor extends FrameLayout {
         v.setText(initial);
         v.setHint(hint);
         v.setTextSize(15);
-        v.setTextColor(MobileUi.INK);
-        v.setHintTextColor(MobileUi.SECONDARY);
+        v.setTextColor(ui.ink);
+        v.setHintTextColor(ui.secondary);
         v.setPadding(ui.dp(12), 0, ui.dp(12), 0);
-        v.setBackground(ui.background(MobileUi.BACKGROUND, 10));
+        v.setBackground(ui.background(ui.input, 10));
         v.setFilters(new InputFilter[]{new InputFilter.LengthFilter(32)});
         if (!initial.isEmpty()) v.setSelection(initial.length());
         return v;

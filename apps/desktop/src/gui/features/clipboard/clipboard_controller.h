@@ -45,10 +45,11 @@ public:
   uint32_t event_type() const;
 
   void Initialize(bool sync_enabled);
+  bool SyncEnabled() const { return sync_generation_.load() != 0; }
   // UI thread. Resume from the current OS clipboard without publishing it.
   void SetSyncEnabled(bool enabled);
   void SetDeviceSyncEnabled(const std::string& device, bool enabled);
-  void SetInputCaptured(bool captured);
+  void SetInputCaptured(const std::shared_ptr<gui_detail::RemoteSession>& viewer);
   void Shutdown();
   void ReceiveNativeText(const char* data, size_t size, const std::string& remote,
                          PeerEventHandler& source,
@@ -70,7 +71,8 @@ public:
                    PeerEventHandler* source);
   void ForgetWeb(const std::string& remote_id);
   void RevokeSessionFileOffers(const std::string& remote_id);
-  void SetFileSupport(const std::string& remote_id, PeerEventHandler* source, bool supported);
+  void SetFileSupport(const std::string& remote_id, PeerEventHandler* source, bool supported,
+                      bool folders);
   void ReceiveFiles(const char* data, size_t size, const std::string& remote_id,
                     PeerEventHandler* source);
   struct TextSyncError {
@@ -94,6 +96,8 @@ private:
   bool FileSessionActive(const std::string& remote_id, const std::shared_ptr<FileSession>& session);
   void SendLocalFiles(bool changed, uint64_t copy_sequence = 0);
   void ApplyPendingFiles();
+  // Called under pending_mutex_ when a manifest arrives and before publishing it.
+  bool CanReceiveFileOffer(const gui_detail::RemoteSession& viewer) const;
   void StopFiles();
   void ClearFileOffer();
   void RevokeFileOffers();
@@ -163,6 +167,11 @@ private:
   // UI thread. The system clipboard is shared by all stream windows.
   std::optional<uint64_t> file_sequence_on_capture_;
   uint64_t file_sequence_on_release_ = 0;
+  std::weak_ptr<gui_detail::RemoteSession> captured_file_session_;
+  // A delayed remote manifest may finish only the most recent capture.
+  std::weak_ptr<gui_detail::RemoteSession> released_file_session_;
+  uint64_t file_revision_on_release_ = 0;
+  std::chrono::steady_clock::time_point file_release_deadline_{};
 #endif
   struct PendingFiles {
     std::string remote;

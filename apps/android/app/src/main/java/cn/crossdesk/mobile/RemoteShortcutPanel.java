@@ -97,7 +97,7 @@ final class RemoteShortcutPanel {
 
         if (items.isEmpty()) {
             TextView empty = ui.text(L10n.tr("暂无快捷键，点击右上角“+ 添加”或“还原”"), 13, false);
-            empty.setTextColor(dark() ? 0xFF98989F : MobileUi.SECONDARY);
+            empty.setTextColor(dark() ? 0xFF98989F : ui.secondary);
             empty.setGravity(Gravity.CENTER);
             grid.addView(empty, new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, ui.dp(120)));
@@ -107,8 +107,8 @@ final class RemoteShortcutPanel {
         boolean isDark = dark();
         int cardBgColor = isDark ? 0xFF2B2E36 : Color.WHITE;
         int cardStrokeColor = isDark ? 0x22FFFFFF : 0xFFE2E4E9;
-        int comboColor = isDark ? 0xFFF5F5F7 : MobileUi.INK;
-        int labelColor = isDark ? 0xFF9EA3AE : MobileUi.SECONDARY;
+        int comboColor = isDark ? 0xFFF5F5F7 : ui.ink;
+        int labelColor = isDark ? 0xFF9EA3AE : ui.secondary;
 
         for (int i = 0; i < items.size(); i += cols) {
             LinearLayout row = ui.row();
@@ -167,7 +167,7 @@ final class RemoteShortcutPanel {
                     });
                     // Top-right red (-) delete badge
                     FrameLayout delBadge = new FrameLayout(context);
-                    delBadge.setBackground(ui.background(MobileUi.RED, 9));
+                    delBadge.setBackground(ui.background(MobileUi.DANGER_FILL, 9));
                     delBadge.setContentDescription(L10n.tr("删除") + " " + item.title());
                     delBadge.addView(ui.icon("minus", Color.WHITE),
                             new FrameLayout.LayoutParams(ui.dp(11), ui.dp(11), Gravity.CENTER));
@@ -222,7 +222,7 @@ final class RemoteShortcutPanel {
         box.setContentDescription(left ? L10n.tr("前移") : L10n.tr("后移"));
         box.setEnabled(enabled);
         box.setAlpha(enabled ? 0.9f : 0.25f);
-        box.addView(ui.icon(left ? "chevron_left" : "chevron_right", dark() ? 0xFFD1D5DB : MobileUi.SECONDARY),
+        box.addView(ui.icon(left ? "chevron_left" : "chevron_right", dark() ? 0xFFD1D5DB : ui.secondary),
                 new FrameLayout.LayoutParams(ui.dp(12), ui.dp(12), Gravity.CENTER));
         if (enabled) {
             box.setClickable(true);
@@ -273,19 +273,19 @@ final class RemoteShortcutPanel {
         nameInput.setText(existing == null ? "" : existing.title());
         nameInput.setHint(L10n.tr("快捷键名称（如：终端粘贴）"));
         nameInput.setTextSize(15);
-        nameInput.setTextColor(MobileUi.INK);
-        nameInput.setHintTextColor(MobileUi.SECONDARY);
+        nameInput.setTextColor(ui.ink);
+        nameInput.setHintTextColor(ui.secondary);
         nameInput.setPadding(ui.dp(12), 0, ui.dp(12), 0);
-        nameInput.setBackground(ui.background(MobileUi.BACKGROUND, 10));
+        nameInput.setBackground(ui.background(ui.input, 10));
         nameInput.setFilters(new InputFilter[]{new InputFilter.LengthFilter(32)});
 
         TextView preview = ui.text("", 14, true);
-        preview.setTextColor(MobileUi.BLUE);
+        preview.setTextColor(ui.blue);
 
         TextView errorLabel = ui.text("", 12, false);
-        errorLabel.setTextColor(MobileUi.RED);
+        errorLabel.setTextColor(ui.red);
 
-        TextView keyPickerBtn = ui.action("", MobileUi.INK, null);
+        TextView keyPickerBtn = ui.action("", ui.ink, null);
         keyPickerBtn.setTextSize(13);
         keyPickerBtn.setMinHeight(ui.dp(40));
         keyPickerBtn.setBackground(ui.background(0xFFF2F2F7, 10));
@@ -320,7 +320,7 @@ final class RemoteShortcutPanel {
             updatePreview.run();
         }));
         keyRow.addView(keyPickerBtn, new LinearLayout.LayoutParams(0, ui.dp(40), 1f));
-        TextView modOnlyBtn = ui.action(L10n.tr("仅修饰键"), MobileUi.SECONDARY, () -> {
+        TextView modOnlyBtn = ui.action(L10n.tr("仅修饰键"), ui.secondary, () -> {
             chosenKey[0] = 0;
             updatePreview.run();
         });
@@ -394,8 +394,8 @@ final class RemoteShortcutPanel {
         java.util.function.IntConsumer selectCat = catIndex -> {
             for (int i = 0; i < catTabs.length; i++) {
                 boolean active = i == catIndex;
-                catTabs[i].setTextColor(active ? Color.WHITE : MobileUi.INK);
-                catTabs[i].setBackground(ui.background(active ? MobileUi.BLUE : 0xFFE9E9EF, 8));
+                catTabs[i].setTextColor(active ? Color.WHITE : ui.ink);
+                catTabs[i].setBackground(ui.background(active ? ui.primaryFill : ui.control, 8));
             }
             keyGrid.removeAllViews();
             List<KeyCatalog.Entry> items = KeyCatalog.byCategory(catIndex);
@@ -414,7 +414,7 @@ final class RemoteShortcutPanel {
                     boolean active = entry.code == currentKey;
                     TextView btn = ui.action(KeyCatalog.isModifier(entry.code)
                                     ? KeyCatalog.modifierName(entry.code, platform) : entry.shortLabel,
-                            active ? Color.WHITE : MobileUi.INK,
+                            active ? Color.WHITE : ui.ink,
                             () -> {
                                 if (holder[0] != null) holder[0].dismiss();
                                 picked.accept(entry);
@@ -422,7 +422,7 @@ final class RemoteShortcutPanel {
                     btn.setTextSize(12);
                     btn.setMinHeight(0);
                     btn.setSingleLine(true);
-                    btn.setBackground(ui.background(active ? MobileUi.BLUE : 0xFFF2F2F7, 8));
+                    btn.setBackground(ui.background(active ? ui.primaryFill : ui.control, 8));
                     row.addView(btn, cell);
                 }
                 LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
@@ -441,7 +441,7 @@ final class RemoteShortcutPanel {
         }
         for (int i = 0; i < cats.length; i++) {
             final int cat = i;
-            TextView tab = ui.action(cats[i], MobileUi.INK, () -> selectCat.accept(cat));
+            TextView tab = ui.action(cats[i], ui.ink, () -> selectCat.accept(cat));
             tab.setTextSize(12);
             tab.setMinHeight(0);
             tab.setPadding(ui.dp(10), 0, ui.dp(10), 0);
