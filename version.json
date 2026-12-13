@@ -1,23 +1,23 @@
 {
-  "version": "1.7.9-2",
-  "releaseDate": "2026-12-10",
-  "patch": "1. Windows 被控端：修复微信输入法（WeType）/ 微软拼音及 Electron（Antigravity/VS Code/Chrome）下全角中文标点被 VK_PACKET 吞掉的问题，采用本机同步原子静默剪贴板粘贴 + 64MB 无损快照还原 + Win+V/监听双隔离\n2. Android 控制端：修复输入框非空时软键盘中文标点 KeyEvent 被吞、resetContext 提前失效 InputConnection 及快捷标点重启输入法问题\n3. 包含上游 v1.7.9 / v1.7.9-1 全部特性（麦克风语音、实时预览、断连锁屏、自定义光标、16KB 对齐原生库）并保留高帧率/自定义码率/UU 虚拟鼠标/侧滑返回修复",
+  "version": "1.7.10-1",
+  "releaseDate": "2026-12-13",
+  "patch": "1. 同步上游 v1.7.10+ 与最新 MiniRTC：新增桌面/托盘/Android 全端 Graphite 暗色主题、多自建服务器保存与设备身份隔离、临时访问密码（配合服务端 v1.1.52 使用次数限制）、连接前勾选仅观看、文件夹粘贴/拖放传输\n2. 修复局域网码率塌陷、弱网帧率恢复与 HEVC 降分辨率问题，升级 Opus CELT 音乐音质与 FEC，修复 Windows 隐私屏心跳与双屏卡死问题\n3. 完整保留全部个人定制与双端中文标点透传修复（15–240 fps 高帧率、自定义码率、UU 两态虚拟鼠标、侧滑返回手势、Windows 原子静默剪贴板粘贴 + 64MB 无损快照还原）",
   "downloads": {
     "windows-x64": {
-      "version": "1.7.9-2",
-      "filename": "crossdesk-win-x64-v1.7.9-2.exe",
-      "url": "https://github.com/NandaNg314/crossdesk/releases/download/v1.7.9-2/crossdesk-win-x64-v1.7.9-2.exe"
+      "version": "1.7.10-1",
+      "filename": "crossdesk-win-x64-v1.7.10-1.exe",
+      "url": "https://github.com/NandaNg314/crossdesk/releases/download/v1.7.10-1/crossdesk-win-x64-v1.7.10-1.exe"
     },
     "windows-x64-portable": {
-      "version": "1.7.9-2",
-      "filename": "crossdesk-win-x64-portable-v1.7.9-2.zip",
-      "url": "https://github.com/NandaNg314/crossdesk/releases/tag/v1.7.9-2"
+      "version": "1.7.10-1",
+      "filename": "crossdesk-win-x64-portable-v1.7.10-1.zip",
+      "url": "https://github.com/NandaNg314/crossdesk/releases/tag/v1.7.10-1"
     },
     "android-arm64": {
-      "version": "1.7.9-2",
-      "releaseDate": "2026-12-10",
-      "filename": "CrossDesk-Android-v1.7.9-2-release-signed.apk",
-      "url": "https://github.com/NandaNg314/crossdesk/releases/download/v1.7.9-2/CrossDesk-Android-v1.7.9-2-release-signed.apk"
+      "version": "1.7.10-1",
+      "releaseDate": "2026-12-13",
+      "filename": "CrossDesk-Android-v1.7.10-1-release-signed.apk",
+      "url": "https://github.com/NandaNg314/crossdesk/releases/download/v1.7.10-1/CrossDesk-Android-v1.7.10-1-release-signed.apk"
     }
   }
 }
