@@ -318,7 +318,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             }
             return insets;
         });
-        if(!dark)root.setFocusableInTouchMode(true);
+        if(!sessionPage)root.setFocusableInTouchMode(true);
         pageHost.show(canvas,motion);
         applySystemBars();
     }
