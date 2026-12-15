@@ -70,7 +70,35 @@ final class RemoteVideoView extends FrameLayout implements SurfaceHolder.Callbac
 
     void setCursor(int shape, RemoteCursorBitmap bitmap) {}
 
-    void setStreamFrameRate(int fps) {}
+    private Surface activeSurface;
+    private int streamFrameRate;
+
+    void setStreamFrameRate(int fps) {
+        int clamped = Math.max(0, Math.min(240, fps));
+        if (streamFrameRate == clamped) return;
+        streamFrameRate = clamped;
+        applySurfaceFrameRate();
+    }
+
+    private void applySurfaceFrameRate() {
+        Surface surface = activeSurface;
+        if (surface == null || !surface.isValid() || Build.VERSION.SDK_INT < 30) return;
+        float rate = streamFrameRate > 0 ? (float) streamFrameRate : 0f;
+        try {
+            if (Build.VERSION.SDK_INT >= 31) {
+                surface.setFrameRate(rate,
+                        rate > 0f ? Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE
+                                : Surface.FRAME_RATE_COMPATIBILITY_DEFAULT,
+                        Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS);
+            } else {
+                surface.setFrameRate(rate,
+                        rate > 0f ? Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE
+                                : Surface.FRAME_RATE_COMPATIBILITY_DEFAULT);
+            }
+        } catch (RuntimeException ignored) {
+            // Some vendor ROMs reject frame-rate hints during transient surface handoffs.
+        }
+    }
 
     void refreshCursorVisibility() { cursor.invalidate(); }
 
@@ -1282,9 +1310,20 @@ final class RemoteVideoView extends FrameLayout implements SurfaceHolder.Callbac
     }
 
     @Override public boolean performClick() { super.performClick(); return true; }
-    @Override public void surfaceCreated(SurfaceHolder holder) { session.surface(holder.getSurface()); }
-    @Override public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) { }
-    @Override public void surfaceDestroyed(SurfaceHolder holder) { releaseMouse(); session.surface(null); }
+    @Override public void surfaceCreated(SurfaceHolder holder) {
+        activeSurface = holder.getSurface();
+        applySurfaceFrameRate();
+        session.surface(activeSurface);
+    }
+    @Override public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
+        activeSurface = holder.getSurface();
+        applySurfaceFrameRate();
+    }
+    @Override public void surfaceDestroyed(SurfaceHolder holder) {
+        activeSurface = null;
+        releaseMouse();
+        session.surface(null);
+    }
     @Override protected void onDetachedFromWindow() {
         handler.removeCallbacks(autoHideCursorRunnable);
         if (cursorFadeAnimator != null) {

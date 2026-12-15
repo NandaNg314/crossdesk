@@ -582,7 +582,7 @@ final class SideControlDrawer extends LinearLayout {
                 new String[]{L10n.tr("低"), L10n.tr("中"), L10n.tr("高")}, new int[]{0, 1, 2}));
         ui.gap(card, 12);
         videoRows.add(new VideoSegmentRow(card, 1, L10n.tr("画面采集帧率"),
-                new String[]{"30", "60", "90", "120", "144"}, new int[]{30, 60, 90, 120, 144}));
+                new String[]{"30", "60", "120", "144", "180"}, new int[]{30, 60, 120, 144, 180}));
         ui.gap(card, 12);
         videoRows.add(new VideoSegmentRow(card, 3, L10n.tr("最大码率"),
                 new String[]{L10n.tr("自动"), "10M", "20M", "35M", "50M", "80M"},

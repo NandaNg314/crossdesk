@@ -343,10 +343,40 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         applySystemBars();
     }
 
+    private void applySessionRefreshRate(boolean highRefresh) {
+        Window window = getWindow();
+        if (window == null) return;
+        float targetRate = 0f;
+        if (highRefresh) {
+            Display display = Build.VERSION.SDK_INT >= 30
+                    ? getDisplay()
+                    : getWindowManager().getDefaultDisplay();
+            if (display != null) {
+                Display.Mode current = display.getMode();
+                float maxRate = current != null ? current.getRefreshRate() : 0f;
+                for (Display.Mode mode : display.getSupportedModes()) {
+                    if (current != null
+                            && (mode.getPhysicalWidth() != current.getPhysicalWidth()
+                            || mode.getPhysicalHeight() != current.getPhysicalHeight())) {
+                        continue;
+                    }
+                    if (mode.getRefreshRate() > maxRate) maxRate = mode.getRefreshRate();
+                }
+                if (maxRate >= 60f) targetRate = maxRate;
+            }
+        }
+        WindowManager.LayoutParams attrs = window.getAttributes();
+        if (Math.abs(attrs.preferredRefreshRate - targetRate) > 0.1f) {
+            attrs.preferredRefreshRate = targetRate;
+            window.setAttributes(attrs);
+        }
+    }
+
     // Android 8–10 require system UI flags instead of WindowInsetsController.
     @SuppressWarnings("deprecation")
     private void applySystemBars() {
         boolean sessionPage = "session".equals(page);
+        applySessionRefreshRate(sessionPage && !pictureInPictureUi && !isInPictureInPictureMode());
         boolean immersive = sessionPage && !isInMultiWindowMode();
         boolean lightBars = !sessionPage && !ui.dark;
         if (Build.VERSION.SDK_INT < 35) {
@@ -1182,8 +1212,8 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         picture.addView(qualityPicker);
         ui.gap(picture, 12);
         picture.addView(text(L10n.tr("画面采集帧率"), 14, false));
-        List<Integer> rates = Arrays.asList(30, 60, 120, 144);
-        picture.addView(segments(new String[]{"30 fps", "60 fps", "120 fps", "144 fps"},
+        List<Integer> rates = Arrays.asList(30, 60, 120, 144, 180);
+        picture.addView(segments(new String[]{"30", "60", "120", "144", "180"},
                 rates.indexOf(videoDefaults.selection.frameRate), true,
                 index -> defaults.edit().putInt(RemoteVideoSettings.DEFAULT_FRAME_RATE, rates.get(index)).apply()));
         ui.gap(content, 28);
