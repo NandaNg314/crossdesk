@@ -61,7 +61,7 @@ final class SessionControls extends FrameLayout {
         default void setVideoFillScreen(boolean fill) { }
         default void displayResolution(RemoteDisplayResolutions.Mode mode) { }
         void sendFile();
-        void saveFile();
+        void saveFile(java.io.File file);
         void secureAttention();
         default void releasePhysicalKeys() { }
         default void toggleMicrophone() { }
@@ -86,6 +86,11 @@ final class SessionControls extends FrameLayout {
     private boolean drawerOpen;
 
     private FloatingKeymapEditor keymapEditor;
+    private View filePanelScrim;
+    private LinearLayout filePanel;
+    private String filePanelPage = "files";
+    private SessionFileList fileList;
+    private RemoteFileList remoteList;
 
     private final RemoteKeyboard keyboard;
     private final IntConsumer keyboardInsetChanged;
@@ -120,10 +125,35 @@ final class SessionControls extends FrameLayout {
         if (gameVideo != null) positionMouse();
     }
 
-    boolean menuOpen() { return drawerOpen || keymapEditor != null; }
-    boolean acceptsTouchpadScroll() { return !drawerOpen && keymapEditor == null && waiting.getVisibility() == GONE; }
+    boolean menuOpen() { return drawerOpen || keymapEditor != null || filePanel != null; }
+    boolean acceptsTouchpadScroll() { return !drawerOpen && keymapEditor == null && filePanel == null && waiting.getVisibility() == GONE; }
     boolean acceptsRemappedMouseButton() { return acceptsTouchpadScroll() && !keyboard.isOpen(); }
     void dismissPanelOnBack() { handleBack(); }
+    boolean toggleGameMouse() { return false; }
+
+    void refreshSessionControls() {
+        drawer.refreshState();
+    }
+
+    void closeFileBrowser() {
+        if (remoteList != null) closeFilePanel();
+    }
+
+    void filesChanged() {
+        if (gameSession == null) return;
+        if (fileList != null) fileList.notifyDataSetChanged();
+        SessionFiles files = gameSession.files;
+        String send = files.sendStatus();
+        String receive = files.receiveStatus();
+        StringBuilder sb = new StringBuilder();
+        if (!send.isEmpty()) sb.append(send);
+        if (!receive.isEmpty()) {
+            if (sb.length() > 0) sb.append('\n');
+            sb.append(receive);
+        }
+        drawer.setFileStatus(sb.toString(), files.size() > 0);
+        drawer.refreshState();
+    }
 
     void videoBottomChanged(int bottom) {}
 
@@ -231,6 +261,16 @@ final class SessionControls extends FrameLayout {
             @Override public void toggleVirtualMouse() { toggleMouse(); }
             @Override public void setVirtualMouseVisible(boolean visible) { SessionControls.this.setVirtualMouseVisible(visible); }
             @Override public boolean isVirtualMouseVisible() { return mouseVisible; }
+            @Override public void openFilePanel(String page) { SessionControls.this.openFilePanel(page); }
+            @Override public int fileCount() { return gameSession == null ? 0 : gameSession.files.size(); }
+            @Override public java.io.File singleSaveableFile() {
+                if (gameSession == null || gameSession.files.size() != 1) return null;
+                SessionFiles.Transfer only = gameSession.files.get(0);
+                return only.canSave() ? only.file : null;
+            }
+            @Override public boolean clipboardSyncEnabled() {
+                return gameSession != null && gameSession.clipboardSync.enabled();
+            }
         });
         drawer.setVisibility(GONE);
         addView(drawer, new LayoutParams(ui.dp(336), LayoutParams.MATCH_PARENT, Gravity.END));
@@ -466,11 +506,106 @@ final class SessionControls extends FrameLayout {
         keymapUpdated.run();
     }
 
+    void openFilePanel(String page) {
+        if (gameSession == null || pictureInPicture) return;
+        closeDrawer();
+        closeKeyboard();
+        cancelMouseInput();
+        closeFilePanel(false);
+        filePanelPage = "browser".equals(page) && !gameSession.isViewOnly() ? "browser" : "files";
+
+        filePanelScrim = new View(getContext());
+        filePanelScrim.setBackgroundColor(0x66000000);
+        filePanelScrim.setOnClickListener(v -> closeFilePanel());
+        addView(filePanelScrim, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+
+        filePanel = ui.column();
+        filePanel.setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12));
+        ui.card(filePanel, 18);
+        filePanel.setElevation(ui.dp(12));
+        filePanel.setClickable(true);
+
+        LinearLayout header = ui.row();
+        if ("browser".equals(filePanelPage)) {
+            header.addView(ui.iconButton("back", L10n.tr("文件传输"), () -> openFilePanel("files")), ui.size(32, 34));
+        }
+        TextView title = ui.text(L10n.tr("browser".equals(filePanelPage) ? "远端文件" : "文件传输"), 17, true);
+        header.addView(title, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1));
+        header.addView(ui.iconButton("close", L10n.tr("关闭"), this::closeFilePanel), ui.size(32, 34));
+        filePanel.addView(header);
+        ui.gap(filePanel, 9);
+
+        if ("browser".equals(filePanelPage)) {
+            remoteList = new RemoteFileList(ui, filePanel, gameSession, () -> openFilePanel("files"));
+        } else {
+            if (!gameSession.isViewOnly()) {
+                LinearLayout buttons = ui.row();
+                buttons.addView(FileUi.button(ui, "upload", L10n.tr("发送文件"), ui.blue,
+                        FileUi.tint(ui.blue), actions::sendFile), new LinearLayout.LayoutParams(0, ui.dp(48), 1));
+                buttons.addView(new View(getContext()), ui.size(10, 1));
+                int teal = FileUi.teal(ui);
+                buttons.addView(FileUi.button(ui, "display", L10n.tr("远端文件"), teal,
+                        FileUi.tint(teal), () -> openFilePanel("browser")), new LinearLayout.LayoutParams(0, ui.dp(48), 1));
+                filePanel.addView(buttons);
+                ui.gap(filePanel, 8);
+            }
+            fileList = new SessionFileList(ui, gameSession.files, actions::saveFile,
+                    gameSession.isViewOnly() ? null : gameSession::retryFile);
+            fileList.attach(filePanel);
+        }
+
+        LayoutParams lp = new LayoutParams(filePanelWidth(getWidth()), filePanelHeight(getHeight()), Gravity.CENTER);
+        addView(filePanel, lp);
+        filePanelScrim.bringToFront();
+        filePanel.bringToFront();
+        positionMouse();
+        keymapUpdated.run();
+    }
+
+    private int filePanelWidth(int w) {
+        if (w <= 0) return ui.dp(340);
+        return Math.max(ui.dp(280), Math.min(ui.dp(520), w - ui.dp(28)));
+    }
+
+    private int filePanelHeight(int h) {
+        if (h <= 0) return ui.dp(420);
+        return Math.max(ui.dp(260), Math.min(ui.dp(620), h - ui.dp(28)));
+    }
+
+    private void closeFilePanel() {
+        closeFilePanel(true);
+    }
+
+    private void closeFilePanel(boolean restoreMouse) {
+        if (remoteList != null) {
+            remoteList.close();
+            remoteList = null;
+        }
+        fileList = null;
+        if (filePanel != null) {
+            removeView(filePanel);
+            filePanel = null;
+        }
+        if (filePanelScrim != null) {
+            removeView(filePanelScrim);
+            filePanelScrim = null;
+        }
+        if (restoreMouse) {
+            positionMouse();
+            keymapUpdated.run();
+        }
+    }
+
     boolean isOverlayBlockingKeymap() {
-        return pictureInPicture || viewOnly || keymapEditor != null || waiting.getVisibility() == VISIBLE;
+        return pictureInPicture || viewOnly || keymapEditor != null || filePanel != null || waiting.getVisibility() == VISIBLE;
     }
 
     boolean handleBack() {
+        if (filePanel != null) {
+            if ("browser".equals(filePanelPage)) openFilePanel("files");
+            else closeFilePanel();
+            return true;
+        }
         if (keymapEditor != null) {
             closeKeymapEditor();
             return true;
@@ -494,7 +629,7 @@ final class SessionControls extends FrameLayout {
 
     private void notifyExpandedMouseVisibility() {
         boolean expandedVisible = mouseBar != null && mouseBar.isExpanded()
-                && !pictureInPicture && !viewOnly && keymapEditor == null
+                && !pictureInPicture && !viewOnly && keymapEditor == null && filePanel == null
                 && mouseVisible && waiting.getVisibility() == GONE;
         if (lastNotifiedExpandedMouseVisible != expandedVisible) {
             lastNotifiedExpandedMouseVisible = expandedVisible;
@@ -665,6 +800,7 @@ final class SessionControls extends FrameLayout {
         pictureInPicture = value;
         if (value) {
             releaseTransientInputs();
+            closeFilePanel(false);
             closeKeymapEditor();
             closeDrawer();
             closeKeyboard();
@@ -681,7 +817,7 @@ final class SessionControls extends FrameLayout {
 
     private void positionMouse() {
         if (mouseBar == null) return;
-        boolean visible = !pictureInPicture && !viewOnly && keymapEditor == null
+        boolean visible = !pictureInPicture && !viewOnly && keymapEditor == null && filePanel == null
                 && mouseVisible && waiting.getVisibility() == GONE;
         notifyExpandedMouseVisibility();
         if (!visible) {
@@ -846,6 +982,12 @@ final class SessionControls extends FrameLayout {
             drawer.setLayoutParams(lp);
             drawer.setTranslationX(0f);
         }
+        if (filePanel != null) {
+            ViewGroup.LayoutParams flp = filePanel.getLayoutParams();
+            flp.width = filePanelWidth(getWidth());
+            flp.height = filePanelHeight(getHeight());
+            filePanel.setLayoutParams(flp);
+        }
         if (keyboard.isOpen()) requestLayout();
         positionEdgeDock();
         positionMouse();
@@ -901,6 +1043,7 @@ final class SessionControls extends FrameLayout {
     @Override protected void onDetachedFromWindow() {
         getViewTreeObserver().removeOnGlobalLayoutListener(legacyKeyboardLayout);
         releaseTransientInputs();
+        closeFilePanel(false);
         drawer.closeDialogs();
         super.onDetachedFromWindow();
     }

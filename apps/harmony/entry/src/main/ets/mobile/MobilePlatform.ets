@@ -1,4 +1,5 @@
 import { tr } from './Localization';
+import { SelectedFile } from './MobileTransfers';
 import { deviceInfo } from '@kit.BasicServicesKit';
 import { common, wantAgent } from '@kit.AbilityKit';
 import { PiPWindow, window, display } from '@kit.ArkUI';
@@ -25,6 +26,7 @@ export class MobilePlatform {
   private backgroundActive: boolean = false;
   private active: boolean = false;
   private autoRotate: boolean = true;
+  private lockedLandscape: boolean = false;
   private autoPictureInPicture: boolean = true;
   private windowRevision: number = 0;
   private windowQueue: Promise<void> = Promise.resolve();
@@ -52,9 +54,11 @@ export class MobilePlatform {
       win.on('windowStatusChange', this.windowChanged);
     } catch { /* Window events may be unavailable. */ }
   }
-  async connected(autoRotate: boolean = true, autoPictureInPicture: boolean = true): Promise<void> {
+  async connected(autoRotate: boolean = true, autoPictureInPicture: boolean = true,
+    lockedLandscape: boolean = false): Promise<void> {
     if (this.active) return;
     this.autoRotate = autoRotate;
+    this.lockedLandscape = lockedLandscape;
     this.autoPictureInPicture = autoPictureInPicture;
     this.active = true; const generation = ++this.generation;
     this.muted = false; this.updateWindow();
@@ -71,8 +75,16 @@ export class MobilePlatform {
     });
     await this.backgroundQueue;
   }
-  setAutoRotate(enabled: boolean): void {
+  isLandscape(): boolean {
+    try {
+      const win = this.context.windowStage.getMainWindowSync();
+      const rect = win.getWindowProperties().windowRect;
+      return win.getWindowStatus() === window.WindowStatusType.FULL_SCREEN && rect.width > rect.height;
+    } catch { return false; }
+  }
+  setAutoRotate(enabled: boolean, lockedLandscape: boolean): void {
     this.autoRotate = enabled;
+    this.lockedLandscape = lockedLandscape;
     this.updateWindow();
   }
   async surface(controller: XComponentController, width: number, height: number): Promise<void> {
@@ -178,8 +190,11 @@ export class MobilePlatform {
         let orientation = window.Orientation.AUTO_ROTATION_RESTRICTED;
         if (phone && narrow && fullScreen) {
           if (!session) orientation = window.Orientation.PORTRAIT;
-          else if (this.autoRotate) orientation = window.Orientation.AUTO_ROTATION;
-          else orientation = rect.width > rect.height ? window.Orientation.LOCKED : window.Orientation.LANDSCAPE;
+          else if (!this.autoRotate) {
+            // Restore the saved direction first, then lock the current side on windowSizeChange.
+            if ((rect.width > rect.height) === this.lockedLandscape) orientation = window.Orientation.LOCKED;
+            else orientation = this.lockedLandscape ? window.Orientation.LANDSCAPE : window.Orientation.PORTRAIT;
+          }
         }
         if (win.getPreferredOrientation() !== orientation) await win.setPreferredOrientation(orientation);
       } catch { /* Window may already be going away. */ }
@@ -189,36 +204,61 @@ export class MobilePlatform {
     this.choosing = value; this.release();
     try { this.pip?.setAutoStartEnabled(!value); } catch { /* No PiP controller. */ }
   }
-  async choose(directory: string): Promise<PreparedFile | undefined> {
-    if (this.choosing) return undefined;
-    this.setChoosing(true); const generation = this.generation; let path = '';
-    try {
-      await this.dismissPiP();
-      if (generation !== this.generation || !this.active) return undefined;
-      const uris = await new picker.DocumentViewPicker(this.context).select({ maxSelectNumber: 1 });
-      if (!uris.length || generation !== this.generation || !this.active) return undefined;
-      const name = new fileUri.FileUri(uris[0]).name || 'received-file';
-      path = `${directory}/outgoing/${Date.now()}-${Math.floor(Math.random() * 1000000)}`;
-      const input = await fs.open(uris[0], fs.OpenMode.READ_ONLY);
-      try { await fs.copyFile(input.fd, path); } finally { await fs.close(input); }
-      if (generation !== this.generation || !this.active) { await fs.unlink(path); return undefined; }
-      return { path: path, name: name };
-    } catch { if (path) try { await fs.unlink(path); } catch {} this.feedback(tr("无法读取所选文件或存储空间不足")); return undefined; }
-    finally { if (generation === this.generation) this.setChoosing(false); }
-  }
-  async save(path: string, name: string): Promise<void> {
-    if (this.choosing || !this.active) return;
+  async choose(): Promise<SelectedFile[]> {
+    if (this.choosing || !this.active) return [];
     this.setChoosing(true); const generation = this.generation;
     try {
       await this.dismissPiP();
-      if (generation !== this.generation || !this.active) return;
+      if (generation !== this.generation || !this.active) return [];
+      const uris = await new picker.DocumentViewPicker(this.context).select();
+      if (generation !== this.generation || !this.active) return [];
+      const files: SelectedFile[] = [];
+      const seen = new Set<string>();
+      for (const uri of uris) {
+        if (!uri || seen.has(uri)) continue;
+        seen.add(uri);
+        let name = 'received-file';
+        try { name = new fileUri.FileUri(uri).name || name; } catch {}
+        files.push({ uri: uri, name: name });
+      }
+      return files;
+    } catch {
+      if (generation === this.generation) this.feedback(tr("无法读取所选文件或存储空间不足"));
+      return [];
+    } finally { if (generation === this.generation) this.setChoosing(false); }
+  }
+  async prepareFile(uri: string, directory: string): Promise<string | undefined> {
+    if (!this.active) return undefined;
+    const generation = this.generation;
+    const path = `${directory}/outgoing/${Date.now()}-${Math.floor(Math.random() * 1000000)}`;
+    try {
+      const input = await fs.open(uri, fs.OpenMode.READ_ONLY);
+      try { await fs.copyFile(input.fd, path); } finally { await fs.close(input); }
+      if (generation === this.generation && this.active) return path;
+    } catch {
+      if (generation === this.generation) this.feedback(tr("无法读取所选文件或存储空间不足"));
+    }
+    try { await fs.unlink(path); } catch {}
+    return undefined;
+  }
+  async save(path: string, name: string): Promise<boolean | undefined> {
+    if (this.choosing || !this.active) return undefined;
+    this.setChoosing(true); const generation = this.generation;
+    try {
+      await this.dismissPiP();
+      if (generation !== this.generation || !this.active) return undefined;
       const uris = await new picker.DocumentViewPicker(this.context).save({ newFileNames: [name] });
-      if (!uris.length || generation !== this.generation || !this.active) return;
+      if (!uris.length || generation !== this.generation || !this.active) return undefined;
       const output = await fs.open(uris[0], fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC);
       try { await fs.copyFile(path, output.fd); } finally { await fs.close(output); }
-      if (generation === this.generation) this.feedback(tr("文件已保存"));
-    } catch { if (generation === this.generation) this.feedback(tr("文件保存失败，请重试")); }
-    finally { if (generation === this.generation) this.setChoosing(false); }
+      if (generation !== this.generation) return undefined;
+      this.feedback(tr("文件已保存"));
+      return true;
+    } catch {
+      if (generation !== this.generation) return undefined;
+      this.feedback(tr("文件保存失败，请重试"));
+      return false;
+    } finally { if (generation === this.generation) this.setChoosing(false); }
   }
   async version(): Promise<string | undefined> {
     const request = http.createHttp(); this.requests.push(request);
@@ -238,4 +278,3 @@ export class MobilePlatform {
     this.context.startAbility({ action: 'ohos.want.action.viewData', uri: url }).catch(() => this.feedback(tr("无法打开网页")));
   }
 }
-export interface PreparedFile { path: string; name: string; }

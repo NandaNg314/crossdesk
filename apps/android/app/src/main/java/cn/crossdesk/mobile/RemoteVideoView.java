@@ -84,6 +84,10 @@ final class RemoteVideoView extends FrameLayout implements SurfaceHolder.Callbac
 
     void setFixedMousePointer(boolean value) {}
 
+    void setInvertWheel(boolean value) {}
+
+    void setHostCursor(int display, float hostX, float hostY) {}
+
     void setVirtualMouseReserve(float rightPx, float bottomPx) {
         if (!viewport.setVirtualMouseReserve(rightPx, bottomPx)) return;
         if (viewport.width() > 0 && viewport.height() > 0) {
@@ -399,6 +403,10 @@ final class RemoteVideoView extends FrameLayout implements SurfaceHolder.Callbac
 
     private boolean suppressPointerGesture() {
         return suppressPointerGesture || mouseInput.hasVirtualButton() || touchRevision != mouseInput.revision();
+    }
+
+    void videoSize(int width, int height, int display) {
+        videoSize(width, height);
     }
 
     void videoSize(int width, int height) {

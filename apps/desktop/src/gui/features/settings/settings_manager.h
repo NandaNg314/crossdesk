@@ -27,7 +27,7 @@ public:
   std::string ActiveIdentity() const;
   bool ApplyHostIdentity(const std::string& identity, bool self_hosted);
 
-  bool UpgradeHistory();
+  void UpgradeHistory();
   bool SelectHistoryServer();
   void ApplyPreviewPreference();
   const std::filesystem::path& HistoryDirectory() const { return history_directory_; }
@@ -69,6 +69,8 @@ public:
   bool ClearPendingPasswordChange();
 
 private:
+  void LoadPreferences();
+
   using Aliases = std::unordered_map<std::string, std::string>;
   static int WriteAliases(const std::filesystem::path& path, const Aliases& aliases);
   static int ReadAliases(const std::filesystem::path& path, Aliases& aliases);
@@ -94,6 +96,7 @@ private:
   CacheV3 cache_v3_{};
   mutable std::mutex cache_mutex_;
   std::shared_ptr<Thumbnail> legacy_history_;
+  bool history_owner_recorded_ = false;
   std::filesystem::path history_directory_;
   std::map<std::filesystem::path, std::shared_ptr<Thumbnail>> history_stores_;
   std::optional<bool> save_previews_;

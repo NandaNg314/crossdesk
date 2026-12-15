@@ -92,7 +92,8 @@ GuiRuntime::~GuiRuntime() {
   RestoreHostDisplayResolutions(true);
 }
 
-void GuiRuntime::SendRemoteInput(RemoteAction action, float wheel_delta, bool precise_scroll) {
+void GuiRuntime::SendRemoteInput(RemoteAction action, float wheel_delta, bool precise_scroll,
+                                 const std::string& relay_target) {
   const bool mouse = action.type == ControlType::mouse;
   if (mouse && keyboard_.DeferPointerForPaste(action, wheel_delta, precise_scroll)) return;
   const bool text = action.type == ControlType::text_input;
@@ -103,10 +104,9 @@ void GuiRuntime::SendRemoteInput(RemoteAction action, float wheel_delta, bool pr
   const std::string& target_id = controlled_remote_id_;
   if (target_id.empty()) return;
   const bool group = gallery_group_control_id_ == target_id;
+  if (!relay_target.empty() && (!text || group || relay_target != target_id)) return;
   const bool releasing =
-      (mouse && (action.m.flag == MouseFlag::left_up ||
-                 action.m.flag == MouseFlag::right_up ||
-                 action.m.flag == MouseFlag::middle_up)) ||
+      (mouse && IsMouseButtonUp(action.m.flag)) ||
       (action.type == ControlType::keyboard && action.k.flag == KeyFlag::key_up) ||
       (action.type == ControlType::keyboard_state && action.ks.pressed_count == 0);
   const auto available = [](const auto& props) {
@@ -130,12 +130,24 @@ void GuiRuntime::SendRemoteInput(RemoteAction action, float wheel_delta, bool pr
       config_center_->IsSwapMacosCtrlCmd();
   for (const auto& [id, props] : remote_sessions_) {
     if ((!group && id != target_id) || !available(props) || props->view_only_) continue;
-    if (text && props->keyboard_layout_mode_ == KeyboardLayoutMode::Physical) continue;
+    if (!relay_target.empty()) {
+      // A commit already resolved by the first controller can arrive after
+      // requesting physical keys. Only the original Windows host may receive it.
+      std::lock_guard version_lock(props->remote_version_mutex_);
+      if (!props->control_mouse_ || props->remote_platform_ != HostPlatform::Windows ||
+          !props->supports_text_input_) continue;
+    } else if (text && props->keyboard_layout_mode_ == KeyboardLayoutMode::Physical) {
+      continue;
+    }
     if (mouse && action.m.relative && !props->relative_mouse_supported_) continue;
+    if (mouse && IsSideButton(action.m.flag) && !props->side_buttons_supported_) continue;
     if (wheel) {
       const bool precise = precise_scroll && props->precise_wheel_supported_;
-      const int amount = props->scroll_.Consume(action.m.flag == MouseFlag::wheel_vertical,
-          wheel_delta, config_center_->GetWheelSensitivityPercent(props->device_preference_key_),
+      const bool vertical = action.m.flag == MouseFlag::wheel_vertical;
+      const auto& device = props->device_preference_key_;
+      const bool invert = vertical && config_center_->IsWheelInverted(device);
+      const int amount = props->scroll_.Consume(vertical, invert ? -wheel_delta : wheel_delta,
+          config_center_->GetWheelSensitivityPercent(device),
           ScrollAccumulator::Clock::now(), precise);
       if (amount == 0) continue;
       RemoteAction scaled{};
@@ -381,7 +393,7 @@ bool GuiRuntime::UsesHostMirror(const std::string& id) const {
 
 #ifdef _WIN32
 int GuiRuntime::StartDeviceRegistration(const std::string& diagnostics, const std::string& announcements) {
-  auto registration = std::make_shared<DeviceRegistration>(*this, peer_events_);
+  auto registration = std::make_shared<DeviceRegistration>(*this);
   registration_.store(registration);
   const int result = registration->Start(diagnostics, announcements);
   if (result != 0) registration_.store(nullptr);
@@ -699,10 +711,16 @@ void GuiRuntime::HandleRecentConnections() {
               nullptr, 0, 0, record_id, host_name,
               props->remember_password_ ? props->remote_password_ : "",
               platform, direct ? &target : nullptr, props->history_generation_,
-              props->history_password_revision_, props->used_temporary_password_) == 0)
+              props->history_password_revision_, props->used_temporary_password_,
+              &props->password_save_failed_) == 0)
         reload_recent_connections_ = true;
       else
         LOG_ERROR("Failed to save recent connection");
+      if (props->password_save_failed_ && !props->stream_window_open_ &&
+          !props->password_save_warning_shown_) {
+        password_save_warning_ = true;
+        props->password_save_warning_shown_ = true;
+      }
     }
   }
   if (session_cleanup_tasks_.empty() && reload_recent_connections_ && thumbnail_) {

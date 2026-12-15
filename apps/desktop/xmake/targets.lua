@@ -111,6 +111,7 @@ function setup_targets()
             add_files("apps/desktop/src/platform/macos/credential_store.mm", {mxxflags = "-fobjc-arc"})
             add_frameworks("Foundation", "Security", {public = true})
         elseif is_os("windows") then
+            add_deps("rd_log")
             add_syslinks("Advapi32", {public = true})
         elseif is_os("linux") then
             add_syslinks("dl", {public = true})
@@ -152,24 +153,6 @@ function setup_targets()
             end)
         end
         add_includedirs("apps/desktop/src/common", {public = true})
-
-    target("path_manager")
-        set_kind("object")
-        if is_config("CROSSDESK_PORTABLE", true) then
-            add_defines("CROSSDESK_PORTABLE=1")
-        end
-        add_deps("rd_log")
-        add_files("apps/desktop/src/path_manager/*.cpp")
-        if is_os("windows") then
-            add_files("apps/desktop/src/platform/windows/path_backend.cpp")
-            add_syslinks("Shell32", "Ole32", {public = true})
-        elseif is_os("macosx") then
-            add_files("apps/desktop/src/platform/macos/path_backend.cpp")
-        elseif is_os("linux") then
-            add_files("apps/desktop/src/platform/linux/path_backend.cpp")
-        end
-        add_includedirs("apps/desktop/src", {public = true})
-        add_includedirs("apps/desktop/src/path_manager", {public = true})
 
     target("path_manager_portable_test")
         set_kind("binary")
@@ -518,6 +501,7 @@ function setup_targets()
         add_includedirs("apps/desktop/src/device_controller", {public = true})
         add_includedirs("apps/desktop/src/platform/common/input")
         if is_os("windows") then
+            add_deps("windows_unattended_config")
             add_files("apps/desktop/src/platform/windows/input/mouse/*.cpp",
                 "apps/desktop/src/platform/windows/input/keyboard/*.cpp",
                 "apps/desktop/src/platform/windows/input/windows_input_injector.cpp",
@@ -674,7 +658,7 @@ function setup_targets()
     target("updater_core")
         add_deps("https_proxy")
         set_kind("static")
-        add_packages("cpp-httplib", "openssl3", "nlohmann_json")
+        add_packages("openssl3", "nlohmann_json")
         add_deps("crossdesk_wire")
         add_includedirs("apps/desktop/src", {public = true})
         local update_key = get_config("CROSSDESK_UPDATE_PUBLIC_KEY") or
@@ -683,6 +667,7 @@ function setup_targets()
             assert(update_key == "" or (#update_key == 64 and update_key:match("^[0-9a-f]+$")),
                 "CROSSDESK_UPDATE_PUBLIC_KEY must be a 32-byte lowercase hex Ed25519 public key")
         end)
+        add_files("apps/desktop/src/updater/package_download.cpp")
         add_files("apps/desktop/src/updater/update_core.cpp",
             {defines = {version_define, "CROSSDESK_UPDATE_PUBLIC_KEY=\"" .. update_key .. "\""}})
         if is_os("windows") then
@@ -701,6 +686,17 @@ function setup_targets()
         end
 
     if not is_config("CROSSDESK_PORTABLE", true) then
+        if is_os("windows") then
+            -- Embedded in NSIS only. It must run while all installed binaries
+            -- (including the installed updater) are being replaced.
+            target("crossdesk_install_files")
+                set_kind("binary")
+                add_files("apps/desktop/src/platform/windows/installer/install_files.cpp")
+                add_files("apps/desktop/resources/windows/crossdesk_install_files.rc",
+                    {defines = windows_resource_defines})
+                add_syslinks("Ole32")
+        end
+
         target("crossdesk_updater")
             set_kind("binary")
             add_deps("updater_core", "single_instance")
@@ -733,12 +729,13 @@ function setup_targets()
         add_files("apps/desktop/src/tools/*.cpp")
         if is_os("windows") then
             add_files("apps/desktop/src/platform/windows/clipboard.cpp",
-                "apps/desktop/src/platform/windows/clipboard_file_offer.cpp")
-            add_syslinks("ole32", "shlwapi", "uuid", {public = true})
+                "apps/desktop/src/platform/windows/clipboard_file_offer.cpp",
+                "apps/desktop/src/platform/windows/clipboard_image.cpp")
+            add_syslinks("ole32", "shlwapi", "uuid", "windowscodecs", "gdi32", {public = true})
         elseif is_os("macosx") then
             add_files("apps/desktop/src/platform/macos/clipboard.mm",
                 "apps/desktop/src/platform/macos/clipboard_file_offer.mm")
-            add_frameworks("CoreServices", {public = true})
+            add_frameworks("CoreServices", "ImageIO", {public = true})
         elseif is_os("linux") then
             add_files("apps/desktop/src/platform/linux/clipboard.cpp",
                 "apps/desktop/src/platform/linux/clipboard_file_offer.cpp",
@@ -905,7 +902,11 @@ function setup_targets()
             set_kind("binary")
             add_packages("nlohmann_json")
             add_includedirs("libs/wire/include")
-            add_deps("rd_log", "path_manager", "windows_unattended_config")
+            add_deps("rd_log", "path_manager", "windows_unattended_config",
+                "single_instance", "autostart")
+            if is_config("CROSSDESK_PORTABLE", true) then
+                add_defines("CROSSDESK_PORTABLE=1")
+            end
             add_links("Advapi32", "Wtsapi32", "Ole32", "Userenv")
             add_files("apps/desktop/src/platform/windows/service/main.cpp",
                 "apps/desktop/src/platform/windows/service/service_host.cpp",
@@ -954,7 +955,7 @@ function setup_targets()
             add_links("Advapi32", "Wtsapi32", "Ole32", "Userenv")
             add_deps("wgc_plugin", "crossdesk_service", "crossdesk_session_helper")
             if not is_config("CROSSDESK_PORTABLE", true) then
-                add_deps("crossdesk_unlock", {inherit = false})
+                add_deps("crossdesk_unlock", "crossdesk_install_files", {inherit = false})
             end
             add_files(crossdesk_windows_resource, {defines = windows_resource_defines})
             before_build(function(target)

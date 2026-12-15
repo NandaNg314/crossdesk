@@ -39,6 +39,10 @@ final class SideControlDrawer extends LinearLayout {
         void toggleVirtualMouse();
         void setVirtualMouseVisible(boolean visible);
         boolean isVirtualMouseVisible();
+        void openFilePanel(String page);
+        int fileCount();
+        java.io.File singleSaveableFile();
+        boolean clipboardSyncEnabled();
     }
 
     private static final int SURFACE_BG = 0xF2151519;
@@ -350,15 +354,25 @@ final class SideControlDrawer extends LinearLayout {
         cardDivider(sessionCard);
         drawerRow(sessionCard, "sliders", L10n.tr("画面设置"), "", () -> openSubPage("video"));
         cardDivider(sessionCard);
-        drawerRow(sessionCard, "clipboard", L10n.tr("剪贴板"), "", () -> {
+        drawerRow(sessionCard, "clipboard", L10n.tr("剪贴板"),
+                host.clipboardSyncEnabled() ? L10n.tr("双向同步中") : "", () -> {
             host.closeDrawer();
             actions.clipboard();
         });
         cardDivider(sessionCard);
-        drawerRow(sessionCard, "folder", L10n.tr("发送文件"), "", () -> {
+        int filesCount = host.fileCount();
+        drawerRow(sessionCard, "folder", L10n.tr("文件传输"),
+                filesCount > 0 ? filesCount + " " + L10n.tr("项") : L10n.tr("发送 / 列表"), () -> {
             host.closeDrawer();
-            actions.sendFile();
+            host.openFilePanel("files");
         });
+        if (!actions.isViewOnly()) {
+            cardDivider(sessionCard);
+            drawerRow(sessionCard, "drive", L10n.tr("浏览远端文件"), L10n.tr("下载电脑文件"), () -> {
+                host.closeDrawer();
+                host.openFilePanel("browser");
+            });
+        }
 
         if (secureAttentionVisible) {
             cardDivider(sessionCard);
@@ -388,8 +402,10 @@ final class SideControlDrawer extends LinearLayout {
         body.addView(transferStatusLabel);
 
         saveReceivedBtn = ui.action(L10n.tr("保存收到的文件"), Color.WHITE, () -> {
+            java.io.File single = host.singleSaveableFile();
             host.closeDrawer();
-            actions.saveFile();
+            if (single != null) actions.saveFile(single);
+            else host.openFilePanel("files");
         });
         saveReceivedBtn.setTextSize(13);
         saveReceivedBtn.setMinHeight(ui.dp(38));
@@ -794,7 +810,17 @@ final class SideControlDrawer extends LinearLayout {
             transferStatusLabel.setVisibility(transferStatus.isEmpty() ? GONE : VISIBLE);
         }
         if (saveReceivedBtn != null) {
-            saveReceivedBtn.setVisibility(hasReceivedFile ? VISIBLE : GONE);
+            int count = host.fileCount();
+            java.io.File single = host.singleSaveableFile();
+            if (single != null) {
+                saveReceivedBtn.setText(L10n.tr("保存收到的文件"));
+                saveReceivedBtn.setVisibility(VISIBLE);
+            } else if (count > 0 || hasReceivedFile) {
+                saveReceivedBtn.setText(L10n.tr("查看文件传输") + (count > 0 ? " (" + count + ")" : ""));
+                saveReceivedBtn.setVisibility(VISIBLE);
+            } else {
+                saveReceivedBtn.setVisibility(GONE);
+            }
         }
     }
 

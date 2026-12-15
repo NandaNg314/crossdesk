@@ -125,6 +125,12 @@ final class RemoteViewport {
         panBy(moveX, moveY);
     }
 
+    boolean endFixedPointerPan() {
+        if (!freelyPanned) return false;
+        resetPan();
+        return true;
+    }
+
     void clearMouseBarAdjustment() { keyboardMouseOffset = 0; }
 
     void zoomBy(float factor, float focusX, float focusY) {
@@ -268,6 +274,10 @@ final class RemoteViewport {
 
     void resetTransform() {
         scale = 1;
+        resetPan();
+    }
+
+    private void resetPan() {
         offsetX = offsetY = 0;
         edgePanned = freelyPanned = false;
         clearMouseBarAdjustment();

@@ -22,6 +22,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <type_traits>
 #include <utility>
 
 namespace crossdesk::file_transfer {
@@ -68,12 +69,27 @@ class Session {
   // outside its mutex, allowing immediate/reentrant ACKs and concurrent peers.
   using Progress = std::function<void(const std::string&, double, bool,
                                       const std::string&)>;
+  using ProgressWithId = std::function<void(uint32_t, const std::string&, double,
+                                            bool, const std::string&)>;
   // Exact accepted bytes and terminal state, keyed by this peer's wire ID.
   using ReceiveProgress = std::function<void(const ReceiveState&)>;
   Session(Send send, Progress progress, Options options = {},
           ReceiveProgress receive_progress = {})
-      : send_(std::move(send)), progress_(std::move(progress)),
-        receive_progress_(std::move(receive_progress)), options_(options) {}
+      : send_(std::move(send)), receive_progress_(std::move(receive_progress)), options_(options) {
+    if (progress) {
+      progress_ = [callback = std::move(progress)](uint32_t, const std::string& name,
+                                                  double value, bool sending,
+                                                  const std::string& path) {
+        callback(name, value, sending, path);
+      };
+    }
+  }
+  // Keep {} and generic callbacks bound to the original four-argument API.
+  template <typename Callback,
+            std::enable_if_t<std::is_convertible_v<Callback, ProgressWithId> &&
+                             !std::is_convertible_v<Callback, Progress>, int> = 0>
+  Session(Send send, Callback progress, Options options = {})
+      : send_(std::move(send)), progress_(std::move(progress)), options_(options) {}
   ~Session() { Clear(); }
 
   static bool IsSafeName(const std::string& name) { return SafeName(name) == name; }
@@ -95,7 +111,38 @@ class Session {
     if (closed_ || !id || incoming_.count(id) || cancelled_incoming_.count(id) ||
         destinations_.size() >= 8192)
       return false;
-    return destinations_.emplace(id, Reservation{directory, name}).second;
+    return destinations_.emplace(id, Reservation{directory, name, {}}).second;
+  }
+  // Controller-initiated downloads use only the configured receive directory.
+  // Register the whole prepare batch before acknowledging it to the sender.
+  bool ReserveDownloads(const std::string& transfer, const std::map<uint32_t, std::string>& names) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (closed_ || directory_.empty() || transfer.empty() || names.empty() ||
+        destinations_.size() + names.size() > 8192) return false;
+    for (const auto& [id, name] : names)
+      if (!id || name.empty() || incoming_.count(id) || cancelled_incoming_.count(id) ||
+          destinations_.count(id)) return false;
+    for (const auto& [id, name] : names) {
+      destinations_.emplace(id, Reservation{directory_, name, transfer});
+      Notify(id, name, 0, false, "");
+    }
+    return true;
+  }
+  void FailDownload(const std::string& transfer, uint32_t id) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (transfer.empty()) return;
+    auto pending = destinations_.find(id);
+    auto active = incoming_.find(id);
+    if (pending != destinations_.end() && pending->second.transfer == transfer) {
+      Notify(id, pending->second.name, -1, false, "");
+      destinations_.erase(pending);
+    } else if (active != incoming_.end() && active->second.transfer == transfer) {
+      NotifyReceive(id, active->second, ReceiveStatus::Failed, "remote_failed");
+      Notify(id, active->second.name, -1, false, "");
+      Remove(active->second);
+      incoming_.erase(active);
+    } else return;
+    cancelled_incoming_[id] = Clock::now();
   }
   bool Start(const std::filesystem::path& path, const std::string& name,
              Clock::time_point now = Clock::now(), uint32_t id = 0) {
@@ -113,7 +160,7 @@ class Session {
     if (options_.large_window) file.window = 4 * kFileChunkSize;
     state_ = {file.id, size, 0, Status::Sending};
     outgoing_ = std::move(file);
-    Notify(name, 0, true, "");
+    Notify(outgoing_->id, name, 0, true, "");
     return true;
   }
 
@@ -135,7 +182,7 @@ class Session {
         expired.push_back({kFileAckMagic, it->first, it->second.received, it->second.total, 2});
         cancelled_incoming_[it->first] = now;  // Ignore late data still draining from KCP.
         NotifyReceive(it->first, it->second, ReceiveStatus::Failed, "data_timeout");
-        Notify(it->second.name, -1, false, "");
+        Notify(it->first, it->second.name, -1, false, "");
         Remove(it->second); it = incoming_.erase(it);
       }
       if (outgoing_ && now - outgoing_->updated >= timeout_) {
@@ -218,7 +265,7 @@ class Session {
     }
     file.acked = ack.acked_offset; file.updated = now;
     state_.acknowledged = file.acked;
-    Report(file.name, file.acked, file.total, true, file.percent);
+    Report(file.id, file.name, file.acked, file.total, true, file.percent);
   }
 
   bool Receive(const char* data, size_t size, Clock::time_point now = Clock::now()) {
@@ -327,7 +374,7 @@ class Session {
     return chunk;
   }
   struct Incoming {
-    std::string name, expected_name;
+    std::string name, expected_name, transfer;
     std::filesystem::path path, partial, folder, directory;
     // The stream may retain this storage until it closes, including after a move.
     std::unique_ptr<char[]> buffer;
@@ -353,12 +400,16 @@ class Session {
           (it != incoming_.end() && h.total_size != it->second.total))
         return ack;
       cancelled_incoming_[h.file_id] = now;
-      const bool reserved = destinations_.erase(h.file_id) != 0;
-      if (reserved && it == incoming_.end() && receive_progress_)
-        receive_progress_({h.file_id, {}, h.total_size, 0, ReceiveStatus::Cancelled});
+      const auto pending = destinations_.find(h.file_id);
+      if (pending != destinations_.end()) {
+        if (!pending->second.transfer.empty()) Notify(h.file_id, pending->second.name, -1, false, "");
+        if (it == incoming_.end() && receive_progress_)
+          receive_progress_({h.file_id, {}, h.total_size, 0, ReceiveStatus::Cancelled});
+        destinations_.erase(pending);
+      }
       if (it != incoming_.end()) {
         NotifyReceive(h.file_id, it->second, ReceiveStatus::Cancelled);
-        Notify(it->second.name, -1, false, "");
+        Notify(it->first, it->second.name, -1, false, "");
         Remove(it->second);
         incoming_.erase(it);
       }
@@ -372,12 +423,12 @@ class Session {
       destinations_.erase(h.file_id);
       if (it != incoming_.end()) {
         NotifyReceive(h.file_id, it->second, ReceiveStatus::Failed, failure);
-        Notify(it->second.name, -1, false, ""); Remove(it->second); incoming_.erase(it);
+        Notify(it->first, it->second.name, -1, false, ""); Remove(it->second); incoming_.erase(it);
       } else {
         if (receive_progress_)
           receive_progress_({h.file_id, SafeName(chunk.file_name), h.total_size,
                              0, ReceiveStatus::Failed, failure});
-        Notify(SafeName(chunk.file_name), -1, false, "");
+        Notify(h.file_id, SafeName(chunk.file_name), -1, false, "");
       }
       return FileTransferAck{kFileAckMagic, h.file_id, h.offset, h.total_size, 2};
     };
@@ -394,6 +445,8 @@ class Session {
       file.directory = directory_.empty() ? std::filesystem::path(".") : directory_;
       if (const auto destination = destinations_.find(h.file_id); destination != destinations_.end()) {
         file.expected_name = std::move(destination->second.name);
+        file.transfer = std::move(destination->second.transfer);
+        if (!first && !file.transfer.empty()) file.name = SafeName(file.expected_name);
         file.directory = std::move(destination->second.directory);
         destinations_.erase(destination);
       }
@@ -443,9 +496,9 @@ class Session {
     NotifyReceive(h.file_id, file, complete ? ReceiveStatus::Completed : ReceiveStatus::Receiving);
     if (complete) {
       const auto path = file.path.u8string();
-      Notify(file.name, 1, false, std::string(path.begin(), path.end()));
+      Notify(h.file_id, file.name, 1, false, std::string(path.begin(), path.end()));
       incoming_.erase(it);
-    } else Report(file.name, file.received, file.total, false, file.percent);
+    } else Report(h.file_id, file.name, file.received, file.total, false, file.percent);
     return ack;
   }
   bool Publish(Incoming& file) {
@@ -615,13 +668,15 @@ class Session {
         pending_acks_.insert_or_assign(ack.file_id, PendingAck{ack, deadline});
     } else if (it != pending_acks_.end()) pending_acks_.erase(it);
   }
-  void Notify(const std::string& name, double value, bool sending, const std::string& path) {
-    if (progress_) progress_(name, value, sending, path);
+  void Notify(uint32_t id, const std::string& name, double value, bool sending,
+              const std::string& path) {
+    if (progress_) progress_(id, name, value, sending, path);
   }
-  void Report(const std::string& name, uint64_t offset, uint64_t total, bool sending, int& previous) {
+  void Report(uint32_t id, const std::string& name, uint64_t offset, uint64_t total,
+              bool sending, int& previous) {
     const double progress = total ? static_cast<double>(offset) / total : 0;
     const int percent = static_cast<int>(progress * 100);
-    if (percent != previous) { previous = percent; Notify(name, (std::min)(progress, .99), sending, ""); }
+    if (percent != previous) { previous = percent; Notify(id, name, (std::min)(progress, .99), sending, ""); }
   }
   void RemoveSource() {
     outgoing_->input.close();
@@ -634,7 +689,7 @@ class Session {
   void FinishSend(bool success, bool cancelled = false) {
     state_.status = success ? Status::Completed
         : cancelled ? Status::Cancelled : Status::Failed;
-    Notify(outgoing_->name, success ? 1 : -1, true, "");
+    Notify(outgoing_->id, outgoing_->name, success ? 1 : -1, true, "");
     RemoveSource();
   }
   void Clear() {
@@ -647,7 +702,7 @@ class Session {
   }
   mutable std::mutex mutex_;
   Send send_;
-  Progress progress_;
+  ProgressWithId progress_;
   ReceiveProgress receive_progress_;
   Options options_;
   const std::chrono::seconds timeout_ = options_.large_window ? kDesktopTimeout : std::chrono::seconds(30);
@@ -656,7 +711,7 @@ class Session {
   std::filesystem::path directory_;
   std::optional<Outgoing> outgoing_;
   std::map<uint32_t, Incoming> incoming_;
-  struct Reservation { std::filesystem::path directory; std::string name; };
+  struct Reservation { std::filesystem::path directory; std::string name, transfer; };
   std::map<uint32_t, Reservation> destinations_;
   std::map<uint32_t, PendingAck> pending_acks_;
   std::map<uint32_t, Clock::time_point> cancelled_incoming_;

@@ -132,6 +132,24 @@ bool GuiRuntime::HasActiveSession() {
                      });
 }
 
+void GuiRuntime::InitializeViewerPreferences(RemoteSession& session, std::string device) {
+  session.device_preference_key_ = std::move(device);
+  session.clipboard_sync_enabled_ =
+      config_center_->IsDeviceClipboardSyncEnabled(session.device_preference_key_);
+  // Apply mute before the first audio subscription. DeskHub starts muted independently.
+  if (!session.wall_managed_)
+    session.audio_capture_button_pressed_ =
+        remote_display_settings_.GetToolbarPreferences(session.device_preference_key_).audio;
+}
+
+void GuiRuntime::SaveToolbarPreference(RemoteSession& session,
+                                       bool ToolbarPreferences::*setting, bool enabled) {
+  if (!remote_display_settings_.RememberToolbarSetting(session.device_preference_key_, setting, enabled)) {
+    session.toolbar_save_failed_ = true;
+    LOG_WARN("Could not save remote toolbar preference");
+  }
+}
+
 void GuiRuntime::MuteRemoteAudio(const std::shared_ptr<RemoteSession>& props) {
   if (!props) return;
   std::lock_guard delivery_lock(audio_delivery_mutex_);
@@ -351,7 +369,7 @@ void GuiRuntime::HandleServerControllerDisconnected(
     std::unique_lock lock(connection_status_mutex_);
     connection_status_.erase(remote_id);
     controller_connection_epochs_.erase(remote_id);
-    controller_display_windows_.erase(remote_id);
+    controller_displays_.erase(remote_id);
     cursor_image_controllers_.erase(remote_id);
     incoming_controllers_changed_ = true;
     preview_subscriptions_.Remove(remote_id);
@@ -363,7 +381,7 @@ void GuiRuntime::HandleServerControllerDisconnected(
 #endif
     disconnect_lock_.Disconnected(remote_id, lock_on_disconnect);
     remote_input_.Disconnect(remote_id);
-    devices_.OnControllerConnectionsChanged();
+    devices_.OnControllerConnectionsChanged(remote_id);
     controller_hosts_.erase(remote_id);
     controller_history_.erase(remote_id);
     codec_status_controllers_.erase(remote_id);
@@ -398,7 +416,12 @@ void GuiRuntime::HandleServerControllerDisconnected(
   LOG_INFO("Last remote controller disconnected; recovering privacy, reason={}",
            reason ? reason : "unknown");
   is_server_mode_ = false;
-  devices_.StopSpeakerCapturer();
+  // Direct sends hold a callback lease. SessionManager::Dispose drains it
+  // off the UI thread before destroying the peer.
+  if (remote_id.starts_with("lan/"))
+    devices_.StopIdleSpeakerCapturer();
+  else
+    devices_.StopSpeakerCapturer();
   start_mouse_controller_ = false;
   remote_client_id_.clear();
   audio_capture_ = false;
@@ -440,12 +463,15 @@ void GuiRuntime::HandleScreenLock() {
     policy = {config_center_->IsLockOnDisconnect(), HasOtherLockControllers()};
   }
   if (request && IsAuthorizedController(request->id)) {
+    // The session bus query can block. Recheck the connection and deadline under the mutex afterwards.
+    const bool already_locked = std::chrono::steady_clock::now() < request->deadline &&
+                                QueryScreenLock() == ScreenLockState::locked;
     std::unique_lock lock(connection_status_mutex_);
     const auto epoch = controller_connection_epochs_.find(request->id);
     if (epoch != controller_connection_epochs_.end() && epoch->second == request->epoch) {
       const bool accepted = !stopping_ && !config_center_->IsLockOnDisconnect() &&
           disconnect_lock_.IsOnlyController(request->id) && !HasOtherLockControllers() &&
-          std::chrono::steady_clock::now() < request->deadline && LockScreen();
+          std::chrono::steady_clock::now() < request->deadline && (already_locked || LockScreen());
       lock.unlock();
       SendDisconnectLockResult(request->id, request->request, accepted);
     }
@@ -652,7 +678,8 @@ void GuiRuntime::CloseRemoteSession(std::shared_ptr<RemoteSession> props) {
       : std::shared_future<void>{};
   session_cleanup_tasks_[props->remote_id_] = session_cleanup_queue_.PostTask(
       [props, peer_closed, frame_snapshot, video_width, video_height, platform,
-       thumbnail = props->history_store_, queued_at]() mutable {
+       thumbnail = props->history_store_, queued_at,
+       warned = props->password_save_warning_shown_, &warning = password_save_warning_]() mutable {
         if (peer_closed.valid()) peer_closed.get();
         else if (props->peer_events_) props->peer_events_->Deactivate();
         if (thumbnail && props->was_connected_) {
@@ -665,14 +692,17 @@ void GuiRuntime::CloseRemoteSession(std::shared_ptr<RemoteSession> props) {
                                             direct->channel->peer_fingerprint}
                      : Thumbnail::LanTarget{};
           const auto& record_id = props->DeviceRecordId();
+          bool password_failed = false;
           if (thumbnail->SaveToThumbnail(
                   nv12, video_width, video_height, record_id,
                   props->remote_host_name_,
                   props->remember_password_ ? props->remote_password_ : "",
                   platform, direct ? &target : nullptr, props->history_generation_,
-                  props->history_password_revision_, props->used_temporary_password_) != 0) {
+                  props->history_password_revision_, props->used_temporary_password_,
+                  &password_failed) != 0) {
             LOG_ERROR("Failed to save recent connection");
           }
+          if (password_failed && !warned) warning = true;
         }
         const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::steady_clock::now() - queued_at).count();
@@ -1052,11 +1082,9 @@ int GuiRuntime::ConnectTo(const std::string& remote_id, const char* password,
         props->history_password_revision_ = thumbnail_->PasswordRevision(remote_id);
         props->local_id_ = "C-" + std::string(client_id_);
         props->remote_id_ = remote_id;
-        props->device_preference_key_ = nlohmann::json::array({"signal",
+        InitializeViewerPreferences(*props, nlohmann::json::array({"signal",
             config_center_->GetSignalServerHost(), config_center_->GetSignalServerPort(),
-            remote_id}).dump();
-        props->clipboard_sync_enabled_ =
-            config_center_->IsDeviceClipboardSyncEnabled(props->device_preference_key_);
+            remote_id}).dump());
         memcpy(&props->params_, &params_, sizeof(MiniRtcParams));
         props->params_.user_id = props->local_id_.c_str();
         props->params_.on_receive_video_frame = PeerEventHandler::OnReceiveVideoBuffer;

@@ -26,6 +26,7 @@
 #include "rd_log.h"
 #include "rendering/video_frame_diagnostics.h"
 #include "runtime/gui_runtime.h"
+#include "runtime/privacy_session_policy.h"
 #include "screen_capturer.h"
 #if defined(__linux__) && !defined(__OHOS__)
 #include "platform/linux/headless/headless_console.h"
@@ -94,7 +95,7 @@ std::string PeerEventHandler::UnlockChannelBinding() const {
 bool PeerEventHandler::DataAllowed() const {
   if (!direct_bound_) return !owner_.config_center_->IsIpDirectOnly();
   auto session = direct_.lock();
-  return session && session->authorized && !session->closing;
+  return session && session->DataAllowed();
 }
 
 void PeerEventHandler::SendClientInfo(MiniRtcPeerPtr* viewer) {
@@ -565,9 +566,12 @@ void PeerEventHandler::ProcessConnectionStatus(MiniRtcConnectionStatus status,
           props->disconnect_lock_request_ = {};
           props->display_windows_reported_ = false;
           props->display_info_list_.clear();
+          props->display_windows_.SetDisplayCount(0);
           props->wayland_share_ended_ = false;
           props->relative_mouse_supported_ = false;
           props->precise_wheel_supported_ = false;
+          props->side_buttons_supported_ = false;
+          props->supports_text_input_ = false;
           props->keyboard_layout_mode_ = KeyboardLayoutMode::Physical;
           props->remote_app_version_.clear();
           props->remote_platform_ = HostPlatform::Unknown;
@@ -695,7 +699,10 @@ void PeerEventHandler::ProcessConnectionStatus(MiniRtcConnectionStatus status,
         if (previous == runtime->connection_status_.end() || previous->second != status) {
           runtime->controller_connection_epochs_[remote_id] =
               ++runtime->next_controller_connection_epoch_;
-          runtime->controller_display_windows_.erase(remote_id);
+          // Start on the current capture. Subsequent switches belong only
+          // to this connection, including when another viewer joins later.
+          runtime->controller_displays_[remote_id] = {
+              runtime->selected_display_.load(), !PrivacySessionPolicy::IsWebController(remote_id)};
           runtime->preview_subscriptions_.Remove(remote_id);
           handler->RecordIncomingConnection(remote_id, connected_at);
         }
@@ -709,7 +716,7 @@ void PeerEventHandler::ProcessConnectionStatus(MiniRtcConnectionStatus status,
       if (status != MiniRtcConnectionConnected &&
           runtime->controller_connection_epochs_.erase(remote_id)) {
         runtime->cursor_image_controllers_.erase(remote_id);
-        runtime->controller_display_windows_.erase(remote_id);
+        runtime->controller_displays_.erase(remote_id);
       }
       runtime->connection_status_[remote_id] = status;
       runtime->incoming_controllers_changed_ = true;
@@ -721,7 +728,7 @@ void PeerEventHandler::ProcessConnectionStatus(MiniRtcConnectionStatus status,
           [](const auto& entry) { return entry.second == MiniRtcConnectionConnected; }),
           std::memory_order_relaxed);
 #endif
-      runtime->devices_.OnControllerConnectionsChanged();
+      runtime->devices_.OnControllerConnectionsChanged(remote_id, handler->direct_);
     }
 
     if (status == MiniRtcConnectionConnected) {
@@ -843,6 +850,7 @@ nlohmann::json GuiRuntime::BuildHostInformation(bool advertise_trust,
   action.i.supports_separate_display_cursor = action.i.supports_display_windows;
   action.i.supports_relative_mouse = HostSupportsRelativeMouse();
   action.i.supports_precise_wheel = ClientPlatform() == HostPlatform::Windows;
+  action.i.supports_side_buttons = true;
   action.i.supports_deskhub_preview = true;
   action.i.supports_deskhub_resolution = true;
   action.i.supports_deskhub_fps15 = true;
@@ -855,6 +863,7 @@ nlohmann::json GuiRuntime::BuildHostInformation(bool advertise_trust,
                                    SupportsFolderHitTesting();
   action.i.supports_file_clipboard = UserSessionFeaturesAvailable();
   action.i.supports_clipboard_folders = action.i.supports_file_clipboard;
+  action.i.supports_clipboard_images = action.i.supports_file_clipboard;
   action.i.file_clipboard_version = action.i.supports_file_clipboard ? 2 : 0;
 #endif
   for (std::size_t i = 0; i < action.i.display_num; ++i)
@@ -900,7 +909,8 @@ void GuiRuntime::AnnounceHostCapabilities(const std::string& id) {
 #ifdef __APPLE__
 void GuiRuntime::SyncMacKeyboardInput(const std::vector<std::string>& controllers) {
   const auto now = std::chrono::steady_clock::now();
-  const bool ime_active = devices_.MacInputMethodActive();
+  const bool prefer_key_events =
+      devices_.MacInputMethodActive() || keyboard_.MacRelayActive();
   std::vector<std::string> changed;
   {
     std::shared_lock lock(connection_status_mutex_);
@@ -908,7 +918,7 @@ void GuiRuntime::SyncMacKeyboardInput(const std::vector<std::string>& controller
       const auto it = controller_hosts_.find(id);
       if (it == controller_hosts_.end()) continue;
       const auto& host = it->second;
-      if (host.NeedsKeyEvents(ime_active) != host.advertised_key_events &&
+      if (host.PrefersImeKeys(prefer_key_events) != host.advertised_key_events &&
           now >= host.keyboard_retry_at)
         changed.push_back(id);
     }
@@ -938,16 +948,21 @@ void GuiRuntime::SendHostInformation(const std::string& id, nlohmann::json infor
   }
 #endif
 #ifdef __APPLE__
-  bool key_events = false;
+  std::optional<bool> key_events;
   {
     std::shared_lock lock(connection_status_mutex_);
     const auto peer = controller_hosts_.find(id);
-    key_events = peer != controller_hosts_.end() &&
-                 peer->second.NeedsKeyEvents(devices_.MacInputMethodActive());
+    if (peer != controller_hosts_.end())
+      key_events = peer->second.PrefersImeKeys(
+          devices_.MacInputMethodActive() || keyboard_.MacRelayActive());
   }
-  // Desktop controllers use this bit to choose layout text or key events.
-  // Mobile controllers also need it for text already committed by their IME.
-  if (key_events) information["host_info"]["supports_text_input"] = false;
+  // Legacy desktop controllers only understand the text capability. Tell
+  // newer controllers that committed text is still accepted during composition.
+  auto& info = information["host_info"];
+  if (key_events.has_value() && info["supports_text_input"] == true) {
+    info["prefers_ime_keys"] = *key_events;
+    if (*key_events) info["supports_text_input"] = false;
+  }
 #endif
   const auto message = information.dump();
   const int ret = SendControllerData(id, message.data(), message.size(), control_data_label_.c_str());

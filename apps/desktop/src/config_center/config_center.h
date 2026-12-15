@@ -22,6 +22,7 @@
 #include <string>
 #include <vector>
 
+#include "keep_awake_mode.h"
 #include "proxy_settings.h"
 #include "network/https_proxy.h"
 #include "privacy/privacy_screen_mode.h"
@@ -138,18 +139,29 @@ class ConfigCenter {
 #endif
   int SetMuteLocalAudio(bool enabled);
   bool IsMuteLocalAudio() const { return mute_local_audio_.load(); }
+#ifdef _WIN32
+  int SetCaptureAllAudioOutputs(bool enabled);
+  bool IsCaptureAllAudioOutputsEnabled() const { return capture_all_audio_outputs_.load(); }
+#endif
   int SetLockOnDisconnect(bool enabled);
+  int SetKeepAwakeMode(KeepAwakeMode mode);
   int SetTrustedDevicesOnly(bool enabled);
   int SetSaveRemotePreviews(bool enabled);
   int SetPauseVideoWhenMinimized(bool enabled);
   int SetUseRemoteCursor(bool enabled);
   int SetClipboardSyncEnabled(bool enabled);
   int SetDeviceClipboardSyncEnabled(const std::string& device, bool enabled);
+  int SetWheelInverted(const std::string& device, bool inverted);
   int SetSwapMacosCtrlCmd(bool enabled);
+#ifdef _WIN32
+  int SetGlobalKeyboardHook(bool enabled);
+  bool IsGlobalKeyboardHookEnabled() const { return global_keyboard_hook_.load(); }
+#endif
   int SetInputSensitivity(const std::string& device, int mouse_percent, int wheel_percent);
   int SetStreamWindowSize(const std::string& device, StreamWindowSize size);
   int SetPortableServicePromptSuppressed(bool suppressed);
   int SetLastPresentedRelease(const std::string& version);
+  int SetUpdatePreferences(bool download, bool install);
   int SetFileTransferSavePath(const std::string& path);
 
   // read config
@@ -199,6 +211,7 @@ class ConfigCenter {
   static constexpr PrivacyScreenMode GetPrivacyScreenMode() { return PrivacyScreenMode::black; }
 #endif
   bool IsLockOnDisconnect() const;
+  KeepAwakeMode GetKeepAwakeMode() const { return keep_awake_.load(); }
   bool IsTrustedDevicesOnly() const;
   bool IsSaveRemotePreviews() const;
   bool IsPauseVideoWhenMinimized() const;
@@ -208,14 +221,17 @@ class ConfigCenter {
   bool IsSwapMacosCtrlCmd() const { return swap_macos_ctrl_cmd_.load(); }
   int GetMouseSensitivityPercent() const { return mouse_sensitivity_percent_.load(); }
   int GetWheelSensitivityPercent(const std::string& device) const;
+  bool IsWheelInverted(const std::string& device) const;
   std::optional<StreamWindowSize> GetStreamWindowSize(const std::string& device) const;
   bool IsPortableServicePromptSuppressed() const;
   std::string GetLastPresentedRelease() const;
+  bool AutoDownloadUpdates() const { return auto_download_updates_; }
+  bool AutoInstallUpdates() const { return auto_install_updates_; }
   std::string GetFileTransferSavePath() const;
 
   int Load(LoadMode mode = LoadMode::RepairFile);
   int Save();
-  // Only connection/admission preferences cross into the SYSTEM host profile.
+  // Share host settings with the SYSTEM process, keeping UI preferences local.
   std::string ExportSharedHostConfig(std::optional<bool> ip_only = {},
                                      std::optional<bool> enable_ip = {}) const;
   // The protected machine snapshot is authoritative for the SYSTEM host.
@@ -273,18 +289,28 @@ class ConfigCenter {
   std::atomic<bool> macos_immersive_fullscreen_{true};
 #endif
   std::atomic<bool> mute_local_audio_{false};
+#ifdef _WIN32
+  std::atomic<bool> capture_all_audio_outputs_{false};
+#endif
   std::atomic<bool> lock_on_disconnect_{false};
+  std::atomic<KeepAwakeMode> keep_awake_{KeepAwakeMode::off};
   std::atomic<bool> trusted_devices_only_{false};
   std::atomic<bool> save_remote_previews_{true};
   std::atomic<bool> pause_video_when_minimized_{true};
   std::atomic<bool> use_remote_cursor_{true};
   std::atomic<bool> clipboard_sync_enabled_{true};
-  std::atomic<bool> swap_macos_ctrl_cmd_{false};
+  std::atomic<bool> swap_macos_ctrl_cmd_{true};
+#ifdef _WIN32
+  std::atomic<bool> global_keyboard_hook_{true};
+#endif
   std::atomic<int> mouse_sensitivity_percent_{100};
   int legacy_wheel_sensitivity_percent_ = 100;
   std::map<std::string, int> device_wheel_sensitivity_;
   bool portable_service_prompt_suppressed_ = false;
   std::string last_presented_release_;
+  static constexpr bool kDefaultAutoDownloadUpdates = true;
+  bool auto_download_updates_ = kDefaultAutoDownloadUpdates;
+  bool auto_install_updates_ = false;
   std::string file_transfer_save_path_ = "";
 };
 }  // namespace crossdesk

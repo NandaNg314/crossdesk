@@ -1,5 +1,7 @@
 #include "runtime/gui_runtime.h"
 
+#include <string_view>
+
 #ifdef _WIN32
 #include "platform/windows/unlock/windows_unlock.h"
 #elif defined(__linux__) && !defined(__OHOS__)
@@ -85,10 +87,28 @@ int GuiRuntime::SendTrustMessage(const std::string& id, const nlohmann::json& me
   }, false);
 }
 
+nlohmann::json GuiRuntime::ParseLargeHostInfo(const char* data, size_t size) {
+  // HostInfo carries trust and unlock capabilities alongside up to 32 displays
+  // with 256 modes each. Keep unrelated control frames out of the larger budget.
+  constexpr size_t kMaxHostInfoBytes = 512 * 1024;
+  if (!data || size > kMaxHostInfoBytes ||
+      std::string_view(data, size).find("\"host_info\"") == std::string_view::npos)
+    return {};
+  auto message = nlohmann::json::parse(data, data + size, nullptr, false);
+  if (!message.is_object() ||
+      message.value("type", nlohmann::json{}) != static_cast<int>(ControlType::host_infomation) ||
+      !message.contains("host_info") || !message["host_info"].is_object())
+    return {};
+  return message;
+}
+
 bool GuiRuntime::HandleDeviceTrustMessage(const std::string& id, PeerEventHandler* events,
                                          const char* data, size_t size) {
-  if (!data || size > 4096) return false;
-  const auto message = nlohmann::json::parse(data, data + size, nullptr, false);
+  if (!data) return false;
+  constexpr size_t kMaxTrustMessageBytes = 4096;
+  const auto message = size > kMaxTrustMessageBytes
+      ? ParseLargeHostInfo(data, size)
+      : nlohmann::json::parse(data, data + size, nullptr, false);
   if (!message.is_object()) return false;
   const auto type_it = message.find("type");
   if (type_it == message.end()) return false;
@@ -152,6 +172,7 @@ bool GuiRuntime::HandleDeviceTrustMessage(const std::string& id, PeerEventHandle
         if (props->unlock_.step == unlock::Step::idle) {
           props->unlock_.expected_nonce = message.at("nonce").get<std::string>();
           response["windows_unlock_version"] = 2;
+          response["windows_blank_password"] = true;
           response["linux_unlock_version"] = 1;
         }
       }
@@ -172,6 +193,8 @@ bool GuiRuntime::HandleDeviceTrustMessage(const std::string& id, PeerEventHandle
           message.contains("supports_rejection_notice") && message["supports_rejection_notice"] == true;
 #ifdef _WIN32
       state.unlock_requested = state.locked_on_connect && state.verified && message.value("windows_unlock_version", 0) == 2;
+      state.supports_blank_password = state.unlock_requested &&
+          message.value("windows_blank_password", nlohmann::json{}) == true;
 #elif defined(__linux__) && !defined(__OHOS__)
       state.unlock_requested = state.locked_on_connect && state.verified && message.value("linux_unlock_version", 0) == 1;
 #endif
