@@ -1,23 +1,23 @@
 {
-  "version": "1.7.11-1",
+  "version": "1.7.11-2",
   "releaseDate": "2026-12-15",
-  "patch": "1. 同步上游 v1.7.11-2+ 与最新 MiniRTC：ICE 路径缓存与直连重连提速、移动端 IPv4/IPv6 双栈加速、修复 Android HEVC 解码异常、弱网传文件自适应限速防卡顿\n2. 移动端新增「浏览远端电脑文件 & 批量收发（支持多选下载最多 256 个文件）」、会话级「双向自动同步文本剪贴板」与「手机自动解锁 Windows」，并无缝整合进侧边抽屉\n3. 桌面端新增跨电脑粘贴截图、文件夹复制、保持电脑唤醒、Windows 登录前后不断连、切换音频输出不断音及安全回滚更新，并 100% 保留全部个人定制与双端中文标点透传修复",
+  "patch": "1. 正式集成原生 AMD AMF D3D11 零拷贝硬编（AV1 / H.265 / H.264）并修复 Windows AV1 硬件加速被强制关闭退回 CPU SVT-AV1 软编的问题\n2. 桌面文字锐化与起步秒清：AMF AV1 启用屏幕内容调色板模式与低 QIndex，AMF H.265/NVENC 下探 MinQP，高画质取消 720p 冷启动缩屏，P2P 直连默认起步码率提至 8 Mbps，补齐 165/180/240 fps 阶梯\n3. Android 端接入 Surface.setFrameRate() 无缝高刷与会话最高刷新率请求（解除国产手机 LTPO 锁 60Hz），新增 180 fps 快捷档，完整保留全部个人定制与 v1.7.11-1 新特性",
   "downloads": {
     "windows-x64": {
-      "version": "1.7.11-1",
-      "filename": "crossdesk-win-x64-v1.7.11-1.exe",
-      "url": "https://github.com/NandaNg314/crossdesk/releases/download/v1.7.11-1/crossdesk-win-x64-v1.7.11-1.exe"
+      "version": "1.7.11-2",
+      "filename": "crossdesk-win-x64-v1.7.11-2.exe",
+      "url": "https://github.com/NandaNg314/crossdesk/releases/download/v1.7.11-2/crossdesk-win-x64-v1.7.11-2.exe"
     },
     "windows-x64-portable": {
-      "version": "1.7.11-1",
-      "filename": "crossdesk-win-x64-portable-v1.7.11-1.zip",
-      "url": "https://github.com/NandaNg314/crossdesk/releases/tag/v1.7.11-1"
+      "version": "1.7.11-2",
+      "filename": "crossdesk-win-x64-portable-v1.7.11-2.zip",
+      "url": "https://github.com/NandaNg314/crossdesk/releases/tag/v1.7.11-2"
     },
     "android-arm64": {
-      "version": "1.7.11-1",
+      "version": "1.7.11-2",
       "releaseDate": "2026-12-15",
-      "filename": "CrossDesk-Android-v1.7.11-1-release-signed.apk",
-      "url": "https://github.com/NandaNg314/crossdesk/releases/download/v1.7.11-1/CrossDesk-Android-v1.7.11-1-release-signed.apk"
+      "filename": "CrossDesk-Android-v1.7.11-2-release-signed.apk",
+      "url": "https://github.com/NandaNg314/crossdesk/releases/download/v1.7.11-2/CrossDesk-Android-v1.7.11-2-release-signed.apk"
     }
   }
 }
