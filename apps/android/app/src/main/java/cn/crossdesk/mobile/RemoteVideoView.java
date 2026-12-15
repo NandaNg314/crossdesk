@@ -88,6 +88,10 @@ final class RemoteVideoView extends FrameLayout implements SurfaceHolder.Callbac
 
     void setHostCursor(int display, float hostX, float hostY) {}
 
+    boolean toggleGameMouse() { return false; }
+
+    boolean gameMouseEvent(MotionEvent event) { return false; }
+
     void setVirtualMouseReserve(float rightPx, float bottomPx) {
         if (!viewport.setVirtualMouseReserve(rightPx, bottomPx)) return;
         if (viewport.width() > 0 && viewport.height() > 0) {
@@ -189,7 +193,7 @@ final class RemoteVideoView extends FrameLayout implements SurfaceHolder.Callbac
             @Override public void surface(Surface surface) { session.surface(surface); }
             @Override public void touch(float[] points) { session.touch(points, false); }
             @Override public boolean isViewOnly() { return session.isViewOnly(); }
-        }, SynthesizedMouseWheel.isSupportedDevice());
+        }, HuaweiHonorInputCompat.isSupportedDevice());
     }
     RemoteVideoView(Context context, Session session) {
         this(context, session, false);

@@ -139,6 +139,10 @@ final class SessionControls extends FrameLayout {
         if (remoteList != null) closeFilePanel();
     }
 
+    void fileBrowserChanged(org.json.JSONObject event) {
+        if (remoteList != null) remoteList.receive(event);
+    }
+
     void filesChanged() {
         if (gameSession == null) return;
         if (fileList != null) fileList.notifyDataSetChanged();
