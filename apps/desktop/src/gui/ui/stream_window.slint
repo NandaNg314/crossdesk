@@ -2898,7 +2898,6 @@ export component StreamWindow inherits Window {
                             selected: root.video-bitrate-index; enabled: root.video-settings-enabled;
                             choose(index) => { root.change-video-settings(root.video-quality-index, root.frame-rate-index, index); }
                         }
-                        }
                         if !root.video-settings-enabled || root.video-settings-feedback != "": Text {
                             text: root.video-settings-enabled ? root.video-settings-feedback : StreamStrings.video-settings-unavailable; wrap: word-wrap;
                             color: UiTheme.disabled-text; font-size: 11px;
