@@ -2,9 +2,11 @@
 #define CROSSDESK_GUI_KEYBOARD_CONTROLLER_H_
 
 #include <atomic>
+#include <bitset>
 #include <chrono>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -42,6 +44,9 @@ public:
 #endif
   // Native capture and window key events are drained on the UI thread.
   void SendCapturedEvent(const CapturedKeyboardQueue::Event& event);
+  void SetGameModeExitHandler(std::function<bool()> handler) {
+    exit_game_mode_ = std::move(handler);
+  }
   bool TakeEscapePress() { return std::exchange(escape_pressed_, false); }
   void SendWindowKey(int key_code, bool is_down, bool shift, bool altgr = false,
                      const std::string& text = {}, bool prefer_key = false);
@@ -63,7 +68,7 @@ public:
   bool DeferPointerForPaste(const RemoteAction& action, float wheel_delta, bool precise);
   void ForceReleasePressedKeys();
   void RecoverCapturedState(const CapturedKeyboardQueue::Batch& batch);
-  void SendHeartbeat(bool force);
+  void SendHeartbeat(bool force, KeyboardLocks locks = {});
   InputOutcome ApplyRemoteEvent(const std::string &remote_id,
                         const RemoteAction &remote_action);
   InputOutcome ApplyRemoteText(const std::string& remote_id, const std::string& text);
@@ -98,9 +103,12 @@ private:
   WaylandKeyboardState wayland_keyboard_{[this](KeyboardKey key, bool down) { SendWaylandKey(key, down); }};
 #endif
   WindowShiftState::Held HeldShift();
+  bool HandleGameModeEnter(bool down, bool extended);
   bool IsPasteShortcut(int key_code);
   void ForwardKey(const KeyboardInput& key);
 #ifdef __APPLE__
+  KeyboardKey MacWindowOptionKey(bool down, bool send_text);
+  std::unordered_map<uint16_t, KeyboardKey> window_option_keys_;
   void RelayKey(RemoteState& state, KeyboardKey key, bool down);
   void ReleaseRelayedKeys(RemoteState& state);
   MacModifierHolds modifier_holds_;
@@ -125,7 +133,7 @@ private:
   InputOutcome InjectRemoteText(const std::string& text);
   InputOutcome ApplyRemoteTextLocked(const std::string& remote_id, const std::string& text);
   bool InjectRemoteKey(int key_code, bool is_down, uint32_t scan_code,
-                       bool extended);
+                       bool extended, const RemoteState* sender = nullptr);
   bool ApplyRemoteKey(const std::string& remote_id, RemoteState& state,
                       const KeyboardInput& input);
   // Caller holds remote_input_mutex_. Copy the id because this erases state.
@@ -134,6 +142,8 @@ private:
   GuiRuntime &owner_;
   PressedKeys pressed_keys_;
   WindowShiftState window_shift_;
+  std::function<bool()> exit_game_mode_;
+  std::bitset<2> consumed_game_enter_;  // Main and keypad Enter, indexed by extended.
   bool escape_pressed_ = false;
   std::mutex pressed_keys_mutex_;
   uint32_t state_sequence_ = 0;

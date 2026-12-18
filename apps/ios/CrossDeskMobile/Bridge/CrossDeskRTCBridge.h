@@ -38,12 +38,6 @@ typedef NS_ENUM(NSInteger, CrossDeskPointerAction) {
   CrossDeskPointerActionMiddleUp,
 };
 
-typedef NS_ENUM(NSInteger, CrossDeskVideoAdaptationPolicy) {
-  CrossDeskVideoAdaptationPolicyFrameRatePriority = 0,
-  CrossDeskVideoAdaptationPolicyQualityPriority,
-  CrossDeskVideoAdaptationPolicyBalanced,
-};
-
 @class CrossDeskRTCBridge;
 @class UIImage;
 
@@ -100,6 +94,7 @@ typedef struct {
  supportsVideoSettings:(BOOL)supportsVideoSettings
  supportsHighFrameRate:(BOOL)supportsHighFrameRate
      supportsTextInput:(BOOL)supportsTextInput
+        prefersImeKeys:(nullable NSNumber *)prefersImeKeys
  supportsRelativeMouse:(BOOL)supportsRelativeMouse
    supportsNativeTouch:(BOOL)supportsNativeTouch
      supportsNativePen:(BOOL)supportsNativePen
@@ -114,7 +109,6 @@ typedef struct {
 - (void)rtcBridge:(CrossDeskRTCBridge *)bridge
     didReceiveVideoSettingsQuality:(NSInteger)quality
                         frameRate:(NSInteger)frameRate
-                       preference:(NSInteger)preference
                         requestID:(uint32_t)requestID
                          accepted:(BOOL)accepted;
 - (void)rtcBridge:(CrossDeskRTCBridge *)bridge
@@ -180,6 +174,7 @@ typedef struct {
                       audioHandler:(void (^)(NSData *pcm, NSTimeInterval receivedAt))handler;
 @property(nonatomic) BOOL viewOnly;
 @property(atomic) BOOL windowsUnlockPending;
++ (NSString *)keyboardMapping:(NSString *)request NS_SWIFT_NAME(keyboardMapping(_:));
 + (NSString *)gameLayout:(NSString *)request NS_SWIFT_NAME(gameLayout(_:));
 + (NSString *)diagnosticReport:(NSString *)host port:(NSInteger)port lastFailure:(BOOL)failure
     NS_SWIFT_NAME(diagnosticReport(_:port:lastFailure:));
@@ -199,12 +194,10 @@ typedef struct {
 - (void)configureWithSignalHost:(NSString *)host
                      signalPort:(NSInteger)signalPort
                           proxy:(NSString *)proxy full:(BOOL)full;
-- (void)setVideoAdaptationPolicy:(CrossDeskVideoAdaptationPolicy)policy;
 - (void)sendVideoSettingsWithQuality:(NSInteger)quality
                           frameRate:(NSInteger)frameRate
-                         preference:(NSInteger)preference
                           requestID:(uint32_t)requestID
-    NS_SWIFT_NAME(sendVideoSettings(quality:frameRate:preference:requestID:));
+    NS_SWIFT_NAME(sendVideoSettings(quality:frameRate:requestID:));
 - (void)requestDisconnectLock:(uint32_t)requestID;
 - (void)sendDisplayResolution:(NSInteger)displayID
                   displayKey:(NSString *)displayKey
@@ -246,7 +239,8 @@ typedef struct {
     NS_SWIFT_NAME(sendPointer(x:y:action:));
 - (void)sendScrollX:(float)x y:(float)y deltaX:(NSInteger)deltaX
               deltaY:(NSInteger)deltaY;
-- (void)sendWindowsKeyCode:(NSUInteger)keyCode isDown:(BOOL)isDown;
+- (void)sendWindowsKeyCode:(NSUInteger)keyCode isDown:(BOOL)isDown
+                   profile:(NSString *)profile swap:(BOOL)swap;
 - (void)sendKeyChord:(NSUInteger)keyCode modifiers:(NSArray<NSNumber *> *)modifiers;
 - (void)sendText:(NSString *)text;
 - (void)sendCommittedText:(NSString *)text;

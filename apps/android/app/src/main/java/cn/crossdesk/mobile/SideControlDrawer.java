@@ -173,9 +173,9 @@ final class SideControlDrawer extends LinearLayout {
     }
 
     void setPrivacy(RemotePrivacyScreen value) {
-        boolean wasAvail = privacy.desktopAvailable;
+        boolean wasAvail = privacy.desktopAvailable();
         privacy = value;
-        if ("main".equals(page) && wasAvail != privacy.desktopAvailable) {
+        if ("main".equals(page) && wasAvail != privacy.desktopAvailable()) {
             rebuild();
         } else {
             renderPrivacy();
@@ -382,7 +382,7 @@ final class SideControlDrawer extends LinearLayout {
             });
         }
 
-        if (privacy.desktopAvailable) {
+        if (privacy.desktopAvailable()) {
             cardDivider(sessionCard);
             privacyRowView = drawerRowWithValueRef(sessionCard, "eye", L10n.tr("隐私屏"), () -> actions.togglePrivacy());
         }

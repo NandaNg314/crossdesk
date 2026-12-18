@@ -11,6 +11,7 @@
 
 #include <cstring>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -95,6 +96,106 @@ inline bool BuildWindowsTextInputs(const std::string& text,
     inputs.push_back(input);
   }
   return true;
+}
+
+inline void AppendWideCharUnicodeInputs(wchar_t character,
+                                        std::vector<INPUT>& inputs) {
+  INPUT input{};
+  input.type = INPUT_KEYBOARD;
+  input.ki.dwExtraInfo = static_cast<ULONG_PTR>(kInjectedKeyboardInputMarker);
+  input.ki.wScan = static_cast<WORD>(character);
+  input.ki.dwFlags = KEYEVENTF_UNICODE;
+  inputs.push_back(input);
+  input.ki.dwFlags |= KEYEVENTF_KEYUP;
+  inputs.push_back(input);
+}
+
+inline bool BuildWindowsSecureDesktopTextInputs(std::string_view utf8_text,
+                                                std::vector<INPUT>& inputs,
+                                                bool caps_lock_on) {
+  inputs.clear();
+  std::wstring characters;
+  if (!DecodeUtf8ToWideText(std::string(utf8_text), characters)) return false;
+
+  const auto append_key = [&](WORD vk, WORD scan, bool extended, bool key_up) {
+    INPUT input{};
+    input.type = INPUT_KEYBOARD;
+    input.ki.wVk = vk;
+    input.ki.wScan = scan;
+    input.ki.dwFlags = static_cast<DWORD>(key_up ? KEYEVENTF_KEYUP : 0) |
+                       static_cast<DWORD>(extended ? KEYEVENTF_EXTENDEDKEY : 0);
+    input.ki.dwExtraInfo =
+        static_cast<ULONG_PTR>(kInjectedKeyboardInputMarker);
+    inputs.push_back(input);
+  };
+
+  const WORD shift_scan =
+      static_cast<WORD>(MapVirtualKeyW(VK_LSHIFT, MAPVK_VK_TO_VSC));
+  for (size_t index = 0; index < characters.size(); ++index) {
+    const wchar_t character = characters[index];
+    if (character == L'\r' || character == L'\n' || character == L'\t') {
+      const WORD vk = character == L'\t' ? VK_TAB : VK_RETURN;
+      if (character == L'\r' && index + 1 < characters.size() &&
+          characters[index + 1] == L'\n') {
+        ++index;
+      }
+      const WORD scan =
+          static_cast<WORD>(MapVirtualKeyW(vk, MAPVK_VK_TO_VSC));
+      if (scan == 0) {
+        AppendWideCharUnicodeInputs(character, inputs);
+        continue;
+      }
+      append_key(vk, scan, false, false);
+      append_key(vk, scan, false, true);
+      continue;
+    }
+    if (character < 0x20 || character > 0x7E) {
+      AppendWideCharUnicodeInputs(character, inputs);
+      continue;
+    }
+    const SHORT result = VkKeyScanW(character);
+    if (result == -1) {
+      AppendWideCharUnicodeInputs(character, inputs);
+      continue;
+    }
+    const WORD vk = static_cast<WORD>(result & 0xFF);
+    const BYTE shift_state = static_cast<BYTE>((result >> 8) & 0xFF);
+    const WORD scan = static_cast<WORD>(MapVirtualKeyW(vk, MAPVK_VK_TO_VSC));
+    if ((shift_state & ~0x1) != 0 || vk == 0 || scan == 0) {
+      AppendWideCharUnicodeInputs(character, inputs);
+      continue;
+    }
+    const UINT ex_scan = MapVirtualKeyW(vk, MAPVK_VK_TO_VSC_EX);
+    const bool extended = ((ex_scan >> 8) & 0xFF) == 0xE0 ||
+                          ((ex_scan >> 8) & 0xFF) == 0xE1;
+    const bool need_shift = (shift_state & 0x1) != 0;
+    const bool is_letter =
+        (character >= L'a' && character <= L'z') ||
+        (character >= L'A' && character <= L'Z');
+    // Caps Lock flips letter case, so compensate when the host lock state
+    // conflicts with the requested letter case.
+    const bool press_shift =
+        is_letter ? (need_shift != caps_lock_on) : need_shift;
+    if (press_shift && shift_scan == 0) {
+      AppendWideCharUnicodeInputs(character, inputs);
+      continue;
+    }
+    if (press_shift) {
+      append_key(VK_LSHIFT, shift_scan, false, false);
+    }
+    append_key(vk, scan, extended, false);
+    append_key(vk, scan, extended, true);
+    if (press_shift) {
+      append_key(VK_LSHIFT, shift_scan, false, true);
+    }
+  }
+  return true;
+}
+
+inline bool BuildWindowsSecureDesktopTextInputs(std::string_view utf8_text,
+                                                std::vector<INPUT>& inputs) {
+  const bool caps_lock_on = (GetKeyState(VK_CAPITAL) & 1) != 0;
+  return BuildWindowsSecureDesktopTextInputs(utf8_text, inputs, caps_lock_on);
 }
 
 // A partial batch must never be replayed. Release its final key if necessary,

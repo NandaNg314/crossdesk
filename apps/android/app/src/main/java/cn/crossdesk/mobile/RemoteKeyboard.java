@@ -80,7 +80,7 @@ final class RemoteKeyboard extends LinearLayout {
     private final Set<Integer> lockedModifiers = new LinkedHashSet<>();
 
     private final SparseIntArray heights = new SparseIntArray();
-    private boolean opened, computer, imeVisible;
+    private boolean opened, computer, imeVisible, imeDismissed;
     private int imeHeight, navigationBottom, layoutWidth, layoutHeight, lastInsetsHeight = -1, lastInsetsKey;
     private int safeLeftPx, safeRightPx;
 
@@ -356,7 +356,6 @@ final class RemoteKeyboard extends LinearLayout {
             requestLayout();
         }
     }
-
     int bottomInset() { return opened && !computer ? imeHeight : 0; }
 
     private int sizeKey() {
@@ -390,6 +389,7 @@ final class RemoteKeyboard extends LinearLayout {
     void open() {
         stopRepeat();
         opened = true;
+        imeDismissed = false;
         activeTab = TAB_IME;
         computer = false;
         shortcutPanel.setEditing(false);
@@ -406,13 +406,16 @@ final class RemoteKeyboard extends LinearLayout {
             if (opened && !computer && !imeVisible) editor.focusAndShowIme();
         }, 80L);
     }
-
     boolean close() {
         stopRepeat();
         shortcutPanel.close();
         clearAllModifiers();
         if (!opened) return false;
         opened = false;
+        imeVisible = false;
+        imeDismissed = false;
+        imeHeight = 0;
+        lastInsetsHeight = -1;
         editor.stop();
         InputMethodManager imm = getContext().getSystemService(InputMethodManager.class);
         if (imm != null) imm.hideSoftInputFromWindow(getWindowToken(), 0);
@@ -469,6 +472,7 @@ final class RemoteKeyboard extends LinearLayout {
         if (!computer && nextIsComputer) {
             editor.prepareShortcut();
         }
+        imeDismissed = false;
 
         clearAllModifiers();
         if (nextTab != TAB_SHORTCUTS) shortcutPanel.setEditing(false);
@@ -511,6 +515,10 @@ final class RemoteKeyboard extends LinearLayout {
     }
 
     void updateInsets(int height, boolean visible, int navigation) {
+        if (!opened) {
+            navigationBottom = navigation;
+            return;
+        }
         int key = sizeKey();
         if (lastInsetsHeight == height && lastInsetsKey == key && imeVisible == visible && navigationBottom == navigation) {
             return;
@@ -518,15 +526,18 @@ final class RemoteKeyboard extends LinearLayout {
         lastInsetsHeight = height;
         lastInsetsKey = key;
         navigationBottom = navigation;
-        imeHeight = Build.VERSION.SDK_INT >= 30 ? Math.max(0, height) : 0;
+        imeHeight = Build.VERSION.SDK_INT >= 30 && visible ? Math.max(0, height) : 0;
+        boolean wasVisible = imeVisible;
         imeVisible = visible;
         if (visible && height > ui.dp(80)) {
             heights.put(sizeKey(), height);
         }
-        if (opened) {
-            renderKeysIfNeeded(getMeasuredWidth());
-            changed.run();
-        }
+        if (visible) imeDismissed = false;
+        else if (wasVisible && !computer && activeTab == TAB_IME) imeDismissed = true;
+        // Reconcile a system-initiated IME hide with the keyboard panel state.
+        if (imeDismissed && close()) return;
+        renderKeysIfNeeded(getMeasuredWidth());
+        changed.run();
     }
 
     private boolean wideHeader() {
@@ -1079,7 +1090,6 @@ final class RemoteKeyboard extends LinearLayout {
         renderKeysIfNeeded(MeasureSpec.getSize(widthSpec));
         super.onMeasure(widthSpec, heightSpec);
     }
-
     @Override public void onWindowFocusChanged(boolean hasWindowFocus) {
         super.onWindowFocusChanged(hasWindowFocus);
         if (!hasWindowFocus) {

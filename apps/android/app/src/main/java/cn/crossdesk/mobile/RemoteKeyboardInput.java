@@ -56,8 +56,7 @@ final class RemoteKeyboardInput extends EditText {
     RemoteKeyboardInput(Context context, Sender sender) {
         super(context);
         this.sender = sender;
-        setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_AUTO_CORRECT
-                | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
         setImeOptions(EditorInfo.IME_FLAG_NO_EXTRACT_UI
                 | EditorInfo.IME_FLAG_NO_FULLSCREEN
                 | EditorInfo.IME_ACTION_NONE);
@@ -149,9 +148,13 @@ final class RemoteKeyboardInput extends EditText {
     }
 
     boolean isAcceptingInput() { return accepting; }
-
-    boolean hasPendingComposition() { return composing(); }
-
+    boolean hasPendingComposition() { return batches>0||composing(); }
+    boolean prepareRemoteKey() {
+        // Finish a queued local edit before the first remote key. Avoid restarting
+        // the Android input connection on every stroke of a remote composition.
+        if (hasPendingComposition()) return false;
+        return (sent.isEmpty() && length() == 0 && !enterPending) || prepareShortcut();
+    }
     boolean prepareShortcut() {
         if (!accepting) return true;
         batches = 0;

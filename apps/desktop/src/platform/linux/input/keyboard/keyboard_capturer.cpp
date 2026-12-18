@@ -186,7 +186,8 @@ void PlatformKeyboardCapturer::ResetCompose() {
   if (compose_) xkb_compose_state_reset(compose_);
 }
 
-bool PlatformKeyboardCapturer::CaptureLayoutText(int x11_keycode, int* typing_key) {
+bool PlatformKeyboardCapturer::CaptureLayoutText(int x11_keycode, KeyboardLayoutMode mode,
+                                                 int* typing_key) {
   KeySym symbol = NoSymbol;
   unsigned int consumed = 0;
   if (!XkbLookupKeySym(capture_display_, x11_keycode, capture_xkb_state_, &consumed, &symbol))
@@ -215,7 +216,8 @@ bool PlatformKeyboardCapturer::CaptureLayoutText(int x11_keycode, int* typing_ke
   const auto cp = xkb_keysym_to_utf32(symbol);
   if (cp <= 0x20 || (cp >= 0x7f && cp < 0xa0)) return false;
   if (typing_key && !(capture_xkb_state_ & consumed & ~(ShiftMask | LockMask))) {
-    *typing_key = ImeTypingKey(cp, capture_xkb_state_ & ShiftMask);
+    *typing_key = ImeTypingKey(cp, capture_xkb_state_ & ShiftMask, mode,
+                              (capture_xkb_state_ & LockMask) != 0);
     if (*typing_key) return false;
   }
   char utf8[8];
@@ -284,7 +286,7 @@ void PlatformKeyboardCapturer::CaptureKey(int source_id, int x11_keycode,
   if (found != captured_keys_.end() && !found->second.key.key_code) {
     if (is_down) {
       found->second.last_down = time;
-      if (TranslatesLayoutKeys(mode)) CaptureLayoutText(x11_keycode);
+      if (TranslatesLayoutKeys(mode)) CaptureLayoutText(x11_keycode, mode);
     } else {
       captured_keys_.erase(found);
     }
@@ -292,9 +294,18 @@ void PlatformKeyboardCapturer::CaptureKey(int source_id, int x11_keycode,
   }
   if (found == captured_keys_.end()) {
     KeyboardKey key;
-    int* typing_key = mode == KeyboardLayoutMode::Ime ? &key.key_code : nullptr;
-    if (is_down && TranslatesLayoutKeys(mode) && on_text_ &&
-        CaptureLayoutText(x11_keycode, typing_key)) {
+    const auto mapping = mapped_keys_->Read();
+    const auto held_vk = [this](int vk) {
+      return std::any_of(captured_keys_.begin(), captured_keys_.end(),
+                         [vk](const auto& p) { return p.second.key.key_code == vk; });
+    };
+    const bool mapped = is_down && TranslatesLayoutKeys(mode) &&
+        (mapping->ShortcutHeld(held_vk) || mapping->Matches(
+            X11PhysicalKey(capture_display_, x11_keycode).key_code, capture_xkb_state_ & ControlMask,
+            capture_xkb_state_ & ShiftMask, capture_xkb_state_ & Mod1Mask, capture_xkb_state_ & Mod4Mask));
+    if (mapped) ResetCompose();
+    if (!mapped && is_down && TranslatesLayoutKeys(mode) && on_text_ &&
+        CaptureLayoutText(x11_keycode, mode, &key.key_code)) {
       captured_keys_.emplace(identity, CapturedKeyPress<uint32_t>{{}, time});
       return;
     }

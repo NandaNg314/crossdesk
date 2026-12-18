@@ -208,6 +208,7 @@ export global UiStrings {
     in-out property <string> pause-video-when-minimized-hint: "Pause video reception when the control window is minimized to reduce local decoding resource usage.";
     in-out property <string> proxy-credential-hint: "Use proxy credentials only on a trusted network.";
     in-out property <string> proxy-host-pending: "Waiting for the background host to confirm settings";
+    in-out property <string> roughtime: "Use third-party network time";
     in-out property <string> force-relay: "Force relay";
     in-out property <string> network-proxy: "Network proxy";
     in-out property <string> proxy-off: "No proxy";
@@ -649,9 +650,25 @@ export component MainWindow inherits Window {
     in property <bool> window-active: true;
     private property <length> titlebar-height:
         root.custom-titlebar && !root.gallery-fullscreen ? LinuxTitlebarStyle.height : 0px;
-    out property <length> minimum-window-width: 640px;
-    out property <length> minimum-window-height:
+    // The native client can be smaller than the layout. Software rendering
+    // ignores transforms, so keep the canvas at full size and allow scrolling.
+    in property <length> work-area-width: 16384px;
+    in property <length> work-area-height: 16384px;
+    in property <bool> scale-supported: true;
+    private property <length> canvas-width: 640px;
+    private property <length> canvas-height:
         (root.gallery-mode ? 448px : 472px + config-notice.height) + root.titlebar-height;
+    private property <float> fit-scale: root.scale-supported
+        ? clamp(min(root.work-area-width / root.canvas-width,
+                    root.work-area-height / root.canvas-height), 0.5, 1) : 1;
+    out property <length> minimum-window-width:
+        min(root.work-area-width, root.canvas-width * root.fit-scale);
+    out property <length> minimum-window-height:
+        min(root.work-area-height, root.canvas-height * root.fit-scale);
+    private property <float> ui-scale: root.scale-supported
+        ? clamp(min(root.width / root.canvas-width, root.height / root.canvas-height), 0.5, 1) : 1;
+    private property <length> ui-width: max(root.canvas-width, root.width / root.ui-scale);
+    private property <length> ui-height: max(root.canvas-height, root.height / root.ui-scale);
     in property <[ControllerEntry]> controllers;
     in-out property <int> selected-controller: 0;
     in-out property <bool> controller-panel-open: false;
@@ -895,6 +912,7 @@ export component MainWindow inherits Window {
     changed identity-rejected => { if !root.identity-rejected { root.confirm-registration = false; } }
     in property <bool> signal-reconnecting: false;
     in property <bool> server-restarting: false;
+    in property <string> network-time-status;
     in property <bool> signal-tls-error: false;
     in property <[RecentConnection]> recent-connections;
     in-out property <bool> recent-incoming: false;
@@ -1031,7 +1049,7 @@ export component MainWindow inherits Window {
     in property <string> portable-service-status: "";
     in-out property <bool> portable-service-do-not-remind: false;
 
-    in-out property <int> language-index: 12;
+    in-out property <int> language-index: 13;
     in property <[string]> language-options;
     in-out property <int> theme-index: 0;
     in property <[string]> theme-options;
@@ -1046,6 +1064,7 @@ export component MainWindow inherits Window {
     in-out property <bool> lan-listen-all-draft: true;
     in property <string> settings-save-error;
     in property <bool> host-proxy-save-pending;
+    in-out property <bool> roughtime-enabled: false;
     in-out property <bool> force-relay-enabled: false;
     in-out property <bool> self-hosted-enabled: false;
     in-out property <bool> autostart-enabled: false;
@@ -1448,10 +1467,18 @@ export component MainWindow inherits Window {
         remote-id-editor.focus();
     }
 
+    canvas-scroll := ScrollView {
+        x: 0px; y: 0px; width: root.width; height: root.height;
+        content-width: max(self.visible-width, root.canvas-width * root.ui-scale);
+        content-height: max(self.visible-height, root.canvas-height * root.ui-scale);
+
     window-surface := Rectangle {
+        x: 0px;
+        transform-scale: root.ui-scale;
+        transform-origin: { x: 0px, y: 0px };
         y: root.fullscreen-top-padding ? 1phx : 0px;
-        width: root.width;
-        height: root.height - self.y;
+        width: root.ui-width;
+        height: root.ui-height - self.y;
         background: root.custom-titlebar ? LinuxTitlebarStyle.background : transparent;
         border-radius: root.custom-titlebar && !root.gallery-fullscreen && !root.maximized
             ? LinuxTitlebarStyle.corner-radius : 0px;
@@ -1465,7 +1492,7 @@ export component MainWindow inherits Window {
             minimize-label: UiStrings.window-minimize;
             close-label: UiStrings.window-close;
             pressed => { root.copy-feedback = CopyFeedback.idle; }
-            drag(phase, x, y) => { root.main-title-drag(phase, x, y); }
+            drag(phase, x, y) => { root.main-title-drag(phase, x * root.ui-scale, y * root.ui-scale); }
             minimize => { root.minimize-main-window(); }
             close => { root.close-main-window(); }
         }
@@ -1473,7 +1500,7 @@ export component MainWindow inherits Window {
     content-layer := Rectangle {
         x: 0px;
         y: root.titlebar-height;
-        width: root.width;
+        width: root.ui-width;
         height: parent.height - self.y;
         clip: true;
 
@@ -1741,7 +1768,7 @@ export component MainWindow inherits Window {
                         embedded: true; text-size: 18px * local-address-field.lan-font-scale;
                         text-weight: 600; text-color: WorkbenchStyle.text;
                         show-indicator: false;
-                        popup-min-width: max(160px, min(root.width - 80px, lan-ip-metrics.preferred-width + 40px));
+                        popup-min-width: max(160px, min(root.ui-width - 80px, lan-ip-metrics.preferred-width + 40px));
                         model: root.lan-interface-labels; system-count: 0;
                         current-index <=> root.lan-interface-draft-index;
                         enabled: root.lan-mode && !root.lan-password-pending && root.lan-interfaces.length > 0;
@@ -2477,7 +2504,7 @@ export component MainWindow inherits Window {
             height: self.visible ? max(36px, notice-text.preferred-height + 12px) : 0px;
             background: UiTheme.warning-fill(#fff5df);
             notice-text := Text {
-                x: 20px; y: 6px; width: parent.width - 80px;
+                x: 20px; y: 6px; width: root.canvas-width - 80px;
                 height: self.preferred-height;
                 text: root.autostart-warning
                     + (root.autostart-warning != "" && root.config-warning != "" ? "\n" : "")
@@ -2499,9 +2526,11 @@ export component MainWindow inherits Window {
             private property <bool> show-version: root.lan-mode || (self.online && !root.signal-tls-error);
             private property <string> connection-status: root.lan-mode
                 ? (root.lan-message != "" ? LanStrings.error-message(root.lan-message)
+                    : !root.lan-listening && root.network-time-status != "" ? root.network-time-status
                     : root.lan-listener-error != "" ? (root.lan-listener-address == "" ? "" : root.lan-listener-address + " · ") + LanStrings.error-message(root.lan-listener-error)
                     : root.lan-listening ? (root.ip-only-status == "" ? GalleryStrings.texts[97] : "")
                     : root.lan-password-pending ? GalleryStrings.texts[98] : GalleryStrings.texts[99])
+                : !self.online && root.network-time-status != "" ? root.network-time-status
                 : root.signal-tls-error ? UiStrings.tls-error
                 : root.identity-rejected ? UiStrings.identity-rejected
                 : root.server-restarting ? UiStrings.server-upgrading
@@ -3512,7 +3541,7 @@ export component MainWindow inherits Window {
             prompt-actions := HorizontalLayout {
                 x: 24px; y: parent.height - 60px; width: parent.width - 48px; height: 36px;
                 spacing: 12px; alignment: center;
-                private property <length> available-width: root.width - 80px;
+                private property <length> available-width: root.ui-width - 80px;
                 // Reserve room for Cancel, then share the remaining space between the two trust actions.
                 private property <length> trust-space: self.available-width - 112px - 2 * self.spacing;
                 private property <length> fingerprint-width: min(self.trust-space / 2, max(112px, fingerprint-label.preferred-width + 20px));
@@ -3830,7 +3859,7 @@ export component MainWindow inherits Window {
                         }
                         SettingsGroup {
                             title: GalleryStrings.texts[116];
-                            rows: 5 + (root.proxy-mode-index > 0 ? (proxy-row.stacked ? 3 : 2) : 0) + (root.proxy-check-result != "" ? 2 : 0) + (root.proxy-mode-index == 2 ? (root.proxy-username != "" ? 4 : 2) : 0) + (root.can-change-ip-only ? 0 : 2);
+                            rows: 6 + (root.proxy-mode-index > 0 ? (proxy-row.stacked ? 3 : 2) : 0) + (root.proxy-check-result != "" ? 2 : 0) + (root.proxy-mode-index == 2 ? (root.proxy-username != "" ? 4 : 2) : 0) + (root.can-change-ip-only ? 0 : 2);
                             SettingsRow {
                                 label: GalleryStrings.texts[257]; label-reserve: mode-select.width + 28px;
                                 mode-select := SettingsSelect {
@@ -3855,6 +3884,11 @@ export component MainWindow inherits Window {
                                 label: GalleryStrings.texts[206];
                                 checked <=> root.lan-listen-all-draft;
                                 enabled: root.ip-direct-enabled-draft;
+                            }
+                            SettingsToggleRow {
+                                label: UiStrings.roughtime;
+                                checked <=> root.roughtime-enabled;
+                                enabled: !root.settings-session-active && !root.ip-only-draft && root.proxy-mode-index == 0 && !root.host-proxy-save-pending;
                             }
                             if root.proxy-mode-index == 0 || root.proxy-mode-index == 3: SettingsToggleRow {
                                 label: UiStrings.force-relay;
@@ -4978,8 +5012,8 @@ export component MainWindow inherits Window {
     if root.custom-titlebar && !root.gallery-fullscreen: FlatSurface {
         x: 0px;
         y: 0px;
-        width: root.width;
-        height: root.height;
+        width: root.ui-width;
+        height: root.ui-height;
         background: transparent;
         outline-color: UiSurface.edge;
         border-radius: window-surface.border-radius;
@@ -5058,6 +5092,7 @@ export component MainWindow inherits Window {
                 }
             }
         }
+    }
     }
     }
 }

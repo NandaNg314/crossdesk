@@ -13,6 +13,7 @@
 
 #include "absolute_mouse_coordinates.h"
 #include "rd_log.h"
+#include "touch_mouse_promotion.h"
 #include "windows_input_injector.h"
 #include "windows_input_marker.h"
 #include "windows_thread_dpi.h"
@@ -50,11 +51,21 @@ const auto destroy_touch = reinterpret_cast<decltype(&DestroySyntheticPointerDev
     GetProcAddress(user32, "DestroySyntheticPointerDevice"));
 
 bool InjectPointers(HSYNTHETICPOINTERDEVICE device, const POINTER_TYPE_INFO* pointers,
-                    UINT32 count) {
+                    UINT32 count, POINT virtual_origin) {
+  const bool touch = pointers[0].type == PT_TOUCH;
+  const auto& info = touch ? pointers[0].touchInfo.pointerInfo
+                           : pointers[0].penInfo.pointerInfo;
+  // Publish the final, icon-adjusted coordinates before injection: Windows
+  // may call the privacy hook before InjectSyntheticPointerInput returns.
+  if (count == 1 && !(info.pointerFlags & POINTER_FLAG_CANCELED))
+    touch_mouse_promotion.Record(info, virtual_origin, GetTickCount64());
+  else
+    touch_mouse_promotion.Cancel();
   if (inject_touch(device, pointers, count)) return true;
   const auto error = GetLastError();
+  touch_mouse_promotion.Cancel();
   LOG_WARN("Windows pointer injection failed: contacts={}, flags={}, error={}",
-           count, pointers[0].pointerInfo.pointerFlags, error);
+           count, info.pointerFlags, error);
   SetLastError(error);
   return false;
 }
@@ -121,7 +132,7 @@ bool PlatformMouseController::InjectSingleFinger(HSYNTHETICPOINTERDEVICE device,
     finger_ = FingerStroke{raw, target, target, threshold, icon.has_value(), now};
   }
   // A remaining finger after a pinch keeps its original native stream.
-  if (!finger_) return InjectPointers(device, &pointer, 1);
+  if (!finger_) return InjectPointers(device, &pointer, 1, virtual_origin);
   auto& stroke = *finger_;
   if (std::abs(raw.x - stroke.down.x) > stroke.drag_threshold.cx ||
       std::abs(raw.y - stroke.down.y) > stroke.drag_threshold.cy)
@@ -136,12 +147,12 @@ bool PlatformMouseController::InjectSingleFinger(HSYNTHETICPOINTERDEVICE device,
       auto move = pointer;
       move.touchInfo.pointerInfo.pointerFlags =
           POINTER_FLAG_UPDATE | POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT;
-      if (!InjectPointers(device, &move, 1)) return false;
+      if (!InjectPointers(device, &move, 1, virtual_origin)) return false;
       stroke.last_move = Clock::now();
     }
     std::this_thread::sleep_until(stroke.last_move + std::chrono::milliseconds(16));
   }
-  if (!InjectPointers(device, &pointer, 1)) return false;
+  if (!InjectPointers(device, &pointer, 1, virtual_origin)) return false;
   if (phase == TouchPhase::move && changed) stroke.last_move = Clock::now();
   stroke.last = position;
   if (phase == TouchPhase::up) {
@@ -167,7 +178,7 @@ bool PlatformMouseController::InjectTouch(const std::vector<TouchContact>& frame
       [](const TouchContact& p) { return p.phase == TouchPhase::cancel; });
   if (cancel_all || !SupportsNativeTouch()) {
     finger_.reset();
-    last_tap_.reset();
+    ClearTouchTapHistory();
     if (device) destroy_touch(static_cast<HSYNTHETICPOINTERDEVICE>(device));
     device = nullptr;
     return cancel_all;
@@ -209,12 +220,17 @@ bool PlatformMouseController::InjectTouch(const std::vector<TouchContact>& frame
     return InjectSingleFinger(handle, pointers[0], frame.front().phase, virtual_origin);
   finger_.reset();
   last_tap_.reset();
-  return InjectPointers(handle, pointers, static_cast<UINT32>(frame.size()));
+  return InjectPointers(handle, pointers, static_cast<UINT32>(frame.size()), virtual_origin);
 }
 
 PlatformMouseController::PlatformMouseController() {}
 
 PlatformMouseController::~PlatformMouseController() { Destroy(); }
+
+void PlatformMouseController::ClearTouchTapHistory() {
+  last_tap_.reset();
+  touch_mouse_promotion.Cancel();
+}
 
 int PlatformMouseController::Init(std::vector<DisplayInfo> display_info_list) {
   std::lock_guard<std::mutex> lock(display_info_mutex_);
@@ -241,7 +257,7 @@ void PlatformMouseController::UpdateDisplayInfoList(
 
 int PlatformMouseController::Destroy() {
   finger_.reset();
-  last_tap_.reset();
+  ClearTouchTapHistory();
   if (touch_device_) destroy_touch(static_cast<HSYNTHETICPOINTERDEVICE>(touch_device_));
   touch_device_ = nullptr;
   if (pen_device_) destroy_touch(static_cast<HSYNTHETICPOINTERDEVICE>(pen_device_));
@@ -286,8 +302,6 @@ int PlatformMouseController::SendMouseCommand(RemoteAction remote_action,
   geometry_lock.unlock();
 
   INPUT ip = {0};
-  ScopedWindowsPhysicalCoordinates physical_coordinates;
-
   if (remote_action.type != ControlType::mouse) return 0;
   if (!std::isfinite(remote_action.m.x) || !std::isfinite(remote_action.m.y))
     return -1;
@@ -304,8 +318,12 @@ int PlatformMouseController::SendMouseCommand(RemoteAction remote_action,
       ip.mi.dwFlags = MOUSEEVENTF_MOVE;
     }
   } else {
-    ip.mi.dx = MouseDisplayCoordinate(remote_action.m.x, display.left, display.width);
-    ip.mi.dy = MouseDisplayCoordinate(remote_action.m.y, display.top, display.height);
+    const auto bounds = GetWindowsInputDisplayBounds(display);
+    if (!bounds) return -1;
+    ip.mi.dx = MouseDisplayCoordinate(remote_action.m.x, bounds->left,
+                                      bounds->right - bounds->left);
+    ip.mi.dy = MouseDisplayCoordinate(remote_action.m.y, bounds->top,
+                                      bounds->bottom - bounds->top);
   }
 
   const auto flag = remote_action.m.flag;
@@ -321,6 +339,7 @@ int PlatformMouseController::SendMouseCommand(RemoteAction remote_action,
     return -1;
   }
 
+  ScopedWindowsPhysicalCoordinates physical_coordinates;
   if (!remote_action.m.relative) {
     const int virtual_left = GetSystemMetrics(SM_XVIRTUALSCREEN);
     const int virtual_top = GetSystemMetrics(SM_YVIRTUALSCREEN);
@@ -337,6 +356,12 @@ int PlatformMouseController::SendMouseCommand(RemoteAction remote_action,
         MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
   }
   ip.mi.dwExtraInfo = kInjectedMouseInputMarker;
+  // Reliable transport can deliver a short tap's two edges together. Only
+  // extend a requested click, never a normal mouse or cleanup release.
+  if (flag == MouseFlag::left_up && remote_action.mouse_click_compatibility &&
+      (pressed_buttons_.load() & 1u)) {
+    std::this_thread::sleep_until(left_down_time_ + std::chrono::milliseconds(32));
+  }
   const UINT sent = SendInputOnUserDesktop(ip);
   if (sent != 1) {
     const DWORD error = GetLastError();
@@ -346,6 +371,7 @@ int PlatformMouseController::SendMouseCommand(RemoteAction remote_action,
     SetLastError(error);
     return -1;
   }
+  if (flag == MouseFlag::left_down) left_down_time_ = Clock::now();
   if (button >= 0) {
     const unsigned bit = 1u << button;
     if (IsMouseButtonUp(flag)) pressed_buttons_.fetch_and(~bit);

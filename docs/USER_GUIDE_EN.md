@@ -125,7 +125,7 @@ Click **DeskHub** at the top left of the main window to open a separate window. 
 
 1. **Add devices.** Choose **Add → Add by device ID**, enter an ID, password, and optional group, then click **Add and connect**. Credentials are saved only when you select **Remember password**. For a direct connection, choose **Add → Add by IP**, enter an IP address or hostname with an optional port, and use the remote computer’s direct IP password. Alternatively, choose **Add from recent** and import multiple records; use **Select → Connect** to connect after importing.
 2. **Arrange the view.** Switch from **All devices** to a group, drag grid dividers to resize all previews, or drag a device onto another to swap positions. **Compact** hides device names and management controls; fullscreen provides more viewing space. Changing pages keeps connections open.
-3. **Enlarge and control.** Click a preview to open a read-only enlarged view. Switch devices with the thumbnails above it, and drag the divider to resize the two areas. Click **Control** to send keyboard and mouse input. Click **Release** or press **Ctrl / ⌘ + Shift + Esc** to release; switching devices or losing window focus also releases control.
+3. **Enlarge and control.** Click a preview to open a read-only enlarged view. Switch devices with the thumbnails above it, and drag the divider to resize the two areas. Click **Control** to send keyboard and mouse input. When controlling one device, switching to another app pauses input. Return to DeskHub to resume. Click **Release**, press **Ctrl / ⌘ + Shift + Esc**, or switch devices to end control.
 4. **Apply batch actions.** Click **Select**, choose devices or **Select all**, and connect, disconnect with **Close**, or use **More** to mute / unmute or send a file. **Select all** includes every page in the current group; switching groups clears the selection.
 
 The grid, thumbnails and enlarged read-only view show each computer’s pointer. When you take control, the pointer in the enlarged view follows your mouse. Release control to follow the remote mouse again.
@@ -134,7 +134,9 @@ The grid, thumbnails and enlarged read-only view show each computer’s pointer.
   <img src="images/desktop-deskhub-focus-en.png" width="960" alt="DeskHub enlarged view with thumbnails above the main preview and View only status, Group control, and Control buttons; screens are illustrative" />
 </p>
 
-**Group control:** click **Group control** in the enlarged view to mirror input from the current device to **all connected devices**, including other groups, pages, and connections not displayed in the wall. The scope is independent of the batch selection. Devices receive the same coordinates and keys without additional scaling for different screen sizes. Releasing control also ends group control.
+**Copy files and folders.** Enable clipboard sync on both computers and take control of one device. Copy files or folders locally, return to DeskHub, and paste in the remote file manager. Read-only previews and group control do not receive locally copied files.
+
+**Group control.** Click **Group control** in the enlarged view to mirror input from the current device to **all connected devices**, including other groups, pages, and connections not displayed in the wall. The scope is independent of the batch selection. Devices receive the same coordinates and keys without additional scaling for different screen sizes. Releasing control or switching to another app ends group control.
 
 DeskHub connections are muted by default. Enable sound with **Select → More → Unmute**. The bottom **Network** button shows direct / relay mode, encryption, receive/send rates, video latency, packet loss, resolution, and frame rate for all connected devices. For the full single-session toolbar, including display switching and privacy screens, click a connected device under **Recent Connections** in the main window to open its separate session window.
 
@@ -154,8 +156,8 @@ Each connection opens its own control window. The first connection uses the defa
 | Speaker | Play / mute remote audio |
 | Microphone | Send the controller's default microphone to a host application. See [Microphone forwarding](#microphone-forwarding). |
 | Folder | Open the dual-pane file browser and transfer files or folders between local and remote directories |
-| Game mode | Click the gamepad, then move the mouse into the remote picture to turn continuously. Click the gamepad again to cancel while the pointer is on the toolbar. During play, press **Esc** or switch windows to exit. Available when the host supports relative mouse input. |
-| Video settings | Adjust video quality, capture frame rate, supported remote display resolution, and video preference |
+| Game mode | Click the gamepad to enable game mode. Click it again to cancel. When you move the pointer into the remote view, the toolbar collapses and you can turn continuously. To exit, press **Control+Option+Return** (macOS) or **Ctrl+Alt+Enter** (Windows and Linux) on your local keyboard. Switching windows also exits game mode. Available when the host supports relative mouse input. |
+| Video settings | Adjust video quality, capture frame rate, and supported remote display resolution |
 | Network statistics | Inspect traffic, packet loss, frame rate, resolution, direct / relay mode, encryption status, the remote encoder, and the local decoder |
 | Privacy screen | Enable or disable the host's privacy screen; hover to see its status and available actions |
 | Fullscreen | Toggle the current session window with `Globe+F` on macOS or `Ctrl+Alt+F` on Windows, including in view-only mode. During Windows remote control, Ctrl and Alt are forwarded normally and F is handled locally. |
@@ -260,9 +262,9 @@ The task list shows transfer status and progress, with controls to cancel unfini
 
 ### Adjust video during a session
 
-After connecting, open **Video settings** (the sliders icon) to change quality (low, medium, or high), target frame rate, and adaptation preference (frame-rate priority, quality priority, or balanced). Hosts with high frame rate support offer **30 / 60 / 120 / 144 FPS**. Older hosts with live video settings offer 30 / 60 FPS. The visible frame rate depends on how often the content changes, both displays’ refresh rates, encoding and decoding performance, and network conditions.
+After connecting, open **Video settings** (the sliders icon) to change quality (low, medium, or high) and target frame rate. Updated hosts automatically adjust video resolution and frame rate as network conditions and encoder load change. Hosts with high frame rate support offer **30 / 60 / 120 / 144 FPS**. Older hosts with live video settings offer 30 / 60 FPS. The visible frame rate depends on how often the content changes, both displays’ refresh rates, encoding and decoding performance, and network conditions.
 
-The desktop controller remembers the quality, target frame rate, and adaptation preference confirmed by each host. For example, choosing 120 FPS requests that rate again after a reconnect or controller restart. A host that supports only 30 / 60 FPS receives a request for at most 60 FPS.
+The desktop controller remembers the quality and target frame rate confirmed by each host. For example, choosing 120 FPS requests that rate again after a reconnect or controller restart. A host that supports only 30 / 60 FPS receives a request for at most 60 FPS.
 
 In Network status, Display FPS shows how many new frames the window presents each second. Hover over the label or its value to see the target FPS acknowledged by the host and the rate at which the controller receives decoded frames. An idle desktop may produce few or no new frames. Use continuously moving content to test high refresh rates. For example, if the target and decode rates are near 120 while display FPS stays near 60, check the controller’s display refresh rate and rendering path.
 
@@ -272,19 +274,31 @@ Open **Video settings** on the control bar and adjust **Scroll sensitivity** for
 
 On Windows controllers, **Video settings → Forward system shortcuts (global hook)** is on by default. Turn it off to keep system shortcuts such as `Alt+Tab` and `Win+D` on the local PC. The session window still forwards ordinary keys. This setting applies to all sessions and persists across restarts.
 
-When connecting between macOS and Windows or Linux, **Video settings → Swap Ctrl and Command** on the session toolbar is on by default. From Windows or Linux, `Ctrl` sends `Command` and `Win` or `Super` sends `Control`. From macOS, `Command` sends `Ctrl` and `Control` sends `Win` or `Super`. Changes apply to all supported sessions and persist across restarts.
+**Key mapping**
+
+Open **Video settings → Key mapping** on the session toolbar. When connecting between macOS and Windows or Linux, choose a layout or change any of the three modifiers directly.
+
+| Layout | Mac keys sent for Ctrl, Win and Alt on Windows, in order |
+|---|---|
+| Original keys | Control, Command, Option |
+| Familiar shortcuts (desktop default) | Command, Control, Option |
+| Physical positions | Control, Option, Command |
+
+For example, choose **Familiar shortcuts** to copy on a Mac with Ctrl+C. Your operating system may intercept some shortcuts before CrossDesk can forward them.
+
+Choose **Save** to apply the changes immediately. CrossDesk remembers them for each remote operating system. For matching layouts, the original keys are used by default and you can adjust the three modifiers directly. If an existing override is marked **This device only**, choose **Restore defaults** and save to use the platform settings again.
 
 For Windows, macOS, and Linux X11 hosts, **Video settings → Resolution** also lists supported desktop resolutions for the selected monitor. Changes take effect without reconnecting; when the last controller disconnects, the display mode from before the first change is restored. Linux requires X11 capture and a RandR-capable display server. Wayland, XWayland, and custom scaling or panning configurations are not supported. Choices come from the monitor or virtual display server; no additional modes are created for virtual screens that expose only one mode.
 
 <p align="center">
-  <img src="images/desktop-stream-video-settings-en.png" width="800" alt="Current session video menu with resolution, quality, capture frame rate, and video preference; the background is a public page used for demonstration" />
+  <img src="images/desktop-stream-video-settings-en.png" width="800" alt="Current session video menu with resolution, quality, and capture frame rate. The background is a public page used for demonstration" />
 </p>
 
 Desktop and native mobile controllers remember confirmed resolutions per remote device and display. On reconnection, a saved mode is requested again if still supported. The host still restores the original mode when the last controller disconnects.
 
 #### Desktop streaming bitrates
 
-Each cell shows the **recommended budget / maximum video target** in Mbps, rounded. The recommended budget represents sustained motion on an SDR desktop. Static content, limited bandwidth or a slow decoder can use less. The 15 FPS column applies to DeskHub previews. Updated hosts support all three preferences at this cadence.
+Each cell shows the **recommended budget / maximum video target** in Mbps, rounded. The recommended budget represents sustained motion on an SDR desktop. Static content, limited bandwidth or a slow decoder can use less. The 15 FPS column applies to DeskHub previews.
 
 | Resolution | 15 FPS | 30 FPS | 60 FPS | 120 FPS | 144 FPS |
 |---|---:|---:|---:|---:|---:|
@@ -297,9 +311,7 @@ Each cell shows the **recommended budget / maximum video target** in Mbps, round
 | 2560 × 1440 | 8.5 / 10 | 17 / 20 | 34 / 40 | 48.1 / 56.6 | 52.7 / 62 |
 | 3840 × 2160 | 12.5 / 16 | 25 / 32 | 50 / 64 | 70.7 / 90.5 | 77.5 / 99.1 |
 
-**Quality priority** preserves the resolution allowed by the viewport and quality setting and adjusts the frame rate down to a target of 5 FPS as the stream’s media budget falls. On native connections, small updates such as a ticking clock can cost much less than full-screen motion. When the network is stable, the sender uses recent encoded frame sizes to try a higher frame rate within the same budget, up to 30 FPS or the configured rate if lower.
-
-**Frame-rate priority** keeps the requested cadence and can try a resolution at 60% of its recommended motion budget. **Balanced** restores resolution at 30 FPS, or the configured rate if lower, then spends additional bandwidth on frame rate. Its ordinary spatial threshold is 48% of the recommendation at that cadence. Native high-quality HEVC uses its own text budget. Actual upgrades also depend on encoder queues, keyframe size and transport feedback. Browser sessions also apply negotiated decoder limits and a network frame-rate cap. The table gives the ceiling for each resolution and frame rate. DeskHub shares bandwidth across sessions, and audio, RTP and repair traffic consume part of the total.
+As bandwidth recovers, the host first restores resolution at 30 FPS or the configured rate if lower. It then uses additional bandwidth to raise the frame rate. Actual upgrades also depend on encoder queues, keyframe size and transport feedback. Browser sessions also apply negotiated decoder limits and a network frame-rate cap. The table gives the ceiling for each resolution and frame rate. DeskHub shares bandwidth across sessions, and audio, RTP and repair traffic consume part of the total.
 
 For comparison, LiveKit screen-share presets use 1.5 Mbps for 720p15, 2 Mbps for 720p30, and 5 Mbps for 1080p30. CrossDesk calculates a sustained-motion budget and a separate threshold for trying a higher resolution at each cadence. [LiveKit screen-share presets](https://github.com/livekit/client-sdk-js/blob/main/src/room/track/options.ts#L514-L524)
 
@@ -311,7 +323,7 @@ The 60 FPS recommendations for 720p through 4K use YouTube's H.264 ingest guidan
 
 On desktop, open **Settings → General → Theme** to choose **Follow system** (default), **Light**, or **Dark**. Saving applies the theme to open CrossDesk windows and keeps the preference for the next launch.
 
-Open **☰ → Settings** in the top-right corner, choose **General / DeskHub**, and click **Save** to apply changes. Switching tabs preserves pending changes; **Cancel** discards them. General settings are grouped into interface, video, networking, and further sections available by scrolling. Configure codecs and connections before connecting; some settings are disabled during an active session. Adjust ordinary session quality, frame rate, and video preference from its toolbar.
+Open **☰ → Settings** in the top-right corner, choose **General / DeskHub**, and click **Save** to apply changes. Switching tabs preserves pending changes; **Cancel** discards them. General settings are grouped into interface, video, networking, and further sections available by scrolling. Configure codecs and connections before connecting; some settings are disabled during an active session. Adjust video quality and frame rate from the session toolbar.
 
 <p align="center">
   <img src="images/desktop-settings-en.png" width="720" alt="Updated General settings with General and DeskHub tabs, language, video codec, and networking options" />
@@ -319,17 +331,18 @@ Open **☰ → Settings** in the top-right corner, choose **General / DeskHub**,
 
 | Setting | Purpose |
 | --- | --- |
-| Language | Follow the system by default, or select Simplified / Traditional Chinese, English, Russian, Japanese, Korean, German, French, Spanish, Brazilian Portuguese, Turkish, or Hebrew. See [localization](../localization/README.md) (Chinese) |
+| Language | Follow the system by default, or select Simplified / Traditional Chinese, English, Russian, Japanese, Korean, German, French, Spanish, Brazilian Portuguese, Turkish, Hebrew, or Vietnamese. See [localization](../localization/README.md) (Chinese) |
 | Video Encode Format | Choose H.264, H.265, or AV1. The default, H.265, falls back to H.264 when either peer lacks support. Select H.264 to use it exclusively. Upgrading maps the combined H.264/H.265 setting to H.265 and preserves AV1. Windows and CUDA-enabled Linux x86-64 builds support hardware AV1 encoding and decoding on compatible GPUs. Macs encode AV1 with SVT-AV1 and can decode it in hardware on supported models. Desktop software fallbacks are SVT-AV1 for encoding and dav1d for decoding. |
 | Low-load encoding | On by default. New desktop connections prefer the encoder’s low-load settings when available. |
 | Pause video when minimized | On by default. Minimizing a regular control window reduces local video decoding work. Remote audio stays on when the window loses focus or is minimized. Use the speaker button in the session toolbar to mute it. |
 | Connection mode | ID connections only, IP direct only, or ID and direct IP. New installations default to ID and direct IP. |
+| Use third-party network time | Off by default. If work requires a different system date, turn this on and save. CrossDesk uses Roughtime to check ID server certificates and relay credential expiry without changing your system clock. In dual mode, direct IP connections also use this time to create and verify certificates. At startup, connections wait for verified time and the client retries automatically. IP-only mode and proxy configurations continue to use system time. Allow outbound IPv4 traffic on UDP port 5319. |
 | Force Relay | When off, automatically select a connection path with P2P and TURN relay fallback; when on, use relay connections only |
 | Save remote screen previews | On by default. When disabled, the thumbnail area shows the remote device’s platform and existing previews are cleared; connection records and passwords are preserved |
 | Sound on controller only | Off by default. Enable and save on the host. Muting starts with the first listener and ends when the last listener stops or disconnects. Windows mutes active playback devices, including devices connected while listening, and leaves standard VB-CABLE available. CrossDesk keeps outputs muted when the default changes and mutes them again if you unmute them in Windows. To play sound on the host as well, turn this option off and save. Linux mutes the default output. Apps routed to other Linux outputs can still play locally. macOS requires version 14.2 or later and permission to record system audio. |
 | Capture all audio outputs | Available on supported Windows hosts. Off by default, so only the default playback device is shared. Enable to include other outputs, including virtual audio devices. This setting does not change which devices are muted locally. |
 | Privacy screen on connect | Off by default. Enable it to turn on the privacy screen when a controller connects. The controller can also toggle it from the session toolbar. |
-| Privacy screen mode | Windows x64 and macOS default to **Privacy notice** and also offer **Black screen**. On a Windows x86 host, only **Turn off physical displays** is selectable. The other two modes appear dimmed. Select **Turn off physical displays** and save to use it the next time privacy starts. Windows uses the CrossDesk virtual display driver and macOS 14 or later uses a virtual display. Ending privacy or disconnecting restores the displays. Linux X11 always uses **Black screen** and has no mode selector. Wayland sessions currently do not support privacy screens. |
+| Privacy screen mode | Windows x64 and macOS default to **Privacy notice** and also offer **Black screen**. On macOS 13, **Turn off physical displays** is disabled. If a saved configuration requests it, CrossDesk uses **Black screen** and leaves the physical displays on. On a Windows x86 host, only **Turn off physical displays** is selectable. The other two modes appear dimmed. Select **Turn off physical displays** and save to use it the next time privacy starts. Windows uses the CrossDesk virtual display driver and macOS 14 or later uses a virtual display. Ending privacy or disconnecting without locking restores the original display layout. On Windows, **Turn off physical displays** also works when a signed-in user locks the computer. With automatic privacy enabled, reconnecting to the lock screen isolates physical displays before waking the virtual display. When the last controller locks and disconnects on a Modern Standby system, CrossDesk keeps physical displays isolated until local input, session unlock, or a controller reconnects. On traditional sleep systems, CrossDesk waits for Windows to confirm the lock and display sleep before restoring the original layout. If locking fails, the wait times out, or the sleep request is canceled, the layout is restored and the displays may light up. Linux X11 always uses **Black screen** and has no mode selector. Wayland sessions currently do not support privacy screens. |
 | Allow privacy screen unlock while controlled | Lets someone at the computer exit the privacy screen with the local keyboard shortcut. Applies to every privacy screen mode. |
 | Lock screen on disconnect | Off by default. When enabled, CrossDesk requests a desktop lock after the last controller disconnects, on desktops that support locking. When disabled, desktop, Android, iOS, and HarmonyOS controllers can choose **Lock and disconnect**. In view-only mode, when the host lacks lock support, or while other controllers are connected, closing the desktop session window disconnects without requesting a lock and keeps the saved choice. |
 | Network proxy | In Network settings, select **Use fixed system proxy** or **Manual setup**. For manual setup, enter an HTTP or SOCKS5 endpoint and any required credentials separately. **Test proxy** checks the current settings against the ID signaling service. **Save** applies them to incoming and outgoing ID sessions on this computer. Saving **No proxy** clears saved manual proxy settings. |
@@ -371,12 +384,12 @@ Quit the client, edit the `[Settings]` section in its cache directory's `config.
 
 ```ini
 [Settings]
-direct_start_bitrate_bps = 2500000
-relay_start_bitrate_bps = 1500000
+direct_start_bitrate_bps = 300000
+relay_start_bitrate_bps = 300000
 disable_receiver_padding_probing = true
 ```
 
-Both values are in bps and set the local native media sender's initial congestion-control estimate for P2P / direct IP and TURN relay paths, respectively. Desktop defaults are 2.5 Mbps and 1.5 Mbps; the accepted range is 300000–20000000. Missing or invalid values use the corresponding default, which is written to the file on startup. If an entered value is invalid, a dismissible notice at the bottom of the main window lists the affected setting and its default. You can still connect to a device while the notice is visible. Network feedback continues to adjust bandwidth, and DeskHub bandwidth budgets still apply. To change the stream you watch remotely, edit the host that sends the video. Browser connections use separate bandwidth control and are unaffected.
+Both values are in bps and set the local native media sender's initial congestion-control estimate for P2P / direct IP and TURN relay paths, respectively. Both default to 300 kbps and accept 300000–20000000 bps. Upgrades preserve valid values already in the file. Missing or invalid values use the corresponding default, which is written to the file on startup. If an entered value is invalid, a dismissible notice at the bottom of the main window lists the affected setting and its default. You can still connect to a device while the notice is visible. Network feedback continues to adjust bandwidth, and DeskHub bandwidth budgets still apply. To change the stream you watch remotely, edit the host that sends the video. Browser connections use separate bandwidth control and are unaffected.
 
 The file is in `~/.cache/CrossDesk/` on macOS / Linux (`CrossDesk/` under `XDG_CACHE_HOME` when set), and `%LOCALAPPDATA%\CrossDesk\cache\` for installed Windows Release builds. Windows Debug builds use `cache/` under the working directory; portable builds use `data/` beside the executable.
 
@@ -448,11 +461,14 @@ In **View only**, you can follow the pointer on the selected display when the re
 | Click a small target precisely | Show the **Virtual mouse**. In relative mode, slide a finger across the video to aim the arrow, then press the virtual left button. |
 | Middle-click, drag, or scroll | Tap the virtual mouse wheel to middle-click. To drag with the middle button, hold the wheel still for about 350 ms, then slide your finger. Lift to release. Swipe up or down without pausing to scroll. |
 | Move the desktop under a fixed pointer | Turn on **Pin pointer** in the floating menu or **Pin the virtual mouse pointer** in **Session settings → Mouse control**. Tap **Virtual mouse** to show the panel. Hiding or showing it preserves the current pan and zoom. The desktop opens centered. Rotating into landscape at 1× or pinching back to 1× in landscape centers it again. The buttons sit toward the lower right with space beneath them, and the arrow sits just above the panel near its left edge. Drag the desktop with one finger to bring a target under the arrow, then use the buttons or wheel. All four corners are reachable at the original size and when zoomed in. |
-| Reposition the mouse buttons | With **Pin the virtual mouse pointer** turned off, drag the top edge of the button panel to move it. The panel starts in the lower-right corner. |
+| Keep the mouse buttons near the pointer | Tap **Follow pointer** next to **Pin pointer** in the floating menu, or turn on **Virtual mouse buttons follow the pointer** under **Session settings → Mouse control**. Drag the top edge of the virtual mouse panel. The pointer stays just above the panel near its left edge. When the panel reaches the screen edge or keyboard, keep dragging to pan the desktop and reach all four corners at any zoom level. Turning on either pointer mode turns the other off. |
+| Reposition the mouse buttons | Turn off both **Pin pointer** and **Follow pointer**, then drag the top edge of the panel. The panel starts in the lower-right corner and returns to its previous position when you turn off **Follow pointer**. |
 | Reverse vertical scrolling | Turn on **Reverse scroll direction** in the floating menu or under **Session settings → Mouse control**. This reverses vertical scrolling with a mouse, trackpad, virtual wheel or two fingers in mouse mode. Horizontal scrolling and native touch gestures stay the same. |
 | Pinch to zoom inside a remote app | Turn on **Native touch**. The remote app receives the touch contacts and handles the gesture. Outside game mode, turn it off to return to mouse gestures. |
+| Use the virtual mouse in a game | Tap **Virtual mouse** in the floating menu. Drag the top strip to move the pointer and panel together. Swipe open space to turn as usual. Tap **Hide mouse** to hide the panel. Game mode starts with the panel hidden and remembers its visibility separately. |
 | Select a point on a map in game mode | On a host that supports touch input, open **Game mode** and tap a waypoint outside the controls. You can tap while holding the stick and swipe open space to turn. Also turn on **Native touch** to drag or pinch the map. |
-| Play with a stick and action buttons | Open **Game mode**. The stick defaults to WASD. In the floating menu, tap **Edit game controls** to move, resize or rebind controls. Tap **+** to add action buttons. There is no fixed button limit per profile. You can drag controls to the top edge and tap the up and down arrows to move the toolbar between the top and bottom. Use **Layout profiles** to keep multiple layouts. Tap the checkmark to resume play. |
+| Choose a game layout | **Game mode** starts with **Blank layout** and no on-screen controls. In the floating menu, tap **Edit game controls**, then tap the layout name to switch to **WASD** for a stick and four action buttons. Game mode remembers the last layout you used. |
+| Add or remove game controls | In **Edit game controls**, tap **+** to add a directional stick, keyboard key or mouse button. Each layout supports one stick and any number of action buttons. Tap the stick or a button to select it. Drag to move it, pinch to resize it or tap again to rebind or delete it. Tap the up and down arrows to move the toolbar and the checkmark to resume play. |
 | Turn continuously with an external mouse on Android | If the host supports relative mouse input, open **Game mode** and move the mouse over the remote picture. Press **Ctrl+Alt+Enter** to toggle capture. You can also use the Back gesture to release the mouse and click the picture to capture it again. |
 
 In either mouse mode, tap to left-click, tap twice to double-click, and slide one finger to move the pointer. To drag a file, hold one finger on it, move it, then lift to drop. Tap with two fingers or use the virtual right button to right-click. A two-finger tap targets the current pointer in relative mode and the midpoint between your fingers in absolute mode. Slide two fingers together to scroll horizontally or vertically, or pinch to zoom the local view. Drag three fingers to pan a zoomed view or reveal an area covered by the keyboard at 1×.
@@ -462,6 +478,10 @@ On Android, iOS, iPadOS, and HarmonyOS phones and tablets, open **File transfers
 - Choose **Send file** to select one or more local files and send them to the computer in order.
 - Choose **Remote files** to browse the computer’s home folder or drives. Open a folder, select up to 256 files, and tap **Download**. Save each completed file from the transfer list. On Android, save before disconnecting. On iOS and iPadOS, you can also share files from `Documents/Received`.
 - View-only mode prevents browsing and starting transfers. If remote browsing is unavailable, open **Controlled** in the computer’s CrossDesk window, select your phone or tablet, and choose **Send file**.
+
+**Customize an external keyboard**
+
+On Android, iOS, iPadOS, and HarmonyOS, open **Key mapping** in the floating menu. Choose a layout or change individual modifiers, then tap **Save**. Mobile devices use the original keys by default. Changes apply only to external keyboards. The on-screen keyboard, shortcut bar and touch game controls keep their own settings.
 
 **Copy text between a phone or tablet and a computer**
 
@@ -476,7 +496,7 @@ Sync replaces the clipboard on the other device. Turn it off before copying sens
 
 **Manual transfer** is also available on HarmonyOS phones and tablets. Open **Clipboard** in the floating menu, type text or tap **Paste from this device**, then tap **Send text**. Focus the destination and tap **Paste to remote**. Tap **Copy to this device** to put received text on your local clipboard.
 
-On iOS, Android and HarmonyOS phones and tablets, open **Settings → Session settings**, select a recent device, and turn on **Use device-specific settings** to start it with a copy of your global defaults. Changes to input and video settings then apply to that device. Turning the switch off clears its custom settings and restores the global defaults. In-session changes to video quality, frame rate and adaptation preference are saved after the host confirms them.
+On iOS, Android and HarmonyOS phones and tablets, open **Settings → Session settings**, select a recent device, and turn on **Use device-specific settings** to start it with a copy of your global defaults. Changes to input and video settings then apply to that device. Turning the switch off clears its custom settings and restores the global defaults. In-session changes to video quality and frame rate are saved after the host confirms them.
 
 **Settings → Enter Picture in Picture when switching apps** is on by default for all remote devices. Turn it off to hide the remote screen when you leave CrossDesk.
 
@@ -497,7 +517,7 @@ When the iPad session window fills the screen, video and touch input extend to t
 
 On iPad, the remote screen ignores finger touches while you write with Apple Pencil and for about 0.3 seconds after you lift the tip. A palm that stays on the screen won't trigger a click. On Windows hosts with native pen support, double-tapping the side of the pencil sends `Ctrl+Z` to undo by default. Under **Settings → Apple Pencil → Double-tap**, you can choose redo, switch between brush and eraser (`E`), or select **No action**. To assign another key combination, create a Windows shortcut in **Manage shortcuts**, then select it under **Double-tap**.
 
-When using an external keyboard to control Windows or Linux, turn on **Swap Ctrl and Cmd** in the floating menu. `Command+C` then sends `Ctrl+C`, and `Control` sends `Win` or `Super`. The option is off by default and leaves the on-screen keyboard and saved shortcuts unchanged.
+On iPad, choose **Key mapping → Familiar shortcuts** when using an external keyboard to control Windows or Linux. Command+C then sends Ctrl+C, and Control sends Win or Super.
 
 In iOS mouse mode, pinch to zoom and drag with three fingers to pan while zoomed in. Two-finger swipes scroll the remote app. After the first video frame, switching apps can open Picture in Picture when the device and system settings allow it. Tap the PiP window to return to the session. The app follows the system or per-app language; see the [language guide](../localization/README.md).
 
@@ -506,6 +526,8 @@ In iOS mouse mode, pinch to zoom and drag with three fingers to pan while zoomed
 ## Native Android controller
 
 The Android client supports Android 8.0+ arm64 phones and tablets. Install the signed APK from the [website](https://www.crossdesk.cn/) or [GitHub Releases](https://github.com/kunkundi/crossdesk/releases). See the [Android build guide](../apps/android/README.md) (Chinese) to build it yourself.
+
+To update, go to **Settings → About CrossDesk → Check for updates**. If a new version is available, tap **Download and install update** and confirm in the Android installer. On first use, you may need to allow CrossDesk to install unknown apps in Android settings, then return and try again.
 
 1. Run CrossDesk on the computer. Enter its device ID on the phone, connect, and enter its password.
 2. Choose relative mouse (trackpad) or absolute positioning in Settings. Tap with two fingers to right-click, two fingers to scroll, and pinch to zoom. External keyboards and mice are supported.

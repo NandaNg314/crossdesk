@@ -14,6 +14,7 @@ import { AnnouncementInbox, AnnouncementItem, AnnouncementRequest, AnnouncementR
 import { VideoSettings, VideoValues, NetworkStatistics, NetworkReport, RecentPresence, PresenceMessage, asciiKey } from './ControllerModels';
 
 interface Command {
+  swap?: boolean;
   windowsUnlock?: boolean; target?: string; blank?: boolean;
   fileId?: number;
   viewOnly?: boolean;
@@ -43,7 +44,7 @@ interface NativeEvent {
   sending?: boolean; path?: string; ok?: boolean; request?: number | string; latest?: string;
 }
 export interface RemoteDisplay { name: string; left?: number; top?: number; right?: number; bottom?: number; }
-interface HostInfo { uses_wayland_pointer?: boolean; lock_on_disconnect?: boolean; other_controllers_connected?: boolean; supports_microphone?: boolean; host_name: string; platform: string; app_version: string; supports_video_settings: boolean; supports_high_frame_rate?: boolean; supports_text_input?: boolean; supports_native_touch?: boolean; supports_native_pen?: boolean; supports_relative_mouse?: boolean; displays: RemoteDisplay[]; display_resolutions?: ResolutionDisplay[]; }
+interface HostInfo { uses_wayland_pointer?: boolean; lock_on_disconnect?: boolean; other_controllers_connected?: boolean; supports_microphone?: boolean; host_name: string; platform: string; app_version: string; supports_video_settings: boolean; supports_high_frame_rate?: boolean; supports_text_input?: boolean; prefers_ime_keys?: boolean; supports_native_touch?: boolean; supports_native_pen?: boolean; supports_relative_mouse?: boolean; displays: RemoteDisplay[]; display_resolutions?: ResolutionDisplay[]; }
 interface SettingAck { quality: number; frame_rate: number; preference: number; request_id: number; accepted: boolean; }
 interface ServiceStatus { available: boolean; interactive_stage?: string; }
 interface VideoCodecStatus { encoder: string; capture_method?: string; }
@@ -70,6 +71,7 @@ export class MobileState {
   cursorBitmap?: CursorBitmap;
   hostCursor: HostCursor | undefined = undefined;
   supportsTextInput: boolean = false;
+  prefersImeKeys: boolean = false;
   supportsNativeTouch: boolean = false;
   supportsNativePen: boolean = false;
   supportsRelativeMouse: boolean = false;
@@ -103,15 +105,20 @@ export class MobileState {
   viewOnly: boolean = false;
   relative: boolean = true;
   virtualMouseVisible: boolean = true;
+  gameMouseVisible: boolean = false;
   fixedMousePointer: boolean = false;
+  mouseBarFollowsPointer: boolean = false;
   invertWheel: boolean = false;
+  swapMacCtrlCmd: boolean = false;
+  keyboardProfile: string = '';
+  mappedKeys: number[] = [];
+  mappedShortcuts: number[] = [];
   gameMode: boolean = false;
   nativeTouch: boolean = false;
   profileDevice: string = '';
   devicePreferencesEnabled: boolean = false;
   muted: boolean = false;
   previews: boolean = false;
-  videoPreference: number = 1;
   autoRotate: boolean = true;
   lockedLandscape: boolean = false;
   autoPictureInPicture: boolean = true;
@@ -143,7 +150,6 @@ export class MobileState {
   clipboardStatus: string = '';
   videoQuality: number = 1;
   videoRate: number = 30;
-  videoSelectedPreference: number = 1;
   videoSupported: boolean = false;
   highFrameRate: boolean = false;
   videoFeedback: string = '';
@@ -444,6 +450,7 @@ export class MobileController {
     this.resolutionScope = this.scope();
     this.state.deliveryStatus = '';
     this.state.connecting = true; this.state.ready = false; this.state.modal = 'connecting'; this.state.notice = '';
+    this.state.keyboardProfile = ''; this.state.mappedKeys = []; this.state.mappedShortcuts = [];
     this.state.muted = false; this.state.platform = ''; this.state.hostName = '';
     this.state.transfers = new MobileTransfers();
     this.state.remoteFiles = new RemoteFiles();
@@ -503,6 +510,7 @@ export class MobileController {
     this.state.cursorBitmap = undefined;
     this.state.hostCursor = undefined;
     this.state.supportsTextInput = false;
+    this.state.prefersImeKeys = false;
     this.state.supportsNativeTouch = false;
     this.state.supportsNativePen = false;
     this.state.supportsRelativeMouse = false;
@@ -574,7 +582,24 @@ export class MobileController {
     }
     this.send({ op: 'pointer', x: x, y: y, flag: flag, scroll: scroll });
   }
-  physicalKey(code: number, down: boolean): void { if (this.state.viewOnly || this.state.modal === 'privacyUnlock' || this.state.modal === 'windowsUnlock') return; this.send({ op: 'key', code: code, down: down }); }
+  mappingKey(device: boolean): string {
+    return 'keyboardMapping/' + this.state.platform + (device ? '/' + this.scope() + '/' + this.connectingId : '');
+  }
+  loadKeyboardMapping(): void {
+    const profile = this.store.text(this.mappingKey(true), this.store.text(this.mappingKey(false)));
+    if (profile === this.state.keyboardProfile) return;
+    this.release();
+    const request: Record<string, string> = { 'profile': profile };
+    const result = JSON.parse(bridge.mobileKeyboardMapping(JSON.stringify(request))) as Record<string, number[]>;
+    this.state.mappedKeys = result['typing'] ?? [];
+    this.state.mappedShortcuts = result['shortcuts'] ?? [];
+    this.state.keyboardProfile = profile;
+  }
+  physicalKey(code: number, down: boolean): void {
+    if (this.state.viewOnly || this.state.modal === 'privacyUnlock' || this.state.modal === 'windowsUnlock') return;
+    this.send({ op: 'key', code: code, down: down, text: this.state.gameMode ? '' : this.state.keyboardProfile,
+      swap: this.state.platform === 'macos' && this.state.swapMacCtrlCmd });
+  }
   key(code: number, down: boolean): void { if (this.state.viewOnly || this.state.modal === 'privacyUnlock' || this.state.modal === 'windowsUnlock') return; this.send({ op: 'virtualKey', code: code, down: down }); }
   chord(code: number, modifiers: number[] = []): void {
     if (this.state.viewOnly || !this.state.ready || !this.state.consent || this.state.modal === 'privacyUnlock' || this.state.modal === 'windowsUnlock') return;
@@ -592,14 +617,27 @@ export class MobileController {
     for (const c of text) { const code = asciiKey(c); this.chord(code & 255, code & 256 ? [16] : []); }
   }
   setFixedMousePointer(value: boolean): void {
+    this.setMouseBarMode(value, false);
+  }
+  setMouseBarFollowsPointer(value: boolean): void {
+    this.setMouseBarMode(false, value);
+  }
+  private setMouseBarMode(pinned: boolean, follows: boolean): void {
     this.release();
-    this.state.fixedMousePointer = value; this.saveSetting('fixedMousePointer', value);
+    this.state.fixedMousePointer = pinned;
+    this.state.mouseBarFollowsPointer = follows;
+    if (this.state.devicePreferencesEnabled)
+      this.store.setSessionPreferences(this.scope(), this.state.profileDevice, this.sessionPreferences());
+    else this.store.setMouseBarMode(pinned, follows);
   }
   setInvertWheel(value: boolean): void {
     this.state.invertWheel = value; this.saveSetting('invertWheel', value);
   }
   setVirtualMouseVisible(value: boolean): void {
     this.state.virtualMouseVisible = value; this.saveSetting('virtualMouseVisible', value);
+  }
+  setGameMouseVisible(value: boolean): void {
+    this.state.gameMouseVisible = value; this.saveSetting('gameMouseVisible', value);
   }
   setRelative(value: boolean): void { this.release(); this.state.relative = value; this.saveSetting('relative', value); }
   mute(): void { this.state.muted = !this.state.muted; this.platform.setMuted(this.state.muted); this.send({ op: 'mute', muted: this.state.muted }); }
@@ -619,26 +657,30 @@ export class MobileController {
       : this.store.flag('lockedLandscape', legacyLandscape && !this.store.has('autoRotate'));
     this.state.relative = custom?.relative ?? this.store.flag('relative', true);
     this.state.virtualMouseVisible = custom?.virtualMouseVisible ?? this.store.flag('virtualMouseVisible', true);
+    this.state.gameMouseVisible = custom ? (custom.gameMouseVisible ?? false) : this.store.flag('gameMouseVisible', false);
     this.state.fixedMousePointer = custom ? (custom.fixedMousePointer ?? false) : this.store.flag('fixedMousePointer', false);
+    this.state.mouseBarFollowsPointer = !this.state.fixedMousePointer &&
+      (custom ? (custom.mouseBarFollowsPointer ?? false) : this.store.flag('mouseBarFollowsPointer', false));
     this.state.invertWheel = custom ? (custom.invertWheel ?? false) : this.store.flag('invertWheel', false);
+    this.state.swapMacCtrlCmd = custom ? (custom.swapMacCtrlCmd ?? false) : this.store.flag('swapMacCtrlCmd', false);
     this.state.fixedPicture = custom?.fixedPicture ?? this.store.flag('fixedPicture');
     this.state.gameMode = custom?.gameMode ?? this.store.flag('gameMode');
     this.state.nativeTouch = custom?.nativeTouch ?? this.store.flag('nativeTouch');
-    this.state.videoPreference = custom?.videoPreference ?? this.store.number('videoPreference', 1);
     this.state.defaultQuality = custom?.defaultQuality ?? this.store.number('defaultVideoQuality', -1);
     this.state.defaultRate = custom?.defaultRate ?? this.store.number('defaultVideoRate', 30);
     let edge = 1920;
     try { const screen = display.getDefaultDisplaySync(); edge = Math.max(screen.width, screen.height); } catch {}
-    const settings = new VideoSettings(this.state.videoPreference, edge, this.state.defaultQuality, this.state.defaultRate);
+    const settings = new VideoSettings(edge, this.state.defaultQuality, this.state.defaultRate);
     this.state.recommendedQuality = settings.recommended;
     return settings;
   }
   private sessionPreferences(): SessionPreferences {
     const s = this.state;
-    return { relative: s.relative, virtualMouseVisible: s.virtualMouseVisible,
-      fixedMousePointer: s.fixedMousePointer, invertWheel: s.invertWheel,
+    return { relative: s.relative, virtualMouseVisible: s.virtualMouseVisible, gameMouseVisible: s.gameMouseVisible,
+      fixedMousePointer: s.fixedMousePointer, mouseBarFollowsPointer: s.mouseBarFollowsPointer, invertWheel: s.invertWheel,
+      swapMacCtrlCmd: s.swapMacCtrlCmd,
       fixedPicture: s.fixedPicture, autoRotate: s.autoRotate, lockedLandscape: s.lockedLandscape,
-      gameMode: s.gameMode, nativeTouch: s.nativeTouch, videoPreference: s.videoPreference,
+      gameMode: s.gameMode, nativeTouch: s.nativeTouch,
       defaultQuality: s.defaultQuality, defaultRate: s.defaultRate };
   }
   setDevicePreferencesEnabled(enabled: boolean): void {
@@ -658,9 +700,10 @@ export class MobileController {
   setDefaultRate(value: number): void { this.state.defaultRate = value; this.saveSetting('defaultVideoRate', value); }
   setFixedPicture(value: boolean): void { this.state.fixedPicture = value; this.saveSetting('fixedPicture', value); }
   updateVideo(field: number, value: number): void {
+    if (field !== 0 && field !== 1) return;
     const old = this.video.selection;
-    const next: VideoValues = { quality: field === 0 ? value : old.quality, frameRate: field === 1 ? value : old.frameRate, preference: field === 2 ? value : old.preference };
-    this.sendVideo(next, field === 0 ? VideoSettings.SAVE_QUALITY : field === 1 ? VideoSettings.SAVE_RATE : VideoSettings.SAVE_PREFERENCE);
+    const next: VideoValues = { quality: field === 0 ? value : old.quality, frameRate: field === 1 ? value : old.frameRate };
+    this.sendVideo(next, field === 0 ? VideoSettings.SAVE_QUALITY : VideoSettings.SAVE_RATE);
   }
   retryVideo(): void {
     if (this.video.failed) this.sendVideo(this.video.lastRequested, this.video.lastSaveFields);
@@ -668,7 +711,7 @@ export class MobileController {
   private sendVideo(next: VideoValues, fields: number): void {
     if (!this.state.ready || !this.state.consent) return;
     const id = this.video.begin(next, fields); if (id < 0) return;
-    this.send({ op: 'videoSettings', quality: next.quality, frameRate: next.frameRate, preference: next.preference, request: id });
+    this.send({ op: 'videoSettings', quality: next.quality, frameRate: next.frameRate, request: id });
     if (this.settingsTimeout >= 0) clearTimeout(this.settingsTimeout);
     this.settingsTimeout = setTimeout(() => { this.video.expire(id); this.syncVideo(); }, 5000); this.syncVideo();
   }
@@ -702,7 +745,6 @@ export class MobileController {
     this.state.resolutionFeedback = this.resolutions.feedback();
     if (!this.resolutions.pending && this.resolutionTimeout >= 0) { clearTimeout(this.resolutionTimeout); this.resolutionTimeout = -1; }
   }
-  setPreference(value: number): void { this.state.videoPreference = value; this.saveSetting('videoPreference', value); }
   setForceRelay(value: boolean): void {
     this.store.put('forceRelay', value);
     this.state.forceRelay = value;
@@ -876,7 +918,7 @@ export class MobileController {
   }
   private syncVideo(): void {
     this.state.videoQuality = this.video.selection.quality; this.state.videoRate = this.video.selection.frameRate;
-    this.state.videoSelectedPreference = this.video.selection.preference; this.state.videoSupported = this.video.supported;
+    this.state.videoSupported = this.video.supported;
     this.state.highFrameRate = this.video.highFrameRate;
     this.state.videoFeedback = this.video.feedback();
     this.state.showVideoSelection = this.video.pending || this.video.appliedRequestId >= 0;
@@ -1160,10 +1202,10 @@ export class MobileController {
     }
     if (message.type === 12 && message.video_settings) {
       const v = message.video_settings;
-      const fields = this.video.receive({ quality: v.quality, frameRate: v.frame_rate, preference: v.preference }, v.request_id, v.accepted === true);
+      if (!Number.isInteger(v.preference) || v.preference < 0 || v.preference > 2) return;
+      const fields = this.video.receive({ quality: v.quality, frameRate: v.frame_rate }, v.request_id, v.accepted === true);
       if ((fields & VideoSettings.SAVE_QUALITY) !== 0) this.setDefaultQuality(v.quality);
       if ((fields & VideoSettings.SAVE_RATE) !== 0) this.setDefaultRate(v.frame_rate);
-      if ((fields & VideoSettings.SAVE_PREFERENCE) !== 0) this.setPreference(v.preference);
       if (!this.video.pending && this.settingsTimeout >= 0) clearTimeout(this.settingsTimeout); this.syncVideo(); return;
     }
     if (message.type === 16 && message.display_resolution && message.display_resolutions) {
@@ -1181,11 +1223,13 @@ export class MobileController {
       const textInput = info.supports_text_input === true;
       if (this.state.supportsTextInput !== textInput) this.release();
       this.state.supportsTextInput = textInput;
+      this.state.prefersImeKeys = info.platform === 'windows' ||
+        (info.platform === 'macos' && info.prefers_ime_keys !== false);
       this.state.supportsNativeTouch = info.supports_native_touch === true;
       this.state.supportsNativePen = info.supports_native_pen === true;
       this.state.supportsRelativeMouse = info.supports_relative_mouse === true;
       this.waylandPointer = info.uses_wayland_pointer === true;
-      this.state.platform = info.platform; this.state.hostName = info.host_name;
+      this.state.platform = info.platform; this.loadKeyboardMapping(); this.state.hostName = info.host_name;
       this.state.displays = Array.isArray(info.displays) ? info.displays.slice(0, 8) : [];
       this.resolutions.host(info.display_resolutions === undefined ? [] : info.display_resolutions); this.syncResolutions();
       this.store.metadata(this.scope(), this.connectingId, info.host_name, info.platform);

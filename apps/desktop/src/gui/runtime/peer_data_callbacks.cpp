@@ -49,18 +49,14 @@ constexpr uint32_t kSecureDesktopInputLogIntervalMs = 2000;
 bool BuildAbsoluteMousePosition(const std::vector<DisplayInfo>& displays,
                                 int display_index, float normalized_x,
                                 float normalized_y, POINT& point) {
-  if (display_index < 0 || display_index >= static_cast<int>(displays.size())) {
+  if (display_index < 0 || display_index >= static_cast<int>(displays.size()) ||
+      !std::isfinite(normalized_x) || !std::isfinite(normalized_y))
     return false;
-  }
 
-  const DisplayInfo &display = displays[display_index];
-  if (display.width <= 0 || display.height <= 0 ||
-      !std::isfinite(normalized_x) || !std::isfinite(normalized_y)) {
-    return false;
-  }
-
-  point.x = MouseDisplayCoordinate(normalized_x, display.left, display.width);
-  point.y = MouseDisplayCoordinate(normalized_y, display.top, display.height);
+  const auto bounds = GetWindowsInputDisplayBounds(displays[display_index]);
+  if (!bounds) return false;
+  point.x = MouseDisplayCoordinate(normalized_x, bounds->left, bounds->right - bounds->left);
+  point.y = MouseDisplayCoordinate(normalized_y, bounds->top, bounds->bottom - bounds->top);
   return true;
 }
 
@@ -237,8 +233,7 @@ void PeerEventHandler::OnReceiveDataBuffer(
                        bound_peer, wire_id.data(), wire_id.size(),
                        static_cast<MiniRtcVideoQuality>(subscription->quality),
                        subscription->fps == 15 ? 15 : subscription->frame_rate,
-                       static_cast<MiniRtcVideoDegradationPreference>(
-                           subscription->EncoderPreference())) == 0;
+                       MiniRtcVideoDegradationPreferenceBalanced) == 0;
       if (accepted && (!previous || previous->max_bitrate_bps.value_or(0) !=
                                        subscription->max_bitrate_bps.value_or(0)))
         accepted = MiniRtcUpdateVideoBitrateLimit(
@@ -377,6 +372,8 @@ void PeerEventHandler::OnReceiveDataBuffer(
   }
 
   if (remote_action.type == ControlType::video_settings_status) {
+    // Never restore a legacy policy from a host acknowledgement.
+    remote_action.vs.preference = kAutomaticVideoPreference;
     if (auto props = runtime->FindRemoteSession(remote_id)) {
       if (source_id != props->control_data_label_) return;
       std::lock_guard lock(props->video_settings_mutex_);
@@ -420,6 +417,8 @@ void PeerEventHandler::OnReceiveDataBuffer(
          source_id != kWebControlStream) ||
         !runtime->IsAuthorizedController(remote_id))
       return;
+    // Older Web clients match all request fields against the acknowledgement.
+    // Echo their preference unchanged while always using automatic adaptation.
     const auto& settings = remote_action.vs;
     const auto preview = runtime->preview_subscriptions_.Get(remote_id);
     bool accepted =
@@ -624,6 +623,8 @@ void PeerEventHandler::OnReceiveDataBuffer(
           layout_mode = KeyboardLayoutMode::PhysicalWithText;
           if (platform == HostPlatform::Linux) layout_mode = KeyboardLayoutMode::Text;
 #if defined(__linux__) && !defined(__OHOS__)
+          // Sending '?' as text bypasses the Windows IME. Forward Shift+/
+          // so the host can choose between full-width and ASCII punctuation.
           if (platform == HostPlatform::Windows) layout_mode = KeyboardLayoutMode::Ime;
 #endif
         }
@@ -632,16 +633,21 @@ void PeerEventHandler::OnReceiveDataBuffer(
           // Older Macs can advertise text while an IME is already active.
           // Keep ordinary typing keys available to that IME until the host
           // explicitly identifies a plain keyboard layout.
-          if (remote_action.prefers_ime_keys.value_or(remote_action.i.supports_text_input))
+          if (remote_action.prefers_ime_keys.value_or(false))
             layout_mode = KeyboardLayoutMode::Ime;
           else if (remote_action.i.supports_text_input)
-            layout_mode = KeyboardLayoutMode::Text;
+            layout_mode = remote_action.prefers_ime_keys.has_value()
+                              ? KeyboardLayoutMode::Text
+                              : KeyboardLayoutMode::ImeFallback;
         }
 #endif
         props->supports_text_input_ = remote_action.i.supports_text_input;
         props->keyboard_layout_mode_ = layout_mode;
         props->microphone_supported_ = remote_action.i.supports_microphone;
-        props->remote_platform_ = remote_action.i.platform;
+        if (props->remote_platform_ != platform) {
+          props->remote_platform_ = platform;
+          props->LoadKeyboardMapping(*runtime->config_center_);
+        }
         props->recent_platform_ = remote_action.i.platform;
         props->remote_app_version_ = IsValidAppVersion(remote_action.i.app_version)
                                         ? remote_action.i.app_version : "";
@@ -869,11 +875,10 @@ InputOutcome GuiRuntime::InjectRemoteMouse(const std::string& remote_id,
   if (locked) {
     const auto displays = devices_.display_info_list();
     if (display < 0 || display >= static_cast<int>(displays.size())) return InputOutcome::failed;
-    const auto& target = displays[display];
-    if (anchor.x >= target.left && anchor.x < target.right &&
-        anchor.y >= target.top && anchor.y < target.bottom) {
+    const auto target = GetWindowsInputDisplayBounds(displays[display]);
+    if (target && PtInRect(&*target, anchor)) {
       if (!std::isfinite(mouse.x) || !std::isfinite(mouse.y)) return InputOutcome::failed;
-      mouse = locked_mouse_motion_[remote_id].Translate(mouse, locked, target);
+      mouse = locked_mouse_motion_[remote_id].Translate(mouse, locked, *target);
       translated = true;
     }
   }
@@ -884,7 +889,7 @@ InputOutcome GuiRuntime::InjectRemoteMouse(const std::string& remote_id,
       return BuildAbsoluteMousePosition(devices_.display_info_list(), display,
                                         mouse.x, mouse.y, target);
     };
-    // A first click may activate a background VM. Avoid hit testing and
+    // A first click may activate a higher-integrity window. Avoid hit testing and
     // copying the display list on the ordinary mouse-move path.
     const bool has_target = mouse.flag != MouseFlag::move &&
                             (mouse.relative ? GetPhysicalCursorPos(&target) != FALSE
@@ -895,6 +900,7 @@ InputOutcome GuiRuntime::InjectRemoteMouse(const std::string& remote_id,
         [&] {
           return ShouldTryUserDesktopInput(windows_consent_ui_.load(),
                                            local_service_available_.load(),
+                                           WindowsInputKind::mouse,
                                            has_target ? &target : nullptr);
         },
         [&] {

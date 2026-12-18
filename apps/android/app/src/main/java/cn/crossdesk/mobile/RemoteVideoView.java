@@ -57,6 +57,8 @@ final class RemoteVideoView extends FrameLayout implements SurfaceHolder.Callbac
         boolean supportsRelativeMouse();
         default RemoteMouseInput.WheelBackend wheelBackend() { return RemoteMouseInput.WheelBackend.DEFAULT; }
         void pointer(float x, float y, int flag, int wheel);
+        default void releaseCompatibilityClick(float x, float y) { pointer(x, y, 2, 0); }
+        default void pointerRelative(int flag, float dx, float dy, int wheel) {}
         void surface(Surface surface);
         void touch(float[] points);
         // dev 分支的查看模式由真实会话提供；测试替身未实现时按可控制处理。
@@ -217,7 +219,9 @@ final class RemoteVideoView extends FrameLayout implements SurfaceHolder.Callbac
             @Override public void pen(float[] point) { session.touch(point, true); }
             @Override public boolean supportsRelativeMouse() { return session.supportsRelativeMouse(); }
             @Override public RemoteMouseInput.WheelBackend wheelBackend() { return session.wheelBackend(); }
-            @Override public void pointer(float x, float y, int flag, int wheel) { session.pointer(x, y, flag, wheel); }
+            @Override public void pointer(float x, float y, int flag, int wheel) { session.pointer(x, y, flag, wheel, false); }
+            @Override public void releaseCompatibilityClick(float x, float y) { session.pointer(x, y, 2, 0, true); }
+            @Override public void pointerRelative(int flag, float dx, float dy, int wheel) { session.pointerRelative(flag, dx, dy, wheel); }
             @Override public void surface(Surface surface) { session.surface(surface); }
             @Override public void touch(float[] points) { session.touch(points, false); }
             @Override public boolean isViewOnly() { return session.isViewOnly(); }
@@ -506,7 +510,7 @@ final class RemoteVideoView extends FrameLayout implements SurfaceHolder.Callbac
         cursor.invalidate();
     }
 
-    private void sendMouse(float x, float y, int flag, int wheel) {
+    private void sendMouse(float x, float y, int flag, int wheel, boolean clickRelease) {
         if (isViewOnly()) return;
         this.x = x;
         this.y = y;
@@ -517,7 +521,8 @@ final class RemoteVideoView extends FrameLayout implements SurfaceHolder.Callbac
         if (flag >= 1 && flag <= 6) {
             pulseCursor();
         }
-        session.pointer(x, y, flag, wheel);
+        if (clickRelease && flag == 2) session.releaseCompatibilityClick(x, y);
+        else session.pointer(x, y, flag, wheel);
         cursor.invalidate();
     }
 
@@ -939,13 +944,13 @@ final class RemoteVideoView extends FrameLayout implements SurfaceHolder.Callbac
         if (diff == 0) return;
         hardwareButtonState = masked;
         if ((diff & MotionEvent.BUTTON_PRIMARY) != 0) {
-            sendMouse(x, y, (masked & MotionEvent.BUTTON_PRIMARY) != 0 ? 1 : 2, 0);
+            sendMouse(x, y, (masked & MotionEvent.BUTTON_PRIMARY) != 0 ? 1 : 2, 0, false);
         }
         if ((diff & MotionEvent.BUTTON_SECONDARY) != 0) {
-            sendMouse(x, y, (masked & MotionEvent.BUTTON_SECONDARY) != 0 ? 3 : 4, 0);
+            sendMouse(x, y, (masked & MotionEvent.BUTTON_SECONDARY) != 0 ? 3 : 4, 0, false);
         }
         if ((diff & MotionEvent.BUTTON_TERTIARY) != 0) {
-            sendMouse(x, y, (masked & MotionEvent.BUTTON_TERTIARY) != 0 ? 5 : 6, 0);
+            sendMouse(x, y, (masked & MotionEvent.BUTTON_TERTIARY) != 0 ? 5 : 6, 0, false);
         }
         onPointerActivity();
         cursor.invalidate();

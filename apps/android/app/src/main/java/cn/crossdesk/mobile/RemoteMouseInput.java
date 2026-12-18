@@ -14,10 +14,9 @@ final class RemoteMouseInput {
     static final int BUTTON_RIGHT = 1;
     static final int BUTTON_MIDDLE = 2;
 
-    interface Sender { void send(float x, float y, int flag, int wheel); }
+    interface Sender { void send(float x, float y, int flag, int wheel, boolean clickRelease); }
     interface RelativeMotion { void move(float dx, float dy, long dtMs); }
     interface DirectPixelMotion { void movePixels(float dxPx, float dyPx, long dtMs); }
-
     RelativeMotion relativeMotion;
     DirectPixelMotion directPixelMotion;
     Runnable buttonStateChanged;
@@ -81,11 +80,15 @@ final class RemoteMouseInput {
         hoverMiddleDevices.clear();
         sendChanges(previous);
     }
-    private void sendChanges(int previous) {
+    private void sendChanges(int previous) { sendChanges(previous, false); }
+    private void sendChanges(int previous, boolean clickRelease) {
         int current = buttons();
         for (int i = 0; i < 3; i++) {
             int bit = 1 << i;
-            if (((previous ^ current) & bit) != 0) send(2 * i + ((current & bit) != 0 ? 1 : 2), 0);
+            if (((previous ^ current) & bit) != 0) {
+                int flag = 2 * i + ((current & bit) != 0 ? 1 : 2);
+                sender.send(x, y, flag, 0, clickRelease && flag == 2);
+            }
         }
     }
     void hardwareButtons(int mask) {
@@ -118,7 +121,6 @@ final class RemoteMouseInput {
             move(x + dx / viewportWidth, y + dy / viewportHeight);
         }
     }
-
     /** Finger-locked drag when holding Left/Right plate directly on VirtualMouseBar. */
     void virtualMouseDrag(float dx, float dy) {
         virtualMouseDrag(dx, dy, (long) PointerBallistics.FALLBACK_DT_MS);
@@ -148,19 +150,20 @@ final class RemoteMouseInput {
         }
     }
 
-    void gestureLeft(boolean down) {
+    void gestureLeft(boolean down) { gestureLeft(down, false); }
+    void gestureLeft(boolean down, boolean clickRelease) {
         if (down && hasVirtualButton()) return;
         if (gestureLeft == down) return;
         int previous = buttons();
         gestureLeft = down;
-        sendChanges(previous);
+        sendChanges(previous, clickRelease);
         notifyButtonStateChanged();
     }
 
     void click(int down, int up) {
         if (hasVirtualButton() || (buttons() & (1 << ((down - 1) / 2))) != 0) return;
         send(down, 0);
-        send(up, 0);
+        sender.send(x, y, up, 0, up == 2);
     }
     void virtualButton(boolean left, boolean down) {
         virtualButton(left ? BUTTON_LEFT : BUTTON_RIGHT, down);
@@ -237,10 +240,9 @@ final class RemoteMouseInput {
         for (Runnable listener : cancelListeners) listener.run();
         notifyButtonStateChanged();
     }
-
     private void notifyButtonStateChanged() {
         if (buttonStateChanged != null) buttonStateChanged.run();
     }
 
-    private void send(int flag, int wheel) { sender.send(x, y, flag, wheel); }
+    private void send(int flag, int wheel) { sender.send(x, y, flag, wheel, false); }
 }

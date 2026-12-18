@@ -8,6 +8,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
+import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
@@ -66,7 +67,12 @@ final class SessionControls extends FrameLayout {
         default void releasePhysicalKeys() { }
         default void toggleMicrophone() { }
         default void togglePrivacy() { }
+        default void keyboardMapping() { }
+        default boolean preImeKey(KeyEvent event) { return false; }
     }
+
+    static final String SWAP_MAC_CTRL_CMD_KEY = "swapMacCtrlCmd";
+    private boolean macHost;
 
     private final MobileUi ui;
     private final FloatingKeymapStore keymapStore;
@@ -706,8 +712,20 @@ final class SessionControls extends FrameLayout {
 
     void setHostPlatform(String platform) {
         hostPlatform = platform == null ? "" : platform;
+        macHost = "macos".equals(hostPlatform);
         keyboard.setPlatform(hostPlatform);
         drawer.setPlatform(hostPlatform);
+    }
+
+    boolean swapMacCtrlCmd() {
+        return macHost && !gameActive && settingsPrefs != null
+                && settingsPrefs.getBoolean(SWAP_MAC_CTRL_CMD_KEY, false);
+    }
+
+    @Override public boolean dispatchKeyEventPreIme(KeyEvent event) {
+        // A local IME may consume a hardware key before Activity.dispatchKeyEvent.
+        return (keyboard.editor.isFocused() && actions.preImeKey(event))
+                || super.dispatchKeyEventPreIme(event);
     }
 
     void attachMouseBar(FrameLayout safeArea, int controlsIndex, VirtualMouseBar bar) {
