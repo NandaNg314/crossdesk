@@ -8,6 +8,7 @@
 #include <remote_action.h>
 #include <app_version.h>
 #include <stream_names.h>
+#include <video_frame_rates.h>
 #include <web_clipboard_protocol.h>
 #include <display_stream_id.h>
 #include <nlohmann/json.hpp>
@@ -794,7 +795,7 @@ extern "C" JNIEXPORT jboolean JNICALL JNI_METHOD(nVideoSettings)(
   auto* s = From(handle);
   if (!s || !s->controller || s->stopping || request_id < 0 || request_id > UINT32_MAX) return false;
   const auto data = android_controller::VideoSettingsMessage(
-      quality, rate, preference, static_cast<uint32_t>(request_id), 0);
+      quality, rate, crossdesk::kAutomaticVideoPreference, static_cast<uint32_t>(request_id), 0);
   if (data.empty()) return false;
   return MiniRtcSendReliableDataFrame(s->controller, data.data(), data.size(), kControlStream) == 0;
 }

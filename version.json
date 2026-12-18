@@ -1,23 +1,27 @@
 {
-  "version": "1.7.11-2",
-  "releaseDate": "2026-12-15",
-  "patch": "1. 正式集成原生 AMD AMF D3D11 零拷贝硬编（AV1 / H.265 / H.264）并修复 Windows AV1 硬件加速被强制关闭退回 CPU SVT-AV1 软编的问题\n2. 桌面文字锐化与起步秒清：AMF AV1 启用屏幕内容调色板模式与低 QIndex，AMF H.265/NVENC 下探 MinQP，高画质取消 720p 冷启动缩屏，P2P 直连默认起步码率提至 8 Mbps，补齐 165/180/240 fps 阶梯\n3. Android 端接入 Surface.setFrameRate() 无缝高刷与会话最高刷新率请求（解除国产手机 LTPO 锁 60Hz），新增 180 fps 快捷档，完整保留全部个人定制与 v1.7.11-1 新特性",
+  "version": "1.7.13-1",
+  "releaseDate": "2026-12-18",
+  "patch": "1. 同步上游 v1.7.12 → v1.7.13-1 全量特性与修复：CapsLock/NumLock/ScrollLock 锁定键同步、Windows 输入按目标进程完整性路由、统一视频适应策略、延迟替换 crossdesk_unlock.dll、Android 应用内自动更新（已适配本项目 GitHub Releases 下载与 302 跳转校验）及 IME/重开修复\n2. 全面修复 Windows 开机/锁屏密码「输入正确仍显示错误」四大根因：修复 CredProtectW 二进制密文零字节截断、锁屏安全桌面启用硬件扫描码 + CapsLock 状态补偿输入、Android 远程输入框移除自动更正（完整保留中文拼音与标点透传）、解锁弹窗增加 Hello PIN/无密码微软账户指引并在手输密码时自动取消已保存草稿勾选\n3. 完整保留全部个人定制：AMD AMF D3D11 零拷贝硬编（AV1/HEVC/H.264）与屏幕内容调色板/低 QP 文字锐化、NVENC 低 MinQP、高画质取消 720p 冷启动缩屏、8 Mbps 直连起步码率、15–240 fps 阶梯及 Android Surface.setFrameRate() 无缝高刷与虚拟鼠标/手势返回/侧栏文件浏览",
   "downloads": {
     "windows-x64": {
-      "version": "1.7.11-2",
-      "filename": "crossdesk-win-x64-v1.7.11-2.exe",
-      "url": "https://github.com/NandaNg314/crossdesk/releases/download/v1.7.11-2/crossdesk-win-x64-v1.7.11-2.exe"
+      "version": "1.7.13-1",
+      "filename": "crossdesk-win-x64-v1.7.13-1.exe",
+      "url": "https://github.com/NandaNg314/crossdesk/releases/download/v1.7.13-1/crossdesk-win-x64-v1.7.13-1.exe",
+      "size": 22917184,
+      "sha256": "db03340a4bef0cb3a4f9e4f27bcc61db054343eca0ba501b35db6048949b9e3b"
     },
     "windows-x64-portable": {
-      "version": "1.7.11-2",
-      "filename": "crossdesk-win-x64-portable-v1.7.11-2.zip",
-      "url": "https://github.com/NandaNg314/crossdesk/releases/tag/v1.7.11-2"
+      "version": "1.7.13-1",
+      "filename": "crossdesk-win-x64-portable-v1.7.13-1.zip",
+      "url": "https://github.com/NandaNg314/crossdesk/releases/tag/v1.7.13-1"
     },
     "android-arm64": {
-      "version": "1.7.11-2",
-      "releaseDate": "2026-12-15",
-      "filename": "CrossDesk-Android-v1.7.11-2-release-signed.apk",
-      "url": "https://github.com/NandaNg314/crossdesk/releases/download/v1.7.11-2/CrossDesk-Android-v1.7.11-2-release-signed.apk"
+      "version": "1.7.13-1",
+      "releaseDate": "2026-12-18",
+      "filename": "CrossDesk-Android-v1.7.13-1-release-signed.apk",
+      "url": "https://github.com/NandaNg314/crossdesk/releases/download/v1.7.13-1/CrossDesk-Android-v1.7.13-1-release-signed.apk",
+      "size": 29081876,
+      "sha256": "15d7ff1bcafb4bb8977abffab5b309ce3e0b5167966da9a42f50422a0efd0d7b"
     }
   }
 }
