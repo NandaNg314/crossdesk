@@ -264,9 +264,11 @@ The task list shows transfer status and progress, with controls to cancel unfini
 
 After connecting, open **Video settings** (the sliders icon) to change quality (low, medium, or high) and target frame rate. Updated hosts automatically adjust video resolution and frame rate as network conditions and encoder load change. Hosts with high frame rate support offer **30 / 60 / 120 / 144 FPS**. Older hosts with live video settings offer 30 / 60 FPS. The visible frame rate depends on how often the content changes, both displays’ refresh rates, encoding and decoding performance, and network conditions.
 
+In regular desktop sessions, the host adapts resolution and frame rate to network conditions. It keeps the shorter edge of each display’s video at or above 540 pixels. Smaller sources keep their original size. Encoder and receiver limits still apply. The host aims for at least medium encoding quality regardless of the selected video preset. At the resolution limit, the host can still reduce the frame rate or increase compression. DeskHub previews follow their own size and bandwidth limits without either minimum.
+
 The desktop controller remembers the quality and target frame rate confirmed by each host. For example, choosing 120 FPS requests that rate again after a reconnect or controller restart. A host that supports only 30 / 60 FPS receives a request for at most 60 FPS.
 
-In Network status, Display FPS shows how many new frames the window presents each second. Hover over the label or its value to see the target FPS acknowledged by the host and the rate at which the controller receives decoded frames. An idle desktop may produce few or no new frames. Use continuously moving content to test high refresh rates. For example, if the target and decode rates are near 120 while display FPS stays near 60, check the controller’s display refresh rate and rendering path.
+In Network status, Frame rate shows how many decoded video frames the controller receives each second. Hover over the label or its value to see the target FPS acknowledged by the host. An idle desktop may produce few or no new frames. Use continuously moving content to test high frame rates.
 
 You can use the Back and Forward mouse buttons in remote apps across Windows, macOS, Linux (X11 and Wayland), and HarmonyOS PC. Both devices must support side buttons. The remote app determines what each button does. During DeskHub group control, only hosts that support side buttons receive these events.
 

@@ -11,6 +11,7 @@ import android.view.HapticFeedbackConstants;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.View.OnGenericMotionListener;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
 import android.view.animation.PathInterpolator;
@@ -236,10 +237,12 @@ final class SessionControls extends FrameLayout {
         edgeDock = ui.column();
         edgeDock.setGravity(Gravity.CENTER_HORIZONTAL);
         edgeDock.setElevation(ui.dp(9));
+        edgeDock.setOnGenericMotionListener(CONSUME_MOUSE_BUTTONS);
 
         dockCollapseBtn = new FrameLayout(context);
         dockCollapseBtn.setClickable(true);
         dockCollapseBtn.setFocusable(false);
+        dockCollapseBtn.setOnGenericMotionListener(CONSUME_MOUSE_BUTTONS);
         dockCollapseIcon = ui.icon("chevron_right", 0xFFD1D1D6);
         dockCollapseBtn.addView(dockCollapseIcon, new LayoutParams(ui.dp(14), ui.dp(14), Gravity.CENTER));
         attachDockDragAndTap(dockCollapseBtn, this::toggleDockCollapsed);
@@ -262,6 +265,7 @@ final class SessionControls extends FrameLayout {
         drawerScrim.setVisibility(GONE);
         drawerScrim.setAlpha(0f);
         drawerScrim.setOnClickListener(v -> closeDrawer());
+        drawerScrim.setOnGenericMotionListener(CONSUME_MOUSE_BUTTONS);
         addView(drawerScrim, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
         drawer = new SideControlDrawer(context, ui, keymapStore, settingsPrefs, actions, new SideControlDrawer.Host() {
@@ -283,6 +287,7 @@ final class SessionControls extends FrameLayout {
             }
         });
         drawer.setVisibility(GONE);
+        drawer.setOnGenericMotionListener(CONSUME_MOUSE_BUTTONS);
         addView(drawer, new LayoutParams(ui.dp(336), LayoutParams.MATCH_PARENT, Gravity.END));
     }
 
@@ -299,6 +304,7 @@ final class SessionControls extends FrameLayout {
         label.setAutoSizeTextTypeUniformWithConfiguration(7, 9, 1, TypedValue.COMPLEX_UNIT_SP);
         item.addView(label, new LinearLayout.LayoutParams(ui.dp(38), ui.dp(12)));
         item.setContentDescription(title);
+        item.setOnGenericMotionListener(CONSUME_MOUSE_BUTTONS);
         attachDockDragAndTap(item, action);
         return item;
     }
@@ -527,6 +533,7 @@ final class SessionControls extends FrameLayout {
         filePanelScrim = new View(getContext());
         filePanelScrim.setBackgroundColor(0x66000000);
         filePanelScrim.setOnClickListener(v -> closeFilePanel());
+        filePanelScrim.setOnGenericMotionListener(CONSUME_MOUSE_BUTTONS);
         addView(filePanelScrim, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
         filePanel = ui.column();
@@ -534,6 +541,7 @@ final class SessionControls extends FrameLayout {
         ui.card(filePanel, 18);
         filePanel.setElevation(ui.dp(12));
         filePanel.setClickable(true);
+        filePanel.setOnGenericMotionListener(CONSUME_MOUSE_BUTTONS);
 
         LinearLayout header = ui.row();
         if ("browser".equals(filePanelPage)) {
@@ -730,6 +738,7 @@ final class SessionControls extends FrameLayout {
 
     void attachMouseBar(FrameLayout safeArea, int controlsIndex, VirtualMouseBar bar) {
         mouseBar = bar;
+        bar.setOnGenericMotionListener(CONSUME_MOUSE_BUTTONS);
         boolean initialExpanded = settingsPrefs.getBoolean(PointerBallistics.KEY_VIRTUAL_MOUSE_EXPANDED, false);
         bar.setExpanded(initialExpanded);
         safeArea.addView(bar, controlsIndex, new FrameLayout.LayoutParams(
@@ -1078,4 +1087,11 @@ final class SessionControls extends FrameLayout {
     private static float bound(float value, float min, float max) {
         return Math.max(min, Math.min(value, Math.max(min, max)));
     }
+
+    // Android dispatches mouse button events separately from the DOWN/UP handled by local controls.
+    private static final OnGenericMotionListener CONSUME_MOUSE_BUTTONS = (v, event) -> {
+        int action = event.getActionMasked();
+        return (action == MotionEvent.ACTION_BUTTON_PRESS || action == MotionEvent.ACTION_BUTTON_RELEASE)
+                && RemoteVideoView.isMouse(event);
+    };
 }

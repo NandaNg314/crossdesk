@@ -59,8 +59,7 @@ HRESULT Serialize(CREDENTIAL_PROVIDER_USAGE_SCENARIO scenario,
     if (!CredProtectW(FALSE, password.text.data(), characters,
                       protected_password.bytes.data(), &length, nullptr))
       return HRESULT_FROM_WIN32(GetLastError());
-    secret = std::wstring_view(protected_password.bytes.data(),
-                               protected_password.bytes.size());
+    secret = std::wstring_view(protected_password.bytes.data(), protected_password.bytes.size());
   }
 
   ULONG package;

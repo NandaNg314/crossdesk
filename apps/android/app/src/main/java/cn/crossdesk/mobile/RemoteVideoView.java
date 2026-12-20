@@ -667,11 +667,13 @@ final class RemoteVideoView extends FrameLayout implements SurfaceHolder.Callbac
         onPointerActivity();
     }
 
+    static boolean isMouse(MotionEvent event) {
+        return event.getToolType(0) == MotionEvent.TOOL_TYPE_MOUSE ||
+            event.isFromSource(InputDevice.SOURCE_MOUSE);
+    }
+
     private boolean isHardwareMouse(MotionEvent event) {
-        if (event.getPointerCount() > 0 && event.getToolType(0) == MotionEvent.TOOL_TYPE_MOUSE) {
-            return true;
-        }
-        return (event.getSource() & InputDevice.SOURCE_MOUSE) == InputDevice.SOURCE_MOUSE;
+        return isMouse(event);
     }
 
     private boolean usesRelativeMotion(MotionEvent event) {
