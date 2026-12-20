@@ -673,7 +673,7 @@ final class NativeSession implements AutoCloseable {
             try{
                 ok=nVideoSettingsEx(handle,settings.quality,settings.frameRate,settings.preference,settings.maxBitrateBps,requestId);
             }catch(UnsatisfiedLinkError fallback){
-                ok=nVideoSettings(handle,settings.quality,settings.frameRate,settings.preference,requestId);
+                ok=nVideoSettings(handle,settings.quality,settings.frameRate,requestId);
             }
             if(!ok)ui(()->listener.data(settings.status(requestId,false)));
         });
@@ -991,7 +991,7 @@ final class NativeSession implements AutoCloseable {
     private static native void nControl(long handle, int type, int value);
     private static native boolean nDisconnectLock(long handle, long requestId);
     private static native boolean nDisplayResolution(long handle,int displayId,String displayKey,int width,int height,long requestId);
-    private static native boolean nVideoSettings(long handle,int quality,int frameRate,int preference,long requestId);
+    private static native boolean nVideoSettings(long handle,int quality,int frameRate,long requestId);
     private static native boolean nVideoSettingsEx(long handle,int quality,int frameRate,int preference,int maxBitrateBps,long requestId);
     private static native boolean nAnnouncementRequest(long handle,byte[] data);
     private static native boolean nPresenceRequest(long handle,byte[] data);
