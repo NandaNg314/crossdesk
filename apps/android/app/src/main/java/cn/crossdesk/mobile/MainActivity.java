@@ -2129,7 +2129,12 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     }
     private void updateVideoSettings(RemoteVideoSettings.Values value, int saveFields){
         if(!ready||session==null||!hasNetworkConsent())return;
-        long request=videoSettings.begin(value, saveFields);if(request<0)return;
+        long request=videoSettings.begin(value, saveFields);
+        if(request<0){
+            if(videoSettings.supported&&!videoSettings.highFrameRate&&value.frameRate>60)
+                toast(L10n.tr("对方设备不支持高帧率采集（最高 60 fps）"));
+            return;
+        }
         cancelVideoSettingsTimeout();if(controls!=null)controls.videoSettings(videoSettings);session.videoSettings(value,request);
         videoSettingsTimeout=()->{videoSettings.expire(request);if(controls!=null)controls.videoSettings(videoSettings);};mainHandler.postDelayed(videoSettingsTimeout,5000);
     }

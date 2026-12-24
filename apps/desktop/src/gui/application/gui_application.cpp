@@ -7691,9 +7691,12 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
     stream->set_video_quality_index(props->video_settings_.quality);
     stream->set_high_frame_rate_supported(props->high_frame_rate_supported_);
     constexpr std::array<int, 8> kFrameRates{30, 60, 90, 120, 144, 165, 180, 240};
+    const int fps_count = props->high_frame_rate_supported_
+                              ? static_cast<int>(kFrameRates.size())
+                              : 2;
     int fps_idx = 1;
     int best_fps_dist = 1000000;
-    for (int i = 0; i < static_cast<int>(kFrameRates.size()); ++i) {
+    for (int i = 0; i < fps_count; ++i) {
       if (props->video_settings_.frame_rate == kFrameRates[i]) {
         fps_idx = i;
         break;

@@ -456,21 +456,6 @@ Function InstallUnlockComponent
     ${EndIf}
 
     DetailPrint "crossdesk_unlock.dll (replace, Win32 $2)"
-    ; A mapped image can report ACCESS_DENIED on rename. Check for a real
-    ; sharing conflict without writing, truncating or changing permissions.
-    ${If} $2 = 5
-        System::Call 'kernel32::CreateFileW(w "${UNLOCK_DLL}", i 0x40000000, i 7, p 0, i 3, i 0x200000, p 0) p .r1 ?e'
-        Pop $2
-        ${If} $1 != -1
-            System::Call 'kernel32::CloseHandle(p r1)'
-            Goto cleanup
-        ${EndIf}
-    ${EndIf}
-    ${If} $2 != 32
-    ${AndIf} $2 != 33
-    ${AndIf} $2 != 1224
-        Goto cleanup
-    ${EndIf}
     ; Only defer an existing installation. Never register a file that setup
     ; could not replace. Preserve the current registration until restart.
     ReadRegStr $3 HKLM "${UNLOCK_COM}\InprocServer32" ""

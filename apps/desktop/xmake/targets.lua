@@ -917,6 +917,8 @@ function setup_targets()
             add_files("apps/desktop/src/platform/windows/unlock/*.cpp",
                 "apps/desktop/src/platform/windows/unlock/credential_provider.def")
             add_syslinks("Advapi32", "Wtsapi32", "Credui", "Crypt32", "Secur32", "Shlwapi", "Ole32", "Uuid")
+            add_files("apps/desktop/resources/windows/crossdesk_unlock.rc",
+                {defines = windows_resource_defines})
 
         target("crossdesk_service")
             set_kind("binary")

@@ -1,0 +1,4 @@
+#define CROSSDESK_FILE_DESCRIPTION "CrossDesk Credential Provider"
+#define CROSSDESK_ORIGINAL_FILENAME "crossdesk_unlock.dll"
+#define CROSSDESK_FILE_TYPE VFT_DLL
+#include "version_info.rcinc"

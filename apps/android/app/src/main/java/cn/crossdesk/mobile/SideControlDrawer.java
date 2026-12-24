@@ -782,6 +782,9 @@ final class SideControlDrawer extends LinearLayout {
     private void renderVideoSubPage() {
         if (videoFeedback != null) {
             String fb = settings.feedback();
+            if (fb.isEmpty() && settings.supported && !settings.highFrameRate) {
+                fb = L10n.tr("对方设备不支持高帧率采集（最高 60 fps）");
+            }
             videoFeedback.setText(fb);
             videoFeedback.setVisibility(fb.isEmpty() ? GONE : VISIBLE);
         }
@@ -1126,7 +1129,8 @@ final class SideControlDrawer extends LinearLayout {
             EditText input = new EditText(getContext());
             input.setInputType(InputType.TYPE_CLASS_NUMBER);
             boolean isFps = field == 1;
-            input.setHint(isFps ? "15 - 240" : "0 - 100 (0 = " + L10n.tr("自动") + ")");
+            int maxFps = settings.highFrameRate ? 240 : 60;
+            input.setHint(isFps ? ("15 - " + maxFps) : "0 - 100 (0 = " + L10n.tr("自动") + ")");
             int cur = isFps ? settings.selection.frameRate : settings.selection.maxBitrateBps / 1_000_000;
             input.setText(String.valueOf(cur));
             new AlertDialog.Builder(getContext())
@@ -1136,7 +1140,7 @@ final class SideControlDrawer extends LinearLayout {
                         try {
                             int v = Integer.parseInt(input.getText().toString().trim());
                             if (isFps) {
-                                if (v >= 15 && v <= 240) actions.videoSettings(1, v);
+                                if (v >= 15 && v <= maxFps) actions.videoSettings(1, v);
                             } else {
                                 if (v >= 0 && v <= 100) actions.videoSettings(3, v * 1_000_000);
                             }
@@ -1171,9 +1175,21 @@ final class SideControlDrawer extends LinearLayout {
                 }
                 customButton.setAlpha(settings.supported ? 1f : 0.45f);
             }
+            String[] activeLabels = (field == 1 && !settings.highFrameRate)
+                    ? new String[]{"30", "60"} : labels;
+            int[] activeValues = (field == 1 && !settings.highFrameRate)
+                    ? new int[]{30, 60} : values;
+            int selected = currentValue();
+            int sel = -1;
+            for (int i = 0; i < activeValues.length; i++) {
+                if (activeValues[i] == selected) {
+                    sel = i;
+                    break;
+                }
+            }
             container.removeAllViews();
-            container.addView(darkSegments(labels, selectionIndex(), settings.supported,
-                    idx -> actions.videoSettings(field, values[idx])));
+            container.addView(darkSegments(activeLabels, sel, settings.supported,
+                    idx -> actions.videoSettings(field, activeValues[idx])));
         }
     }
 }
