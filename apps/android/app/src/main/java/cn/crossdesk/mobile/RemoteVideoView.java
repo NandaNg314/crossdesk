@@ -572,7 +572,7 @@ final class RemoteVideoView extends FrameLayout implements SurfaceHolder.Callbac
         if (multiFinger) { viewport.finishGesture(); applyViewport(); }
         dragging = mouseStrokeActive = multiFinger = viewportPanActive = false;
         scroll.reset();
-        suppressPointerGesture = true;
+        suppressPointerGestureFlag = true;
     }
 
     private void cancelTimers() {
@@ -604,14 +604,14 @@ final class RemoteVideoView extends FrameLayout implements SurfaceHolder.Callbac
         float zonePx = SURFACE_EDGE_GLIDE_ZONE_DP * density;
         float vx = 0f, vy = 0f;
         if (px <= zonePx && (px - fingerDownX) < -minTravelPx * 0.35f) {
-            vx = -(0.22f + 0.78f * Math.pow(Math.max(0f, zonePx - Math.max(0f, px)) / zonePx, 2));
+            vx = (float) -(0.22f + 0.78f * Math.pow(Math.max(0f, zonePx - Math.max(0f, px)) / zonePx, 2));
         } else if (px >= w - zonePx && (px - fingerDownX) > minTravelPx * 0.35f) {
-            vx = 0.22f + 0.78f * Math.pow(Math.max(0f, Math.min(w, px) - (w - zonePx)) / zonePx, 2);
+            vx = (float) (0.22f + 0.78f * Math.pow(Math.max(0f, Math.min(w, px) - (w - zonePx)) / zonePx, 2));
         }
         if (py <= zonePx && (py - fingerDownY) < -minTravelPx * 0.35f) {
-            vy = -(0.22f + 0.78f * Math.pow(Math.max(0f, zonePx - Math.max(0f, py)) / zonePx, 2));
+            vy = (float) -(0.22f + 0.78f * Math.pow(Math.max(0f, zonePx - Math.max(0f, py)) / zonePx, 2));
         } else if (py >= h - zonePx && (py - fingerDownY) > minTravelPx * 0.35f) {
-            vy = 0.22f + 0.78f * Math.pow(Math.max(0f, Math.min(h, py) - (h - zonePx)) / zonePx, 2);
+            vy = (float) (0.22f + 0.78f * Math.pow(Math.max(0f, Math.min(h, py) - (h - zonePx)) / zonePx, 2));
         }
         if (vx == 0f && vy == 0f) { stopSurfaceEdgeGlide(); return; }
         surfaceEdgeGlideVx = vx;
@@ -623,8 +623,10 @@ final class RemoteVideoView extends FrameLayout implements SurfaceHolder.Callbac
         }
     }
 
+    private boolean suppressPointerGestureFlag;
+
     private boolean suppressPointerGesture() {
-        return suppressPointerGesture || mouseInput.hasVirtualButton() || touchRevision != mouseInput.revision();
+        return suppressPointerGestureFlag || mouseInput.hasVirtualButton() || touchRevision != mouseInput.revision();
     }
     private long touchRevision;
 
@@ -1830,8 +1832,8 @@ final class RemoteVideoView extends FrameLayout implements SurfaceHolder.Callbac
             if (mouseCaptureRequested && !gameMode) releaseMouse();
             setHardwarePointerDevice(NO_MOUSE);
             touchRevision = mouseInput.revision();
-            suppressPointerGesture = mouseInput.hasVirtualButton() || !hasWindowFocus();
-            if (replayedAccessibilityTap) suppressPointerGesture = false;
+            suppressPointerGestureFlag = mouseInput.hasVirtualButton() || !hasWindowFocus();
+            if (replayedAccessibilityTap) suppressPointerGestureFlag = false;
         }
         if (!gameMode && !replayedAccessibilityTap && e.getToolType(0) == MotionEvent.TOOL_TYPE_FINGER && handleNativeTouch(e)) {
             return true;
