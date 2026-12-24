@@ -1,27 +1,27 @@
 {
-  "version": "1.7.13-4",
+  "version": "1.7.13-5",
   "releaseDate": "2026-12-24",
-  "patch": "1. 全量同步上游 v1.7.13-4 正式版与最新 dev 特性：回归「帧率优先 / 画质优先 / 平衡」画面偏好设置、Windows 虚拟显示器升级 VDD 并支持自动匹配控制端主屏/窗口分辨率、远程开关机与局域网唤醒 (WoL)、立体声 Opus 音频与自适应抖动缓冲、弱网防黑屏与 ICE 断流自动恢复、边传文件边操控智能限速、点按远端输入框自动弹手机键盘、直接粘贴文件到远端应用、Android 悬浮菜单防鼠标穿透\n2. 完整保留全部个人定制：8 Mbps 直连起步码率、AMF AV1/HEVC 调色板与低 QP 锐化、NVENC 低 MinQP、高画质取消 720p 冷启动缩屏、15–240 fps 高帧率阶梯及桌面手动帧率/码率上限双调节、Android Surface.setFrameRate() 无缝高刷与 UU 虚拟鼠标/手势返回/侧栏文件浏览、双端中文标点透传及全部 4 处 Windows 锁屏密码修复\n3. 同步升级自建信令服务端至 v1.1.59（支持签名 WoL 与远程电源信令转发），Android 应用内自动更新继续支持 NandaNg314/crossdesk GitHub Releases 直接下载安装",
+  "patch": "1. Windows 解锁组件 (crossdesk_unlock.dll) 补齐 PE 版本资源 (FileVersion=1.7.13-5)，并修正 CredProtectW 密文长度（去除末尾 NUL，与微软 SampleCredentialProvider 一致）\n2. 修复 Windows 安装器 NSIS InstallUnlockComponent 在 error 5 (ACCESS_DENIED) 等情况下跳过重启延迟替换并删除 .pending 的隐患：覆盖已注册版本时统一排入 MOVEFILE_DELAY_UNTIL_REBOOT 并返回 3010 提示重启\n3. 修复 Android 端在被控端不支持高帧率采集 (>60 fps) 时无反馈吞点击的问题：仅显示 30/60 fps、自定义帧率上限改为 60，并补充提示文案与 Toast 兜底\n4. 修复桌面端「画面设置」非高帧率模式下 standard-frame-rates 与 kFrameRates 索引越界及 \" fps\" 后缀不一致问题\n5. 为 minirtc 历史重写前的老提交 47fe7f8 推送远端保护 tag (archive/pre-rewrite-47fe7f8)，并完成 tyvps desk.enking.org 证书自动续期与权限加固",
   "downloads": {
     "windows-x64": {
-      "version": "1.7.13-4",
-      "filename": "crossdesk-win-x64-v1.7.13-4.exe",
-      "url": "https://github.com/NandaNg314/crossdesk/releases/download/v1.7.13-4/crossdesk-win-x64-v1.7.13-4.exe",
-      "size": 23490843,
-      "sha256": "35d76854d1490c62e903ac1faf3f3297c475b8f2022d5bbd343d728360a97e4a"
+      "version": "1.7.13-5",
+      "filename": "crossdesk-win-x64-v1.7.13-5.exe",
+      "url": "https://github.com/NandaNg314/crossdesk/releases/download/v1.7.13-5/crossdesk-win-x64-v1.7.13-5.exe",
+      "size": 23499167,
+      "sha256": "fe83d693bd802435a52de983e3582aee804a623aa23e209f61c39abaef7ac466"
     },
     "windows-x64-portable": {
-      "version": "1.7.13-4",
-      "filename": "crossdesk-win-x64-portable-v1.7.13-4.zip",
-      "url": "https://github.com/NandaNg314/crossdesk/releases/tag/v1.7.13-4"
+      "version": "1.7.13-5",
+      "filename": "crossdesk-win-x64-portable-v1.7.13-5.zip",
+      "url": "https://github.com/NandaNg314/crossdesk/releases/tag/v1.7.13-5"
     },
     "android-arm64": {
-      "version": "1.7.13-4",
+      "version": "1.7.13-5",
       "releaseDate": "2026-12-24",
-      "filename": "CrossDesk-Android-v1.7.13-4-release-signed.apk",
-      "url": "https://github.com/NandaNg314/crossdesk/releases/download/v1.7.13-4/CrossDesk-Android-v1.7.13-4-release-signed.apk",
+      "filename": "CrossDesk-Android-v1.7.13-5-release-signed.apk",
+      "url": "https://github.com/NandaNg314/crossdesk/releases/download/v1.7.13-5/CrossDesk-Android-v1.7.13-5-release-signed.apk",
       "size": 29262100,
-      "sha256": "37422c3a73c04541bd14ea819d53ea4454d321ffa2e92e5cc4a7d8759470017d"
+      "sha256": "463fd9d1d3ddd9e52d81e3760e026dabb9b41fcd7c5d31218c484fe9726b02c8"
     }
   }
 }
