@@ -157,9 +157,8 @@ void PrivacyController::SuspendForDesktop() {
   if (quit_) return;
   if (automatic_enable_) resume_after_unlock_ = true;
 #ifdef _WIN32
-  // A virtual display can stay isolated across a console lock. The Windows
-  // backend checks session ownership and rejects other secure desktops in
-  // QueryForMode and Poll, including while input callbacks are in flight.
+  // The Windows backend checks console ownership and the display guard.
+  // A lock or UAC prompt can leave the virtual output isolated.
   if (enable_pending_ ? text_.display_off : preparing_display_off_) return;
 #endif
   FailLocked(automatic_enable_
@@ -370,7 +369,10 @@ void PrivacyController::Run(Factory factory) {
                      health.verification_pending ? kVerificationPending : "Privacy screen is on");
         } else if (!enable_pending_ && status_.state == PrivacyState::starting) {
           if (display_off && health.ready && !isolated_since) isolated_since = Now();
-          if (health.ready && (!display_off || DisplayOffFrameTime() > activation_tick)) {
+          // Reusing a verified VDD does not force a new desktop present.
+          // A static desktop can keep delivering the same frame indefinitely.
+          if (health.ready && (!display_off || DisplayOffFrameTime() > activation_tick ||
+                               (capture_running_ && health.reusing_captured_output))) {
             if (display_off)
               LOG_INFO("Privacy: isolated desktop frame confirmed");
             SetState(PrivacyState::on, "Privacy screen is on");

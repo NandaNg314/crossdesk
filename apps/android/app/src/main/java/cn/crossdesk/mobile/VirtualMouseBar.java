@@ -257,6 +257,12 @@ final class VirtualMouseBar extends FrameLayout {
         canvas.restoreToCount(saved);
     }
 
+    void setPinned(boolean pinned) {
+        this.pinned = pinned;
+    }
+
+    private boolean pinned;
+
     void setPositionHost(PositionHost host) {
         this.positionHost = host;
     }

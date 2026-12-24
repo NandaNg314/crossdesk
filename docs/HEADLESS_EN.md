@@ -6,6 +6,7 @@ CrossDesk can reuse an existing X11 desktop or create a separate Xvfb desktop on
 
 Choose the mode that matches what you want to see:
 
+- For the X11 sign-in screen after boot, [enable Auto Start](USER_GUIDE_EN.md#linux-x11-login).
 - **Existing desktop and open apps:** start normally using the first section below.
 - **A separate desktop on a server:** use [Create a separate virtual desktop](#create-a-separate-virtual-desktop).
 - **Keep it running after closing the terminal:** see [Run as a service](#run-as-a-service).
@@ -68,7 +69,7 @@ Choose `h264`, `h265`, or `av1`. The default, `h265`, prefers H.265 when both pe
 
 | Key | Values / format | When applied |
 | --- | --- | --- |
-| `language` | `system` / `zh-CN` / `en-US` / `ru-RU` / `zh-Hant` / `ja` / `ko` / `de` / `fr` / `es` / `pt-BR` / `tr` / `he` / `vi` | Applies immediately to the console and GUI and persists after restart |
+| `language` | `system` / `zh-CN` / `en-US` / `ru-RU` / `zh-Hant` / `ja` / `ko` / `de` / `fr` / `es` / `pt-BR` / `tr` / `he` / `vi` / `ar` | Applies immediately to the console and GUI and persists after restart |
 | `codec` | `h264` / `h265` / `av1` | Reconnect after saving |
 | `turn` | `off` / `auto` / `udp` / `tcp` / `relay` | Applies to the next connection. `udp` and `tcp` force the specified relay protocol. `relay` uses only relays provided by the server. |
 | `network_proxy` | `http://proxy:8080`, `socks5://proxy:1080`, `system`, or `off` | Routes ID signaling and the TCP relay for remote sessions through the selected proxy |
@@ -117,7 +118,9 @@ sudo apt install xvfb xfce4 dbus
 crossdesk --headless-size 1920x1080 --headless-session startxfce4
 ```
 
-The default size is 1920×1080; dimensions must be even, between 320 and 8192. `--headless-session` accepts an executable name or path and runs it under a private `dbus-run-session`. Use an executable script ending in `exec` if arguments are required.
+With **Video settings → Resolution → Match window**, CrossDesk can temporarily resize its private Xvfb desktop to the video area. `--headless-size` sets both the initial size and the upper limit. For example, with a 1920×1080 limit, a 1366×758 video area matches exactly and a 2160×1440 area scales down to 1620×1080. The desktop returns to its original resolution when the last controller disconnects.
+
+The default size is 1920×1080. Dimensions must be even, between 320 and 8192. `--headless-session` accepts an executable name or path and runs it under a private `dbus-run-session`. Use an executable script ending in `exec` if arguments are required.
 
 For capture debugging, explicitly request a bare display:
 

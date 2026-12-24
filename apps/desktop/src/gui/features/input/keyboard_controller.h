@@ -9,6 +9,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -29,6 +30,12 @@
 namespace crossdesk {
 
 class GuiRuntime;
+namespace gui_detail {
+struct RemoteSession;
+}
+#ifdef __APPLE__
+struct MacWindowKeyMonitor;
+#endif
 
 // Synchronizes local and remote keyboard state, including heartbeat recovery
 // for keys whose key-up event was lost during a connection interruption.
@@ -41,6 +48,7 @@ public:
 #ifdef __APPLE__
   void SetMacRelayTarget(const std::string& target_id);
   bool MacRelayActive() const { return mac_relay_active_; }
+  void MonitorMacDeadKeys(std::function<bool(bool held)> can_forward);
 #endif
   // Native capture and window key events are drained on the UI thread.
   void SendCapturedEvent(const CapturedKeyboardQueue::Event& event);
@@ -65,6 +73,7 @@ public:
   bool HasWindowPress(int key_code);
   void SendText(const std::string& text, const std::string& relay_target = {});
   void FlushPendingPaste();
+  void FlushFilePaste();
   bool DeferPointerForPaste(const RemoteAction& action, float wheel_delta, bool precise);
   void ForceReleasePressedKeys();
   void RecoverCapturedState(const CapturedKeyboardQueue::Batch& batch);
@@ -103,12 +112,15 @@ private:
   WaylandKeyboardState wayland_keyboard_{[this](KeyboardKey key, bool down) { SendWaylandKey(key, down); }};
 #endif
   WindowShiftState::Held HeldShift();
+  void ForwardWindowKey(int key_code, uint32_t scan_code, bool down, bool shift);
   bool HandleGameModeEnter(bool down, bool extended);
-  bool IsPasteShortcut(int key_code);
+  bool IsPasteShortcut(int key_code, bool plain_only = false);
+  bool StartFilePaste(int key_code, uint64_t sequence);
   void ForwardKey(const KeyboardInput& key);
 #ifdef __APPLE__
-  KeyboardKey MacWindowOptionKey(bool down, bool send_text);
-  std::unordered_map<uint16_t, KeyboardKey> window_option_keys_;
+  std::shared_ptr<MacWindowKeyMonitor> dead_key_monitor_;
+  KeyboardKey MacWindowTypingKey(bool down, bool send_text);
+  std::unordered_map<uint16_t, KeyboardKey> window_typing_keys_;
   void RelayKey(RemoteState& state, KeyboardKey key, bool down);
   void ReleaseRelayedKeys(RemoteState& state);
   MacModifierHolds modifier_holds_;
@@ -124,6 +136,12 @@ private:
   void QueueAfterPaste(DeferredInput event);
   std::deque<DeferredInput> paste_queue_;
   std::shared_ptr<ClipboardWriteReceipt> paste_receipt_;
+  struct PendingFilePaste {
+    std::weak_ptr<gui_detail::RemoteSession> session;
+    std::shared_ptr<ClipboardWriteReceipt> receipt;
+    uint64_t input_generation, sequence;
+  };
+  std::optional<PendingFilePaste> file_paste_;
   std::chrono::steady_clock::time_point paste_started_;
   uint64_t paste_generation_ = 0;
   uint64_t paste_sequence_ = 0;

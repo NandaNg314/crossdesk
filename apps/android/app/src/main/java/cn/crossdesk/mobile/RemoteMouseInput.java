@@ -1,5 +1,6 @@
 package cn.crossdesk.mobile;
 
+import android.view.InputDevice;
 import android.view.KeyEvent;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -17,6 +18,7 @@ final class RemoteMouseInput {
     interface Sender { void send(float x, float y, int flag, int wheel, boolean clickRelease); }
     interface RelativeMotion { void move(float dx, float dy, long dtMs); }
     interface DirectPixelMotion { void movePixels(float dxPx, float dyPx, long dtMs); }
+    private static final int SCAN_BTN_RIGHT = 0x111; // Linux BTN_RIGHT
     RelativeMotion relativeMotion;
     DirectPixelMotion directPixelMotion;
     Runnable buttonStateChanged;
@@ -33,6 +35,10 @@ final class RemoteMouseInput {
     float viewportWidth, viewportHeight;
 
     RemoteMouseInput(Sender sender) { this.sender = sender; }
+    RemoteMouseInput(SampleSender sender) {
+        this.sender = (x, y, flag, wheel, clickRelease) -> sender.send(x, y, flag, wheel);
+    }
+    interface SampleSender { void send(float x, float y, int flag, int wheel); }
     void addCancelListener(Runnable listener) {
         if (listener != null && !cancelListeners.contains(listener)) cancelListeners.add(listener);
     }
@@ -48,9 +54,25 @@ final class RemoteMouseInput {
                 | (virtualRight || !backButtonDevices.isEmpty() ? 2 : 0)
                 | (virtualMiddle || hoverMiddleDevices.containsValue(true) ? 4 : 0);
     }
-    static boolean isRightButtonBack(KeyEvent event) {
-        // Linux BTN_RIGHT distinguishes the physical right button from a mouse's Back button.
-        return event.getKeyCode() == KeyEvent.KEYCODE_BACK && event.getScanCode() == 0x111;
+    static boolean isRightButtonBack(KeyEvent event, boolean mouseBackAsRightClick) {
+        if (event.getKeyCode() != KeyEvent.KEYCODE_BACK) return false;
+        int scanCode = event.getScanCode();
+        if (scanCode == SCAN_BTN_RIGHT) return true;
+        // Only Android TV firmware drops scan codes; keep phone/tablet Back navigation intact.
+        return mouseBackAsRightClick && scanCode == 0 && event.isFromSource(InputDevice.SOURCE_MOUSE)
+                && isAndroidTv(event);
+    }
+    private static boolean isAndroidTv(KeyEvent event) {
+        android.content.Context ctx = null;
+        try {
+            java.lang.reflect.Method m = Class.forName("android.app.ActivityThread").getMethod("currentApplication");
+            ctx = (android.content.Context) m.invoke(null);
+        } catch (Exception ignored) { }
+        android.content.res.Configuration config = ctx != null
+                ? ctx.getResources().getConfiguration()
+                : android.content.res.Resources.getSystem().getConfiguration();
+        return (config.uiMode & android.content.res.Configuration.UI_MODE_TYPE_MASK)
+                == android.content.res.Configuration.UI_MODE_TYPE_TELEVISION;
     }
     void backButtonDown(int device, int repeat) {
         if (repeat != 0) return;

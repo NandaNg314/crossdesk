@@ -1,4 +1,5 @@
 import SwiftUI
+import GameController
 import UIKit
 import UniformTypeIdentifiers
 
@@ -254,6 +255,7 @@ struct RemoteSessionView: View {
                             && fileSelection == nil && !shortcutManagerVisible && !session.privacyScreen.unlockNotice
                             && !session.windowsUnlockPrompt && session.windowsUnlockNotice == nil
                             && session.remoteUpdateMessage == nil,
+                        supportsPreciseWheel: session.supportsPreciseWheel,
                         captureKeyboard: !keyboardInputVisible || keyboardMode != .system,
                         swapCtrlAndCommand: session.keyboardProfile.isEmpty && session.swapCtrlAndCommand,
                         mappedTypingKeys: session.mappedTypingKeys,
@@ -267,7 +269,11 @@ struct RemoteSessionView: View {
                         pencilDoubleTap: {
                             if let shortcut = shortcutStore.pencilDoubleTap { session.sendShortcut(shortcut) }
                         },
-                        sendTouch: { session.bridge.sendTouch(contacts: $0, display: session.selectedDisplay) },
+                        sendTouch: { contacts in
+                            let release = contacts.count == 1 && contacts[0].count >= 4 && contacts[0][1].intValue == 2
+                            session.bridge.sendTouch(contacts: contacts, display: session.selectedDisplay,
+                                                     focusRequest: session.focusRequest(release: release && !keyboardInputVisible))
+                        },
                         fixedPicture: session.preferences.fixedPicture,
                         virtualMousePan: mouseLayout?.pan,
                         mouseBarFollowsPointer: mouseBarFollowsPointer,
@@ -280,7 +286,7 @@ struct RemoteSessionView: View {
                         move: { x, y in
                             mouseInput.position(x: x, y: y)
                             cursorPosition = CGPoint(x: CGFloat(x), y: CGFloat(y))
-                            session.bridge.sendPointer(x: x, y: y, action: .move)
+                            session.bridge.sendPointer(x: x, y: y, action: .move, focusRequest: 0)
                         },
                         leftDown: { x, y in
                             mouseInput.position(x: x, y: y)
@@ -294,10 +300,10 @@ struct RemoteSessionView: View {
                             mouseInput.position(x: x, y: y)
                             mouseInput.clickRight()
                         },
-                        scroll: { x, y, dx, dy in
+                        scroll: { x, y, delta in
                             mouseInput.position(x: x, y: y)
                             cursorPosition = CGPoint(x: CGFloat(x), y: CGFloat(y))
-                            session.sendScroll(x: x, y: y, deltaX: dx, deltaY: dy)
+                            session.sendScroll(x: x, y: y, delta: delta)
                         }
                     )
                     .frame(width: proxy.size.width, height: proxy.size.height)
@@ -448,15 +454,17 @@ struct RemoteSessionView: View {
             mouseInput.send = { x, y, flag, wheel in
                 cursorPosition = CGPoint(x: CGFloat(x), y: CGFloat(y))
                 if flag == 1 || flag == 3 || flag == 5 { systemKeyboardContext.remoteFocusWillChange() }
+                if flag != 0 { session.cancelTextFocus() }
                 switch flag {
-                case 0: session.bridge.sendPointer(x: x, y: y, action: .move)
-                case 1: session.bridge.sendPointer(x: x, y: y, action: .leftDown)
-                case 2: session.bridge.sendPointer(x: x, y: y, action: .leftUp)
-                case 3: session.bridge.sendPointer(x: x, y: y, action: .rightDown)
-                case 4: session.bridge.sendPointer(x: x, y: y, action: .rightUp)
-                case 5: session.bridge.sendPointer(x: x, y: y, action: .middleDown)
-                case 6: session.bridge.sendPointer(x: x, y: y, action: .middleUp)
-                case 7: session.sendScroll(x: x, y: y, deltaX: 0, deltaY: wheel)
+                case 0: session.bridge.sendPointer(x: x, y: y, action: .move, focusRequest: 0)
+                case 1: session.bridge.sendPointer(x: x, y: y, action: .leftDown, focusRequest: 0)
+                case 2: session.bridge.sendPointer(x: x, y: y, action: .leftUp, focusRequest: session.focusRequest(release: !keyboardInputVisible))
+                case 3: session.bridge.sendPointer(x: x, y: y, action: .rightDown, focusRequest: 0)
+                case 4: session.bridge.sendPointer(x: x, y: y, action: .rightUp, focusRequest: 0)
+                case 5: session.bridge.sendPointer(x: x, y: y, action: .middleDown, focusRequest: 0)
+                case 6: session.bridge.sendPointer(x: x, y: y, action: .middleUp, focusRequest: 0)
+                case 7:
+                    session.sendScroll(x: x, y: y, delta: RemoteScrollDelta(vertical: true, amount: wheel, precise: false))
                 default: break
                 }
             }
@@ -468,6 +476,7 @@ struct RemoteSessionView: View {
             editingGameControls = false
             mouseInput.releaseAll()
             mouseInput.send = nil
+            session.cancelTextFocus()
             mouseInput.lastPrimaryInput = nil
             keyboardInputVisible = false
             // A full-screen picker temporarily covers the session. Keep the
@@ -511,10 +520,20 @@ struct RemoteSessionView: View {
             }
         }
         .onValueChange(of: scenePhase) { phase in
-            if phase != .active { mouseInput.releaseAll() }
+            if phase != .active { mouseInput.releaseAll(); session.cancelTextFocus() }
             if phase == .background { keyboardInputVisible = false }
         }
+        .onReceive(session.editableFieldTapped) { _ in
+            guard scenePhase == .active, !gameActive, !statusMenuVisible, !shortcutManagerVisible,
+                  !session.pictureInPicture.isRendering, !session.pictureInPicture.isPaused,
+                  !session.privacyScreen.unlockNotice, !session.windowsUnlockPrompt,
+                  !disconnectConfirmationVisible, fileSelection == nil,
+                  !keyboardInputVisible, GCKeyboard.coalesced == nil else { return }
+            keyboardMode = .system
+            keyboardInputVisible = true
+        }
         .onValueChange(of: keyboardInputVisible) { visible in
+            session.cancelTextFocus()
             keyboardViewport = visible ? .followInput(mouseInput.lastPrimaryInput) : .keepViewport
             if !visible {
                 animateSystemKeyboardPresentation = true
@@ -1374,7 +1393,7 @@ private struct RemoteComputerKeyboard: View {
     let fullKeyboard: Bool
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.scenePhase) private var scenePhase
-    @State private var deleteRepeat: (code: UInt, task: Task<Void, Never>)?
+    @State private var deleteRepeat: RemoteDeleteRepeat?
     @StateObject private var feedback = RemoteKeyboardFeedback()
     let switchKeyboard: () -> Void
     let showShortcuts: () -> Void
@@ -1533,18 +1552,13 @@ private struct RemoteComputerKeyboard: View {
         activeModifiers.removeAll()
         feedback.keyPressed()
         session.sendKeyChord(code, modifiers: modifiers)
-        let task = Task { @MainActor [session] in
-            try? await Task.sleep(nanoseconds: 400_000_000)
-            while !Task.isCancelled {
-                session.sendKeyChord(code, modifiers: modifiers)
-                try? await Task.sleep(nanoseconds: 60_000_000)
-            }
+        deleteRepeat = RemoteDeleteRepeat(code: code) { [session] in
+            session.sendKeyChord(code, modifiers: modifiers)
         }
-        deleteRepeat = (code, task)
     }
 
     private func stopDeleteRepeat() {
-        deleteRepeat?.task.cancel()
+        deleteRepeat?.cancel()
         deleteRepeat = nil
     }
 
@@ -2023,10 +2037,12 @@ private struct FloatingSessionMenu: View {
                                     Text(name)
                                 }
                             }
+                            .disabled(!session.canSelectDisplay(index))
                         }
                     } label: {
                         FloatingControlLabel(title: NSLocalizedString("显示器", comment: ""), icon: Image(systemName: "display"))
                     }
+                    .disabled(session.displayFixed)
                     .buttonStyle(.plain)
 
                     FloatingControlButton(title: NSLocalizedString("画面设置", comment: ""), symbol: "slider.horizontal.3") {
@@ -2658,6 +2674,12 @@ private struct FloatingVideoSettings: View {
                        values: session.videoSettings.frameRates, selection: Binding(
                         get: { session.videoSettings.selection.frameRate },
                         set: { session.updateVideoSettings(frameRate: $0) }
+                       ))
+            settingRow(NSLocalizedString("画面偏好", comment: ""), options: VideoAdaptationPolicy.allCases.map(\.title),
+                       values: VideoAdaptationPolicy.allCases.map { $0.bridgeValue.rawValue },
+                       selection: Binding(
+                        get: { session.videoSettings.selection.preference },
+                        set: { session.updateVideoSettings(preference: $0) }
                        ))
         }
         .padding(.vertical, 2)

@@ -28,6 +28,7 @@
 #include "capture_backend_policy.h"
 #include "privacy_controller.h"
 // Relative: platform include directories stay private to the capture target.
+#include "../privacy/privacy_display_off.h"
 #include "../virtual_display/virtual_display_provisioner.h"
 #include "../service/shared_capture_configuration.h"
 #include "headless_recovery.h"
@@ -52,6 +53,7 @@ class ScreenCapturerWin : public ScreenCapturer {
   std::optional<int> TryStop();
   bool Running() const { return running_.load(); }
   void SetCaptureNeeded(std::function<bool()> needed) { capture_needed_ = std::move(needed); }
+  void SetWaitingForVdd(std::function<bool()> waiting) { waiting_for_vdd_ = std::move(waiting); }
   void SetCaptureFrameRate(int fps) override;
   const char* CaptureMethod() const override { return delivered_method_.load(); }
   // Desktop controllers draw their local pointer. Prepare a separate image for
@@ -86,9 +88,18 @@ class ScreenCapturerWin : public ScreenCapturer {
 
  private:
   // Outlives each backend, including replacement sessions after fallback.
-  std::atomic<int> capture_frame_rate_{60};
+  const std::shared_ptr<std::atomic<int>> capture_frame_rate_ = std::make_shared<std::atomic<int>>(60);
   std::atomic<const char*> delivered_method_{""};
   std::unique_ptr<ScreenCapturer> impl_;
+  // A stalled DXGI worker may still own a duplication while WGC/GDI starts.
+  // Revoke its callbacks before transferring ownership to the cleanup task.
+  struct BackendDelivery {
+    std::mutex mutex;
+    std::atomic<bool> committed{false};
+  };
+  std::shared_ptr<BackendDelivery> dxgi_delivery_;
+  std::future<std::unique_ptr<ScreenCapturer>> retiring_dxgi_;
+  void RetireDxgi(std::unique_ptr<ScreenCapturer> backend, bool keep_stopped);
   // Serializes backend replacement (secure-desktop recovery runs on the
   // management thread) against the public entry points that dereference it.
   // Lock order: impl_mutex_ before alias_mutex_; never the reverse.
@@ -121,12 +132,14 @@ class ScreenCapturerWin : public ScreenCapturer {
   std::atomic<bool> native_output_error_logged_{false};
   std::atomic<bool> running_{false};
   std::function<bool()> capture_needed_;  // Set before Start.
+  std::function<bool()> waiting_for_vdd_;
   std::atomic<ULONGLONG> last_capture_progress_tick_{0};
   std::atomic<ULONGLONG> last_backend_delivery_tick_{0};
   std::atomic<bool> backend_reset_pending_{false};
   std::atomic<bool> display_probe_requested_{false};
   ULONGLONG next_idle_display_probe_ = 0;
   ULONGLONG last_display_probe_tick_ = 0;
+  PrivacyOutputState last_privacy_output_ = PrivacyOutputState::inactive;
   ULONGLONG last_capture_retry_tick_ = 0;
   // Management thread only. Never alternate backends on cursor blinks.
   bool cursor_fallback_active_ = false;
@@ -157,7 +170,7 @@ class ScreenCapturerWin : public ScreenCapturer {
   ULONGLONG last_virtual_adoption_tick_ = 0;
   ULONGLONG physical_display_since_ = 0;
   // A phantom desktop can return on the same DISPLAYn without ever acquiring
-  // usbmmidd. Remember that transition independently of virtual ownership.
+  // VDD. Remember that transition independently of virtual ownership.
   bool physical_mode_recovery_pending_ = false;
   unsigned physical_mode_restore_attempts_ = 0;
   // Protected by alias_mutex_. The virtual screen and then the returning
@@ -195,10 +208,12 @@ class ScreenCapturerWin : public ScreenCapturer {
                          bool from_secure_desktop = false);
   void RequestStop();
   int FinishStop();
-  bool RestartCaptureBackendAfterSecureDesktop();
+  bool RestartCaptureBackendAfterSecureDesktop(bool isolated);
   void CheckCaptureProgress(ULONGLONG now);
   void CheckDisplayPresence(ULONGLONG now);
   void RestorePhysicalDisplay();
+  void SavePrivacyStreamMappingLocked();
+  bool BindIsolatedDisplay(int monitor_index);
   int RestorePrivacyStreamMapping();
   void RestorePhysicalDisplayMode();
   // Virtual display provisioning runs off the caller's thread.

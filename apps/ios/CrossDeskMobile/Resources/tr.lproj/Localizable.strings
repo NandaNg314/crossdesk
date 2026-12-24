@@ -14,7 +14,7 @@
 "%1$@ 条未读" = "%1$@ okunmamış bildirim";
 "%1$@键盘页" = "%1$@ klavye sayfası";
 "%1$@，接收 %2$@，发送 %3$@，丢包率 %4$@" = "%1$@, alınan %2$@, gönderilen %3$@, paket kaybı %4$@";
-"CrossDesk 使用局域网发现并建立原生 P2P 远程控制连接。" = "CrossDesk, yakındaki cihazları bulmak ve doğrudan P2P uzaktan denetim bağlantıları kurmak için yerel ağı kullanır.";
+"CrossDesk 使用本地网络发现、连接和唤醒局域网内的电脑。" = "CrossDesk, bilgisayarları bulmak, onlara bağlanmak ve onları uyandırmak için yerel ağı kullanır.";
 "Ctrl+Alt+Del 需要远端启用 Windows 系统服务" = "Ctrl+Alt+Del için uzak cihazda CrossDesk Windows hizmeti etkin olmalıdır";
 "GNU GPL 第 3 版" = "GNU GPL sürüm 3";
 "OpenFEC 告知" = "OpenFEC bildirimi";
@@ -27,6 +27,7 @@
 "轻点可单击中键，上下滑动可滚动，长按后可拖动" = "Orta tıklama için dokunun, kaydırmak için yukarı veya aşağı sürükleyin. Orta tuşla sürüklemek için önce basılı tutun.";
 "丢包率" = "Paket kaybı oranı";
 "中" = "Orta";
+"优先保持画面流畅，带宽或编码压力较大时会更积极地降低分辨率。" = "Akıcılığa öncelik verir. Bant genişliği veya kodlama kapasitesi yetersiz kaldığında çözünürlüğü daha hızlı düşürür.";
 "低" = "Düşük";
 "使用自定义服务器" = "Özel sunucu kullan";
 "保存密码" = "Parolayı kaydet";
@@ -36,6 +37,7 @@
 "信令服务重连中" = "Sinyalleşme hizmetine yeniden bağlanılıyor";
 "信令连接失败" = "Sinyalleşme bağlantısı kurulamadı";
 "信令连接已关闭" = "Sinyalleşme bağlantısı kapatıldı";
+"偏好模式" = "Görüntü tercihi";
 "像触控板一样滑动光标，点击时操作当前光标位置。" = "İmleci dokunmatik yüzeydeki gibi kaydırın. Dokunduğunuzda imlecin bulunduğu yere tıklanır.";
 "全部已读" = "Tümünü okundu olarak işaretle";
 "公告加载失败，请重试。" = "Duyurular yüklenemedi. Tekrar deneyin.";
@@ -47,6 +49,7 @@
 "关闭" = "Kapat";
 "关闭控制栏" = "Denetim çubuğunu kapat";
 "关闭隐私屏" = "Gizlilik ekranını kapat";
+"兼顾清晰度和流畅度，只在持续压力下逐步降低分辨率。" = "Netlik ve akıcılığı dengeler. Çözünürlüğü ancak yük uzun süre yüksek kaldığında kademeli olarak düşürür.";
 "分辨率" = "Çözünürlük";
 "切换到电脑键盘" = "Bilgisayar klavyesine geç";
 "切换到系统键盘" = "Sistem klavyesine geç";
@@ -79,6 +82,7 @@
 "填写端口" = "Bağlantı noktasını girin";
 "声音" = "Ses";
 "失败" = "Başarısız";
+"始终保持较高分辨率，带宽不足时通过降低帧率来保证画面清晰度。" = "Yüksek çözünürlüğü korur. Bant genişliği yetersiz kaldığında görüntünün net kalması için kare hızını düşürür.";
 "媒体加密" = "Medya şifreleme";
 "字母数字" = "Harfler ve rakamlar";
 "完成" = "Bitti";
@@ -103,6 +107,8 @@
 "已连接" = "Bağlı";
 "已连接服务器" = "Sunucuya bağlı";
 "帧率" = "Kare hızı";
+"帧率优先" = "Akıcılık öncelikli";
+"平衡" = "Dengeli";
 "应用中的许可文件缺失或损坏，请重新安装应用。" = "Uygulamanın lisans dosyası eksik veya bozuk. Uygulamayı yeniden kurun.";
 "开发版本包含尚未发布的修改，以下链接为基础版本源码。" = "Geliştirme sürümü henüz yayımlanmamış değişiklikler içerir. Aşağıdaki bağlantı temel alınan sürümün kaynak kodunu açar.";
 "开启保存" = "Kaydı etkinleştir";
@@ -196,6 +202,8 @@
 "版权与许可声明" = "Telif hakkı ve lisans bildirimi";
 "电脑键盘" = "Bilgisayar klavyesi";
 "画中画未能开启，请保持应用在前台后重试。" = "Resim içinde resim açılamadı. Uygulamayı ön planda tutup tekrar deneyin.";
+"画质优先" = "Görüntü kalitesi öncelikli";
+"画面偏好" = "Görüntü tercihi";
 "%1$@（推荐）" = "%1$@ (önerilen)";
 "光标贴边时画面行为" = "İmleç kenara ulaştığında görünümün davranışı";
 "自动平移" = "Otomatik kaydır";
@@ -430,6 +438,7 @@
 "轻点选中，双指缩放，再点编辑" = "Seçmek için dokunun, iki parmakla boyutlandırın, düzenlemek için tekrar dokunun";
 "调整大小" = "Boyutu değiştir";
 "原生触控" = "Yerel dokunma";
+"点击输入框自动弹出键盘" = "Metin alanına dokununca klavyeyi göster";
 "显示" = "Göster";
 "隐藏" = "Gizle";
 "会话设置" = "Oturum ayarları";
@@ -514,3 +523,13 @@
 "映射方案" = "Tuş düzeni";
 "快捷键习惯" = "Alışılmış kısayollar";
 "物理位置" = "Fiziksel konum";
+"远程开机" = "Uzaktan aç";
+"唤醒代理 ID（留空则本地发送）" = "Aracı kimliği (yerel için boş bırakın)";
+"上线后自动连接" = "Çevrimiçi olunca bağlan";
+"正在发送唤醒请求…" = "İstek gönderiliyor…";
+"已发送唤醒包，等待设备上线…" = "Paket gönderildi. Cihaz bekleniyor…";
+"无法发送，请检查网卡和所在子网。" = "Gönderilemedi. Bağdaştırıcı ve alt ağı kontrol edin.";
+"代理不可用，请检查授权和服务端版本。" = "Aracı kullanılamıyor. Yetkileri ve sunucu sürümünü kontrol edin.";
+"等待超时，请检查电源和网络唤醒设置。" = "Zaman aşımı. Gücü ve WoL ayarlarını kontrol edin.";
+"请检查 MAC、IPv4 和设备 ID。" = "MAC, IPv4 ve cihaz kimliklerini kontrol edin.";
+"在 iOS 上发送唤醒包需要允许访问本地网络，且应用签名须具备组播权限。" = "iOS’ta yerel uyandırma için yerel ağ erişimi ve çok noktaya yayın yetkisiyle imzalanmış bir uygulama gerekir.";

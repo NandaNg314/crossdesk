@@ -1,8 +1,8 @@
 # 从源码构建
 
-[返回 README](../README_ZH.md) · [English](BUILD_EN.md)
+[返回 README](README_ZH.md) · [English](BUILD_EN.md)
 
-下文按平台介绍依赖、编译参数、打包和签名。安装包见 [下载页面](../README_ZH.md#download)，版本同步和发布编号见 [版本管理](VERSIONING.md)。
+下文按平台介绍依赖、编译参数、打包和签名。安装包见 [下载页面](README_ZH.md#download)，版本同步和发布编号见 [版本管理](VERSIONING.md)。
 
 克隆仓库后，构建和打包命令均在仓库根目录执行。构建依赖与参数以 [Xmake 配置](../apps/desktop/xmake/options.lua) 和 [CI 工作流](../.github/workflows/build.yml) 为准。`1.4.3` 仅为本地构建示例版本号；调整时请同步修改配置命令与打包参数，避免程序内版本号与安装包不一致。
 
@@ -37,7 +37,9 @@ xmake b crossdesk
 .\build\windows\x86\release\crossdesk.exe
 ```
 
-分发时从同一输出目录复制 EXE、DLL 和 `usbmmidd_v2` 文件夹。x86 进程不支持高层级隐私遮罩。
+分发时从同一输出目录复制 EXE、DLL 和 `vdd` 文件夹。x86 进程不支持高层级隐私遮罩。
+
+驱动目录包含 x64 和 ARM64 两套已签名的 VDD 文件及 MIT 许可。即使构建 x86 客户端，也要保留这两套文件，打包脚本会校验它们的 SHA-256。
 
 制作安装版需要 NSIS，确保 `makensis` 在 `PATH` 中。以下命令将 x86 非便携版本编译到单独的目录，生成包含更新程序和 Windows 服务的安装包：
 
@@ -47,7 +49,7 @@ xmake b crossdesk
 .\apps\desktop\scripts\windows\pkg.ps1 -Arch x86 -Version v1.7.8 -BuildRoot build/installer
 ```
 
-产物为 `apps/desktop/scripts/windows/crossdesk-win-x86-v1.7.8.exe`。构建 x64 安装版时，将上述两处 `x86` 改为 `x64`。完整流程见 [Windows 打包脚本](../apps/desktop/scripts/windows/pkg.ps1) 和 [CI 工作流](../.github/workflows/build.yml)。手动部署时需保留运行库、两个服务辅助程序以及 `usbmmidd_v2` 驱动文件夹（构建后由 xmake 复制到输出目录），见 [Windows 服务说明](../README_ZH.md#windows-service)。
+产物为 `apps/desktop/scripts/windows/crossdesk-win-x86-v1.7.8.exe`。构建 x64 安装版时，将上述两处 `x86` 改为 `x64`。完整流程见 [Windows 打包脚本](../apps/desktop/scripts/windows/pkg.ps1) 和 [CI 工作流](../.github/workflows/build.yml)。手动部署时需保留运行库、两个服务辅助程序以及 `vdd` 驱动文件夹（构建后由 xmake 复制到输出目录），见 [Windows 服务说明](README_ZH.md#windows-service)。
 
 便携构建完成后，使用 `pkg.ps1 -Arch x86 -Version v1.7.8 -Portable` 生成 ZIP。构建工作流分别上传 x86 和 x64 的安装包与便携包，只有 x64 启用 CUDA。桌面版本标签会将四个文件一并发布到 GitHub Release 和下载服务器，并更新 `version.json`。
 
@@ -215,7 +217,7 @@ PipeWire 不属于强制运行时依赖：程序在运行时检测宿主系统�
 ## 通用编译选项
 
 ```text
---USE_CUDA=true/false: 启用 CUDA 硬件编解码，默认不启用。运行时直连 NVENC 13.0 编码需要 NVIDIA 570 或更新驱动，NVDEC 解码单独检测。
+--USE_CUDA=true/false: 启用 CUDA 硬件编解码，默认不启用。NVENC 编码需要支持 Video Codec SDK 12.0 接口的 NVIDIA 驱动。
 --USE_WAYLAND=true/false: 在 Linux 上启用 Wayland/PipeWire 捕获，默认不启用
 --USE_DRM=true/false: 在 Linux 上启用 DRM 捕获，默认不启用
 --CROSSDESK_PORTABLE=true/false: 构建便携版本，默认不启用

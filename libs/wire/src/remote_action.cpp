@@ -27,6 +27,19 @@ json DisplayResolutionsJson(const std::vector<DisplayResolutionInfo>& displays) 
       modes.push_back({{"width", mode.width}, {"height", mode.height}});
     auto value = DisplayResolutionPreferenceJson(display.CurrentPreference());
     value["display_id"] = display.display_id;
+    if (display.supports_virtual_follow) value["supports_virtual_follow"] = true;
+    if (display.virtual_follow) value["virtual_follow"] = true;
+    switch (display.viewport_follow) {
+      case ViewportFollow::modes: value["viewport_follow"] = "modes"; break;
+      case ViewportFollow::headless: value["viewport_follow"] = "headless"; break;
+      case ViewportFollow::isolate: value["viewport_follow"] = "isolate"; break;
+      case ViewportFollow::none: break;
+    }
+    if (display.viewport_limit)
+      value["viewport_limit"] = {{"width", display.viewport_limit->width},
+                                 {"height", display.viewport_limit->height}};
+    if (display.desktop_scale != 1.0f && ValidDesktopScale(display.desktop_scale))
+      value["desktop_scale"] = display.desktop_scale;
     value["modes"] = std::move(modes);
     result.push_back(std::move(value));
   }
@@ -93,6 +106,21 @@ bool ReadDisplayResolutions(const json& values,
     if (!ReadDisplayKey(value, display.display_id, display.display_key) ||
         !ReadResolution(value, display.current) ||
         !ReadDisplayPixelSize(value, display.pixel_size)) return false;
+    display.supports_virtual_follow = value.value("supports_virtual_follow", json{}) == true;
+    display.virtual_follow = value.value("virtual_follow", json{}) == true;
+    const auto viewport = value.value("viewport_follow", json{});
+    if (viewport == "modes") display.viewport_follow = ViewportFollow::modes;
+    if (viewport == "headless") display.viewport_follow = ViewportFollow::headless;
+    if (viewport == "isolate") display.viewport_follow = ViewportFollow::isolate;
+    if (const auto limit = value.find("viewport_limit"); limit != value.end()) {
+      DisplayResolution size;
+      if (display.viewport_follow != ViewportFollow::headless ||
+          !ReadResolution(*limit, size) || !ValidVirtualFollowResolution(size)) return false;
+      display.viewport_limit = size;
+    }
+    if (const auto scale = value.find("desktop_scale");
+        scale != value.end() && scale->is_number() && ValidDesktopScale(scale->get<double>()))
+      display.desktop_scale = scale->get<float>();
     if (std::any_of(result.begin(), result.end(), [&](const auto& existing) {
           return existing.display_id == display.display_id;
         })) return false;
@@ -126,6 +154,7 @@ void ResetHostInfo(HostInfo& info) {
   info.supports_high_frame_rate = false;
   info.supports_video_codec_status = false;
   info.supports_text_input = false;
+  info.supports_text_focus = false;
   info.supports_native_touch = false;
   info.supports_native_pen = false;
   info.uses_wayland_pointer = false;
@@ -148,6 +177,7 @@ void ResetHostInfo(HostInfo& info) {
   info.supports_file_clipboard = false;
   info.supports_clipboard_folders = false;
   info.supports_clipboard_images = false;
+  info.supports_file_paste_request = false;
   info.file_clipboard_version = 0;
   info.supports_cursor_image = false;
 }
@@ -259,12 +289,33 @@ bool RemoteAction::from_json(const std::string& json_string) {
   return true;
 }
 
+namespace {
+constexpr const char* kFocusStates[] = {"unknown", "editable", "not_editable", "secure"};
+
+bool CanRequestTextFocus(const RemoteAction& action) {
+  if (action.type == ControlType::mouse)
+    return !action.m.relative && action.m.flag == MouseFlag::left_up;
+  return action.type == ControlType::touch_frame && action.contacts.size() == 1 &&
+         action.contacts.front().phase == TouchPhase::up;
+}
+}  // namespace
+
 std::string RemoteAction::ToJson(const RemoteAction& action) {
   if (action.type == ControlType::invalid) return {};
 
   json object;
   object["type"] = action.type;
+  if (action.focus_request && CanRequestTextFocus(action))
+    object["focus_request"] = action.focus_request;
   switch (action.type) {
+    case ControlType::text_focus: {
+      const auto state = static_cast<unsigned>(action.focus_state);
+      if (!action.focus_request || action.focus_display < 0 ||
+          action.focus_display >= kMaxResolutionDisplays || state >= std::size(kFocusStates)) return {};
+      object["text_focus"] = {{"request_id", action.focus_request}, {"display_id", action.focus_display},
+                              {"state", kFocusStates[state]}};
+      break;
+    }
     case ControlType::touch_frame: {
       auto points = json::array();
       if (action.touch_display < 0 || action.contacts.size() > kMaxTouchContacts) return {};
@@ -290,6 +341,7 @@ std::string RemoteAction::ToJson(const RemoteAction& action) {
       break;
     }
     case ControlType::mouse:
+      if (!ValidWheelSteps(action.m.s)) return {};
       object["mouse"] = {{"x", action.m.x},
                          {"y", action.m.y},
                          {"s", action.m.s},
@@ -394,6 +446,22 @@ std::string RemoteAction::ToJson(const RemoteAction& action) {
           {"display_id", change.display_id}, {"display_key", change.display_key},
           {"width", change.resolution.width}, {"height", change.resolution.height},
           {"request_id", change.request_id}, {"accepted", change.accepted}};
+      if (change.viewport_scale) {
+        if (change.viewport_scale != 1 && change.viewport_scale != 2) return {};
+        object["display_resolution"]["viewport_scale"] = change.viewport_scale;
+      }
+      if (change.virtual_follow) {
+        if (!ValidVirtualFollowResolution(change.resolution)) return {};
+        object["display_resolution"]["virtual_follow"] = true;
+        if (action.type == ControlType::display_resolution) {
+          if (change.viewport_modes.size() > 2) return {};
+          for (const auto& mode : change.viewport_modes) {
+            if (!ValidVirtualFollowResolution(mode)) return {};
+            object["display_resolution"]["viewport_modes"].push_back(
+                {{"width", mode.width}, {"height", mode.height}});
+          }
+        }
+      }
       if (action.type == ControlType::display_resolution_status)
         object["display_resolutions"] = DisplayResolutionsJson(action.display_resolutions);
       break;
@@ -435,6 +503,8 @@ std::string RemoteAction::ToJson(const RemoteAction& action) {
       object["service_status"] =
           {{"available", action.ss.available},
            {"interactive_stage", action.ss.interactive_stage}};
+      if (action.ss.elevated_input_blocked)
+        object["service_status"]["elevated_input_blocked"] = true;
       break;
     case ControlType::service_command:
       object["service_command"] = {{"flag", action.c.flag}};
@@ -480,6 +550,7 @@ std::string RemoteAction::ToJson(const RemoteAction& action) {
           {"supports_high_frame_rate", action.i.supports_high_frame_rate},
           {"supports_video_codec_status", action.i.supports_video_codec_status},
           {"supports_text_input", action.i.supports_text_input},
+          {"supports_text_focus", action.i.supports_text_focus},
           {"supports_native_touch", action.i.supports_native_touch},
           {"supports_native_pen", action.i.supports_native_pen},
           {"supports_display_windows", action.i.supports_display_windows},
@@ -499,10 +570,16 @@ std::string RemoteAction::ToJson(const RemoteAction& action) {
           {"supports_file_clipboard", action.i.supports_file_clipboard},
           {"supports_clipboard_folders", action.i.supports_clipboard_folders},
           {"supports_clipboard_images", action.i.supports_clipboard_images},
+          {"supports_file_paste_request", action.i.supports_file_paste_request},
           {"file_clipboard_version", action.i.file_clipboard_version},
           {"supports_cursor_image", action.i.supports_cursor_image}};
       if (action.prefers_ime_keys.has_value())
         object["host_info"]["prefers_ime_keys"] = *action.prefers_ime_keys;
+      if (action.fixed_display && static_cast<size_t>(*action.fixed_display) < action.i.display_num)
+        object["host_info"]["fixed_display"] = *action.fixed_display;
+      if (action.active_display && static_cast<size_t>(*action.active_display) < action.i.display_num)
+        object["host_info"]["active_display"] = *action.active_display;
+      if (action.capture_epoch) object["host_info"]["capture_epoch"] = *action.capture_epoch;
       if (action.lock_on_disconnect.has_value()) {
         object["host_info"]["lock_on_disconnect"] = *action.lock_on_disconnect;
         if (action.other_controllers_connected) object["host_info"]["other_controllers_connected"] = true;
@@ -532,7 +609,27 @@ bool RemoteAction::FromJson(const std::string& json_string,
     output.display_resolutions.clear();
     output.preferred_display_resolutions.clear();
     output.type = static_cast<ControlType>(object.at("type").get<int>());
+    output.focus_request = 0;
+    if ((output.type == ControlType::mouse || output.type == ControlType::touch_frame) &&
+        object.contains("focus_request")) {
+      int64_t id;
+      if (!ReadInteger(object, "focus_request", 1, UINT32_MAX, id)) return false;
+      output.focus_request = static_cast<uint32_t>(id);
+    }
     switch (output.type) {
+      case ControlType::text_focus: {
+        const auto& focus = object.at("text_focus");
+        int64_t id, display;
+        if (!ReadInteger(focus, "request_id", 1, UINT32_MAX, id) ||
+            !ReadInteger(focus, "display_id", 0, kMaxResolutionDisplays - 1, display)) return false;
+        const auto state = focus.at("state").get<std::string>();
+        const auto it = std::find(std::begin(kFocusStates), std::end(kFocusStates), state);
+        if (it == std::end(kFocusStates)) return false;
+        output.focus_state = static_cast<TextFocusState>(it - std::begin(kFocusStates));
+        output.focus_display = static_cast<int>(display);
+        output.focus_request = static_cast<uint32_t>(id);
+        break;
+      }
       case ControlType::display_resolution:
       case ControlType::display_resolution_status: {
         const auto& value = object.at("display_resolution");
@@ -543,6 +640,25 @@ bool RemoteAction::FromJson(const std::string& json_string,
             !ReadInteger(value, "request_id", 1, UINT32_MAX, request_id)) return false;
         change.request_id = uint32_t(request_id);
         change.accepted = false;
+        change.virtual_follow = value.value("virtual_follow", json{}) == true;
+        if (change.virtual_follow && !ValidVirtualFollowResolution(change.resolution)) return false;
+        change.viewport_scale = 0;
+        if (value.contains("viewport_scale")) {
+          int64_t scale = 0;
+          if (!ReadInteger(value, "viewport_scale", 1, 2, scale)) return false;
+          change.viewport_scale = int(scale);
+        }
+        change.viewport_modes.clear();
+        if (output.type == ControlType::display_resolution && change.virtual_follow) {
+          if (const auto modes = value.find("viewport_modes"); modes != value.end()) {
+            if (!modes->is_array() || modes->size() > 2) return false;
+            for (const auto& entry : *modes) {
+              DisplayResolution mode;
+              if (!ReadResolution(entry, mode) || !ValidVirtualFollowResolution(mode)) return false;
+              change.viewport_modes.push_back(mode);
+            }
+          }
+        }
         if (output.type == ControlType::display_resolution_status) {
           change.accepted = value.at("accepted").get<bool>();
           if (!ReadDisplayResolutions(object.at("display_resolutions"),
@@ -576,6 +692,7 @@ bool RemoteAction::FromJson(const std::string& json_string,
           }
           output.contacts.push_back(contact);
         }
+        if (output.focus_request && !CanRequestTextFocus(output)) return false;
         break;
       }
       case ControlType::mouse: {
@@ -583,10 +700,11 @@ bool RemoteAction::FromJson(const std::string& json_string,
         output.pointer_sequence = mouse.value("seq", uint64_t{0});
         output.m.x = mouse.at("x").get<float>();
         output.m.y = mouse.at("y").get<float>();
-        output.m.s = mouse.at("s").get<int>();
-        int64_t flag = 0;
-        if (!ReadInteger(mouse, "flag", MouseFlag::move, MouseFlag::forward_up, flag))
+        int64_t steps = 0, flag = 0;
+        if (!ReadInteger(mouse, "s", -kMaxWheelSteps, kMaxWheelSteps, steps) ||
+            !ReadInteger(mouse, "flag", MouseFlag::move, MouseFlag::forward_up, flag))
           return false;
+        output.m.s = static_cast<int>(steps);
         output.m.flag = static_cast<MouseFlag>(flag);
         int64_t wheel_delta = 0;
         if (mouse.contains("wheel_delta") &&
@@ -603,6 +721,7 @@ bool RemoteAction::FromJson(const std::string& json_string,
         output.mouse_display = static_cast<int>(display);
         if (!ReadMouseDelta(mouse, "dx", output.m.dx) ||
             !ReadMouseDelta(mouse, "dy", output.m.dy)) return false;
+        if (output.focus_request && !CanRequestTextFocus(output)) return false;
         break;
       }
       case ControlType::text_input:
@@ -820,6 +939,8 @@ bool RemoteAction::FromJson(const std::string& json_string,
       case ControlType::service_status: {
         const auto& service_status_object = object.at("service_status");
         output.ss.available = service_status_object.value("available", false);
+        output.ss.elevated_input_blocked =
+            service_status_object.value("elevated_input_blocked", false);
         const std::string stage = service_status_object.value(
             "interactive_stage", std::string());
         std::strncpy(output.ss.interactive_stage, stage.c_str(),
@@ -909,6 +1030,7 @@ bool RemoteAction::FromJson(const std::string& json_string,
             privacy_support->is_boolean() && privacy_support->get<bool>();
         output.i.supports_text_input =
             host_info_object.value("supports_text_input", false);
+        output.i.supports_text_focus = host_info_object.value("supports_text_focus", false);
         output.i.supports_native_touch = host_info_object.value("supports_native_touch", false);
         output.i.supports_native_pen = host_info_object.value("supports_native_pen", false);
         output.i.uses_wayland_pointer = host_info_object.value("uses_wayland_pointer", false);
@@ -947,6 +1069,7 @@ bool RemoteAction::FromJson(const std::string& json_string,
         output.i.file_clipboard_version = host_info_object.value("file_clipboard_version", 0);
         output.i.supports_clipboard_folders = host_info_object.value("supports_clipboard_folders", false);
         output.i.supports_clipboard_images = host_info_object.value("supports_clipboard_images", false);
+        output.i.supports_file_paste_request = host_info_object.value("supports_file_paste_request", false);
         output.i.supports_cursor_image = host_info_object.value("supports_cursor_image", false);
         const std::string host_name =
             host_info_object.at("host_name").get<std::string>();
@@ -957,6 +1080,18 @@ bool RemoteAction::FromJson(const std::string& json_string,
         output.i.display_num =
             host_info_object.at("display_num").get<std::size_t>();
         if (output.i.display_num != displays.size()) return false;
+        const auto slot = [&](const char* field) -> std::optional<int> {
+          auto it = host_info_object.find(field);
+          if (it == host_info_object.end() || !it->is_number_unsigned() ||
+              it->get<uint64_t>() >= output.i.display_num) return {};
+          return it->get<int>();
+        };
+        output.fixed_display = slot("fixed_display");
+        output.active_display = slot("active_display");
+        output.capture_epoch.reset();
+        if (auto it = host_info_object.find("capture_epoch"); it != host_info_object.end() &&
+            it->is_number_unsigned() && it->get<uint64_t>() <= UINT32_MAX)
+          output.capture_epoch = it->get<uint32_t>();
         if (!AllocateHostDisplays(output.i, output.i.display_num)) {
           FreeRemoteAction(output);
           return false;

@@ -91,20 +91,6 @@ void PopulateWindowsKeyMetadataFromVk(int key_code, uint32_t* scan_code_out,
 }
 
 #if _WIN32
-constexpr uint32_t kSecureDesktopInputLogIntervalMs = 2000;
-
-void LogSecureDesktopInputBlocked(uint32_t* last_tick, const char* stage) {
-  const uint32_t now = static_cast<uint32_t>(SDL_GetTicks());
-  if (*last_tick != 0 && now - *last_tick < kSecureDesktopInputLogIntervalMs) {
-    return;
-  }
-  *last_tick = now;
-  LOG_WARN(
-      "local secure-desktop input blocked, stage={}, normal SendInput path "
-      "cannot drive the Windows password UI",
-      stage ? stage : "");
-}
-
 bool IsTransientSecureDesktopInputFailure(const nlohmann::json& response,
                                           bool is_down) {
   return response.is_object() &&
@@ -200,6 +186,7 @@ void KeyboardController::SendCapturedEvent(const CapturedKeyboardQueue::Event& e
 }
 
 void KeyboardController::SendText(const std::string& text, const std::string& relay_target) {
+  file_paste_.reset();
   if (!paste_queue_.empty()) {
     QueueAfterPaste(CapturedKeyboardQueue::Event{{}, text, relay_target});
     return;
@@ -212,6 +199,7 @@ void KeyboardController::SendText(const std::string& text, const std::string& re
 }
 
 void KeyboardController::ForceReleasePressedKeys() {
+  file_paste_.reset();
   auto cancelled = std::exchange(paste_queue_, {});
   paste_receipt_.reset();
   suppressed_paste_key_ = 0;
@@ -229,7 +217,7 @@ void KeyboardController::ForceReleasePressedKeys() {
     std::lock_guard<std::mutex> lock(pressed_keys_mutex_);
     pressed_keys.swap(pressed_keys_);
 #ifdef __APPLE__
-    window_option_keys_.clear();
+    window_typing_keys_.clear();
     modifier_holds_ = {};
 #endif
   }
@@ -360,7 +348,7 @@ void KeyboardController::SendWindowKey(int key_code, bool is_down, bool shift,
   if (prefer_key && is_down && !HasWindowPress(VK_RMENU)) send_text = false;
 #elif defined(__APPLE__)
   if (!IsKeyboardModifier(key_code)) {
-    const auto key = MacWindowOptionKey(is_down, send_text);
+    const auto key = MacWindowTypingKey(is_down, send_text);
     if (key.key_code > 0) {
       key_code = key.key_code;
       scan_code = key.scan_code;
@@ -373,9 +361,13 @@ void KeyboardController::SendWindowKey(int key_code, bool is_down, bool shift,
     return;
   }
   if (key_code < 0) return;
-  window_shift_.Forward(key_code, is_down, shift, HeldShift(),
-                        [this, key_code, scan_code](int key, bool down) {
-                          SendKeyCommand(key, down, key == key_code ? scan_code : 0);
+  ForwardWindowKey(key_code, scan_code, is_down, shift);
+}
+
+void KeyboardController::ForwardWindowKey(int key_code, uint32_t scan_code, bool down, bool shift) {
+  window_shift_.Forward(key_code, down, shift, HeldShift(),
+                        [this, key_code, scan_code](int key, bool pressed) {
+                          SendKeyCommand(key, pressed, key == key_code ? scan_code : 0);
                         });
 }
 
@@ -407,10 +399,12 @@ int KeyboardController::SendKeyCommand(int key_code, bool is_down,
     if (!is_down) suppressed_paste_key_ = 0;
     return 0;
   }
+  if (is_down) file_paste_.reset();
   if (key_code == kVkReturn && !preserve_metadata && HandleGameModeEnter(is_down, extended))
     return 0;
   if (is_down && IsPasteShortcut(key_code)) {
     const auto sample = owner_.clipboard_.PreparePaste();
+    if (sample.files && StartFilePaste(key_code, sample.copy_sequence)) return 0;
     if (sample.send_failed) {
       suppressed_paste_key_ = key_code;
       return 0;
@@ -464,7 +458,7 @@ bool KeyboardController::HandleGameModeEnter(bool down, bool extended) {
   return true;
 }
 
-bool KeyboardController::IsPasteShortcut(int key_code) {
+bool KeyboardController::IsPasteShortcut(int key_code, bool plain_only) {
   const auto session = owner_.FindRemoteSession(owner_.controlled_remote_id_);
   if (!session || !session->CanSyncClipboard()) return false;
   std::lock_guard lock(session->remote_version_mutex_);
@@ -479,6 +473,10 @@ bool KeyboardController::IsPasteShortcut(int key_code) {
   for (auto key : preview.Held()) mods |= KeyChord::Bit(key.key_value);
   for (const auto& edge : edges) {
     if (!edge.down) continue;
+    if (plain_only) {
+      if (edge.key.key_value == 'V' && mods == KeyChord::Bit(mac ? 91 : 17)) return true;
+      continue;
+    }
     if (!mac && edge.key.key_value == 0x2D && (mods & KeyChord::Bit(0x10))) return true;
     if (edge.key.key_value == 'V' && (mods & (KeyChord::Bit(17) | KeyChord::Bit(91))) ==
         KeyChord::Bit(mac ? 91 : 17)) return true;
@@ -486,7 +484,63 @@ bool KeyboardController::IsPasteShortcut(int key_code) {
   return false;
 }
 
+bool KeyboardController::StartFilePaste(int key_code, uint64_t sequence) {
+  const auto session = owner_.FindRemoteSession(owner_.controlled_remote_id_);
+  if (!session || owner_.gallery_group_control_id_ == session->remote_id_ ||
+      !IsPasteShortcut(key_code, true)) return false;
+  auto receipt = owner_.clipboard_.RequestFilePaste();
+  if (!receipt) return false;  // Legacy peer or a platform using filesystem URLs.
+  // Consume just this key and its release. Never hold Ctrl/Cmd or queue
+  // unrelated keyboard and pointer events behind an arbitrarily long download.
+  suppressed_paste_key_ = key_code;
+  file_paste_ = PendingFilePaste{session, std::move(receipt), session->input_generation_.load(), sequence};
+  return true;
+}
+
+void KeyboardController::FlushFilePaste() {
+  if (!file_paste_) return;
+  const auto& paste = *file_paste_;
+  const auto session = paste.session.lock();
+  using State = ClipboardWriteReceipt::State;
+  const auto state = paste.receipt->state.load();
+  if (!session || session->input_generation_ != paste.input_generation ||
+      session != owner_.FindRemoteSession(owner_.controlled_remote_id_) ||
+      owner_.gallery_group_control_id_ == session->remote_id_ || !session->IsFileClipboardTarget() ||
+      !session->CanSyncClipboard() || !session->control_mouse_ || session->view_only_ ||
+      session->closing_ || session->connection_status_ != MiniRtcConnectionConnected ||
+      !owner_.clipboard_.FilePasteCurrent(*paste.receipt, paste.sequence)) {
+    file_paste_.reset();
+    return;
+  }
+  if (state == State::Pending) return;
+  file_paste_.reset();
+  if (state != State::Applied) return;
+
+  // The physical modifier may have been released while waiting. Recreate
+  // only the missing edge in the target layout, without changing the mapper.
+  bool mac = false, held = false;
+  {
+    std::lock_guard lock(session->remote_version_mutex_);
+    mac = session->remote_platform_ == HostPlatform::MacOS;
+    for (const auto& key : session->key_mapper_.Held()) {
+      if (KeyChord::Family(key.key_value) != (mac ? 0x5B : 0x11)) return;
+      held = true;
+    }
+  }
+  const auto send = [this](size_t key, uint32_t scan, bool down) {
+    RemoteAction action{};
+    action.type = ControlType::keyboard;
+    action.k = {key, scan, false, down ? KeyFlag::key_down : KeyFlag::key_up};
+    owner_.SendRemoteInput(action, 0, false, {}, GuiRuntime::KeyboardSource::RemoteCommand);
+  };
+  if (!held) send(mac ? 0x5B : 0xA2, mac ? 0 : 0x1D, true);
+  send('V', 0x2F, true);
+  send('V', 0x2F, false);
+  if (!held) send(mac ? 0x5B : 0xA2, mac ? 0 : 0x1D, false);
+}
+
 bool KeyboardController::DeferPointerForPaste(const RemoteAction& action, float wheel_delta, bool precise) {
+  if (action.m.flag != MouseFlag::move) file_paste_.reset();
   if (paste_queue_.empty()) return false;
   DeferredPointer pointer{action.m, action.mouse_display, wheel_delta, precise};
   auto* last = std::get_if<DeferredPointer>(&paste_queue_.back());
@@ -557,7 +611,7 @@ void KeyboardController::FlushPendingPaste() {
             state == State::Rejected ? "write rejected" : "acknowledgment timed out");
       }
     }
-  } else {
+  } else if (!sample.files || !StartFilePaste(paste_key.key_code, sample.copy_sequence)) {
     ForwardKey(paste_key);
   }
   queued.pop_front();
@@ -782,14 +836,9 @@ bool KeyboardController::InjectRemoteKey(int key_code, bool is_down,
               return {false, false};
             }
 
-            LogSecureDesktopInputBlocked(
-                &owner_.last_local_secure_input_block_log_tick_,
-                owner_.WindowsInputStage().c_str());
-            LOG_WARN(
-                "Secure desktop keyboard injection failed, key_code={}, "
-                "is_down={}, "
-                "response={}",
-                key_code, is_down, response);
+            if (ShouldLogWindowsInputFailure())
+              LOG_WARN("Windows service keyboard injection failed, stage={}, "
+                       "is_down={}, response={}", owner_.WindowsInputStage(), is_down, response);
             return {};
           }
           return {true, false};
@@ -821,7 +870,25 @@ InputOutcome KeyboardController::ApplyRemoteEvent(const std::string& remote_id,
   }
   state.packet.Reset();
 #endif
-#ifdef __APPLE__
+#if defined(__linux__) && !defined(__OHOS__)
+  // Only an explicit down from the same peer can repeat a press. Heartbeats
+  // reconcile held keys separately and must never generate extra keystrokes.
+  if (is_down && !IsKeyboardModifier(key.key_code) &&
+      !IsKeyboardLock(key.key_code)) {
+    const auto held = state.pressed_keys.find(key.Id());
+    if (held != state.pressed_keys.end() &&
+        owner_.devices_.NeedsKeyRepeatRelease()) {
+      const auto& previous = held->second;
+      if (!InjectRemoteKey(previous.key_code, false, previous.scan_code,
+                           previous.extended)) {
+        state.last_seen_tick = static_cast<uint32_t>(SDL_GetTicks());
+        return InputOutcome::failed;
+      }
+      // If the new down fails, the next heartbeat can restore the press.
+      state.pressed_keys.erase(held);
+    }
+  }
+#elif defined(__APPLE__)
   // macOS toggles its HID lock explicitly. Deduplicate against this peer's
   // reconciled keys, which are also cleared on disconnect.
   if (key.key_code == kVkCapsLock &&
@@ -956,7 +1023,8 @@ InputOutcome KeyboardController::InjectRemoteText(const std::string& text) {
         const std::string error =
             json.is_object() ? json.value("error", "") : "invalid_response";
         // No text or raw reply in diagnostics; commits may be passwords.
-        LOG_WARN("Secure desktop text injection failed: error={}", error);
+        if (ShouldLogWindowsInputFailure())
+          LOG_WARN("Secure desktop text injection failed: error={}", error);
         return {false, IsDesktopInputSetupPending(error)};
       });
   return injected ? InputOutcome::applied : InputOutcome::failed;

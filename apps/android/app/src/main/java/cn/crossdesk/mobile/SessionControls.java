@@ -3,7 +3,9 @@ package cn.crossdesk.mobile;
 import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.content.res.Configuration;
 import android.graphics.Color;
+import android.graphics.Rect;
 import android.graphics.drawable.GradientDrawable;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -12,14 +14,18 @@ import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.View.OnGenericMotionListener;
+import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
 import android.view.animation.PathInterpolator;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
+import android.widget.ScrollView;
+import android.widget.Switch;
 import android.widget.TextView;
 import java.util.function.IntConsumer;
+import cn.crossdesk.mobile.VirtualMousePreference.Mode;
 
 /**
  * Safe-area session chrome:
@@ -29,7 +35,7 @@ import java.util.function.IntConsumer;
  * - Full-screen FloatingKeymapEditor host
  */
 @SuppressLint("ViewConstructor")
-final class SessionControls extends FrameLayout {
+final class SessionControls extends FrameLayout implements RemoteVideoView.DesktopMouseControls {
     interface Actions {
         void disconnect();
         void display();
@@ -40,6 +46,7 @@ final class SessionControls extends FrameLayout {
             if (down) key(code);
         }
         void chord(int code, int[] modifiers);
+        default void shortcut(int code) { chord(code, new int[]{0x11}); }
         default void lockWorkstation() { }
         default void showDesktop() { }
         default void showAllWindows() { }
@@ -73,7 +80,8 @@ final class SessionControls extends FrameLayout {
     }
 
     static final String SWAP_MAC_CTRL_CMD_KEY = "swapMacCtrlCmd";
-    private boolean macHost;
+    static final String AUTO_KEYBOARD = "autoKeyboard";
+    private boolean macHost, knownHost;
 
     private final MobileUi ui;
     private final FloatingKeymapStore keymapStore;
@@ -81,6 +89,7 @@ final class SessionControls extends FrameLayout {
     private final Runnable keymapUpdated;
     private final SharedPreferences dockPrefs;
     private final SharedPreferences settingsPrefs;
+    private SharedPreferences inputDefaults;
 
     private final LinearLayout waiting;
     private final LinearLayout edgeDock;
@@ -96,6 +105,7 @@ final class SessionControls extends FrameLayout {
     private View filePanelScrim;
     private LinearLayout filePanel;
     private String filePanelPage = "files";
+
     private SessionFileList fileList;
     private RemoteFileList remoteList;
 
@@ -116,63 +126,25 @@ final class SessionControls extends FrameLayout {
     private RemoteVideoView gameVideo;
     private GamePadView gamePad;
     private boolean gameActive;
+    private boolean gameMouseVisible;
+
     boolean gameModeActive() { return gameActive; }
-    void refreshMicrophone() { }
 
-    void attachGamePad(NativeSession session, RemoteVideoView video) {
-        attachGamePad(session, video, null);
+    void refreshMicrophone() {
+        drawer.refreshState();
     }
-
-    void attachGamePad(NativeSession session, RemoteVideoView video, SharedPreferences defaults) {
-        gameSession = session;
-        gameVideo = video;
-    }
-
-    void refreshTouchCapability() {
-        if (gameVideo != null) positionMouse();
-    }
-
-    boolean menuOpen() { return drawerOpen || keymapEditor != null || filePanel != null; }
-    boolean acceptsTouchpadScroll() { return !drawerOpen && keymapEditor == null && filePanel == null && waiting.getVisibility() == GONE; }
-    boolean acceptsRemappedMouseButton() { return acceptsTouchpadScroll() && !keyboard.isOpen(); }
-    void dismissPanelOnBack() { handleBack(); }
-    boolean toggleGameMouse() { return false; }
 
     void refreshSessionControls() {
         drawer.refreshState();
     }
-
-    void closeFileBrowser() {
-        if (remoteList != null) closeFilePanel();
-    }
-
-    void fileBrowserChanged(org.json.JSONObject event) {
-        if (remoteList != null) remoteList.receive(event);
-    }
-
-    void filesChanged() {
-        if (gameSession == null) return;
-        if (fileList != null) fileList.notifyDataSetChanged();
-        SessionFiles files = gameSession.files;
-        String send = files.sendStatus();
-        String receive = files.receiveStatus();
-        StringBuilder sb = new StringBuilder();
-        if (!send.isEmpty()) sb.append(send);
-        if (!receive.isEmpty()) {
-            if (sb.length() > 0) sb.append('\n');
-            sb.append(receive);
-        }
-        drawer.setFileStatus(sb.toString(), files.size() > 0);
-        drawer.refreshState();
-    }
-
-    void videoBottomChanged(int bottom) {}
 
     private boolean dockRight = true;
     private boolean dockCollapsed = false;
     private float dockNormY = 0.28f;
 
     private final ViewTreeObserver.OnGlobalLayoutListener legacyKeyboardLayout = this::legacyKeyboardLayout;
+    private final Rect desktopBounds = new Rect();
+    private RemoteVideoSettings settings = new RemoteVideoSettings(1);
 
     private void legacyKeyboardLayout() {
         if (android.os.Build.VERSION.SDK_INT >= 30) return;
@@ -193,11 +165,10 @@ final class SessionControls extends FrameLayout {
         setMotionEventSplittingEnabled(true);
         setClipChildren(false);
         setClipToPadding(false);
-        setClipChildren(false);
-        setClipToPadding(false);
 
         dockPrefs = context.getSharedPreferences("session_dock_v1", Context.MODE_PRIVATE);
         settingsPrefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE);
+        inputDefaults = settingsPrefs;
         dockRight = dockPrefs.getBoolean("dockRight", true);
         dockCollapsed = dockPrefs.getBoolean("dockCollapsed", false);
         dockNormY = Math.max(0.08f, Math.min(0.88f, dockPrefs.getFloat("dockNormY", 0.28f)));
@@ -209,12 +180,7 @@ final class SessionControls extends FrameLayout {
             collapsedNormY = bound(settingsPrefs.getFloat(PointerBallistics.KEY_VIRTUAL_MOUSE_NORM_Y, 0.52f), 0.05f, 0.95f);
         }
 
-        keyboard = new RemoteKeyboard(context, ui, actions, () -> {
-            requestLayout();
-            updateEdgeDockVisibility();
-            positionMouse();
-            positionEdgeDock();
-        });
+        keyboard = new RemoteKeyboard(context, ui, actions, this::keyboardChanged);
         addView(keyboard, new LayoutParams(LayoutParams.MATCH_PARENT, ui.dp(44), Gravity.BOTTOM));
 
         // Waiting indicator before first video frame
@@ -264,6 +230,7 @@ final class SessionControls extends FrameLayout {
         drawerScrim.setBackgroundColor(0x66000000);
         drawerScrim.setVisibility(GONE);
         drawerScrim.setAlpha(0f);
+        drawerScrim.setClickable(true);
         drawerScrim.setOnClickListener(v -> closeDrawer());
         drawerScrim.setOnGenericMotionListener(CONSUME_MOUSE_BUTTONS);
         addView(drawerScrim, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
@@ -287,6 +254,7 @@ final class SessionControls extends FrameLayout {
             }
         });
         drawer.setVisibility(GONE);
+        drawer.setClickable(true);
         drawer.setOnGenericMotionListener(CONSUME_MOUSE_BUTTONS);
         addView(drawer, new LayoutParams(ui.dp(336), LayoutParams.MATCH_PARENT, Gravity.END));
     }
@@ -308,6 +276,7 @@ final class SessionControls extends FrameLayout {
         attachDockDragAndTap(item, action);
         return item;
     }
+
     private void toggleDockCollapsed() {
         dockCollapsed = !dockCollapsed;
         dockPrefs.edit().putBoolean("dockCollapsed", dockCollapsed).apply();
@@ -317,9 +286,10 @@ final class SessionControls extends FrameLayout {
     }
 
     private void updateEdgeDockVisibility() {
-        boolean hide = pictureInPicture || keymapEditor != null || keyboard.isOpen();
+        boolean hide = pictureInPicture || keymapEditor != null || keyboard.isOpen() || filePanel != null;
         edgeDock.setVisibility(hide ? GONE : VISIBLE);
     }
+
     private void styleEdgeDock() {
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(dockCollapsed ? 0xA818181D : 0xC418181D);
@@ -443,14 +413,18 @@ final class SessionControls extends FrameLayout {
 
     void openDrawer() {
         if (pictureInPicture) return;
+        if (gameSession != null) gameSession.cancelTextFocus();
         cancelMouseInput();
+        closeFilePanel(false);
         keymapUpdated.run();
         drawer.resetToMain();
         drawerOpen = true;
+        updateEdgeDockVisibility();
         drawerScrim.setVisibility(VISIBLE);
         drawer.setVisibility(VISIBLE);
         drawerScrim.bringToFront();
         drawer.bringToFront();
+        keyboard.bringToFront();
 
         int dw = drawerWidth(getWidth());
         ViewGroup.LayoutParams lp = drawer.getLayoutParams();
@@ -467,6 +441,7 @@ final class SessionControls extends FrameLayout {
                 .setDuration(220)
                 .setInterpolator(new PathInterpolator(0.22f, 1f, 0.36f, 1f))
                 .start();
+        positionMouse();
         keymapUpdated.run();
     }
 
@@ -486,6 +461,8 @@ final class SessionControls extends FrameLayout {
                 .withEndAction(() -> {
                     if (!drawerOpen) drawer.setVisibility(GONE);
                 }).start();
+        updateEdgeDockVisibility();
+        positionMouse();
         keymapUpdated.run();
     }
 
@@ -506,6 +483,7 @@ final class SessionControls extends FrameLayout {
                         closeKeymapEditor();
                     }
                 });
+        keymapEditor.setOnGenericMotionListener(CONSUME_MOUSE_BUTTONS);
         addView(keymapEditor, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
         keymapEditor.bringToFront();
         updateEdgeDockVisibility();
@@ -532,6 +510,7 @@ final class SessionControls extends FrameLayout {
 
         filePanelScrim = new View(getContext());
         filePanelScrim.setBackgroundColor(0x66000000);
+        filePanelScrim.setClickable(true);
         filePanelScrim.setOnClickListener(v -> closeFilePanel());
         filePanelScrim.setOnGenericMotionListener(CONSUME_MOUSE_BUTTONS);
         addView(filePanelScrim, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
@@ -576,6 +555,8 @@ final class SessionControls extends FrameLayout {
         addView(filePanel, lp);
         filePanelScrim.bringToFront();
         filePanel.bringToFront();
+        keyboard.bringToFront();
+        updateEdgeDockVisibility();
         positionMouse();
         keymapUpdated.run();
     }
@@ -608,6 +589,7 @@ final class SessionControls extends FrameLayout {
             removeView(filePanelScrim);
             filePanelScrim = null;
         }
+        updateEdgeDockVisibility();
         if (restoreMouse) {
             positionMouse();
             keymapUpdated.run();
@@ -615,9 +597,11 @@ final class SessionControls extends FrameLayout {
     }
 
     boolean isOverlayBlockingKeymap() {
-        return pictureInPicture || viewOnly || keymapEditor != null || filePanel != null || waiting.getVisibility() == VISIBLE;
+        return pictureInPicture || viewOnly || drawerOpen || keymapEditor != null
+                || filePanel != null || waiting.getVisibility() == VISIBLE;
     }
 
+    /** Returns true if Back dismissed a panel, keyboard or released mouse capture. */
     boolean handleBack() {
         if (filePanel != null) {
             if ("browser".equals(filePanelPage)) openFilePanel("files");
@@ -632,6 +616,7 @@ final class SessionControls extends FrameLayout {
             if (!drawer.handleBack()) closeDrawer();
             return true;
         }
+        if (gameVideo != null && gameVideo.releaseMouseCapture()) return true;
         return closeKeyboard();
     }
 
@@ -648,7 +633,7 @@ final class SessionControls extends FrameLayout {
     private void notifyExpandedMouseVisibility() {
         boolean expandedVisible = mouseBar != null && mouseBar.isExpanded()
                 && !pictureInPicture && !viewOnly && keymapEditor == null && filePanel == null
-                && mouseVisible && waiting.getVisibility() == GONE;
+                && !drawerOpen && mouseVisible && waiting.getVisibility() == GONE;
         if (lastNotifiedExpandedMouseVisible != expandedVisible) {
             lastNotifiedExpandedMouseVisible = expandedVisible;
             if (expandedMouseVisibilityListener != null) {
@@ -721,6 +706,7 @@ final class SessionControls extends FrameLayout {
     void setHostPlatform(String platform) {
         hostPlatform = platform == null ? "" : platform;
         macHost = "macos".equals(hostPlatform);
+        knownHost = !hostPlatform.isEmpty() && !"unknown".equals(hostPlatform);
         keyboard.setPlatform(hostPlatform);
         drawer.setPlatform(hostPlatform);
     }
@@ -734,6 +720,111 @@ final class SessionControls extends FrameLayout {
         // A local IME may consume a hardware key before Activity.dispatchKeyEvent.
         return (keyboard.editor.isFocused() && actions.preImeKey(event))
                 || super.dispatchKeyEventPreIme(event);
+    }
+
+    void attachGamePad(NativeSession session, RemoteVideoView video) {
+        attachGamePad(session, video, null);
+    }
+
+    void attachGamePad(NativeSession session, RemoteVideoView video, SharedPreferences defaults) {
+        gameSession = session;
+        gameVideo = video;
+        video.desktopControls = this;
+        inputDefaults = defaults != null ? defaults : settingsPrefs;
+        gameMouseVisible = inputDefaults.getBoolean(VirtualMousePreference.GAME_KEY, false);
+        updateAutoKeyboard();
+        if (!session.isViewOnly() && inputDefaults.getBoolean("gameMode", false)) setGameActive(true);
+        refreshTouchCapability();
+        video.setStreamFrameRate(settings.applied.frameRate);
+    }
+
+    void refreshTouchCapability() {
+        if (gameVideo == null || gameSession == null) return;
+        gameVideo.setNativeTouch(!gameSession.isViewOnly() && !gameActive
+                && inputDefaults != null && inputDefaults.getBoolean("nativeTouch", false));
+        positionMouse();
+    }
+
+    private void setGameActive(boolean active) {
+        if (active != gameActive) actions.releasePhysicalKeys();
+        gameActive = active;
+        updateAutoKeyboard();
+        if (gameVideo != null) {
+            gameVideo.setGameMode(gameActive);
+            if (gameActive) {
+                gameVideo.setFixedMousePointer(false);
+            } else {
+                gameVideo.setFixedMousePointer(settingsPrefs.getBoolean(VirtualMousePreference.FIXED_POINTER_KEY, false));
+            }
+        }
+        if (gamePad == null && active && gameVideo != null && gameVideo.getParent() instanceof ViewGroup) {
+            ViewGroup parent = (ViewGroup) gameVideo.getParent();
+            gamePad = new GamePadView(getContext(), gameSession, gameVideo, this::acceptsGameInput, this::positionMouse);
+            gamePad.setOnGenericMotionListener(CONSUME_MOUSE_BUTTONS);
+            parent.addView(gamePad, parent.indexOfChild(gameVideo) + 1, new ViewGroup.LayoutParams(-1, -1));
+        }
+        if (!active && gamePad != null) gamePad.setEditing(false);
+        updateGamePadVisibility();
+        positionMouse();
+    }
+
+    private void updateGamePadVisibility() {
+        if (gamePad != null) {
+            gamePad.setVisibility(gameActive && !pictureInPicture && waiting.getVisibility() == GONE ? VISIBLE : GONE);
+        }
+    }
+
+    private boolean acceptsGameInput() {
+        return gameActive && !pictureInPicture && !keyboard.isOpen()
+                && !drawerOpen && keymapEditor == null && filePanel == null
+                && waiting.getVisibility() == GONE;
+    }
+
+    @Override public boolean allowsMouseCapture() {
+        return acceptsTouchpadScroll() && !pictureInPicture && !keyboard.isOpen() && !drawerOpen
+                && filePanel == null && keymapEditor == null;
+    }
+
+    @Override public void desktopCaptureChanged(boolean captured) {
+        if (mouseBar != null) positionMouse();
+    }
+
+    @Override public boolean handleCapturedMouse(float px, float py, MotionEvent event) {
+        // Let open overlays close on outside click; never forward captured desktop clicks to the remote.
+        if (drawerOpen) {
+            if (!insideView(drawer, px, py) && isPrimaryPress(event)) closeDrawer();
+            return true;
+        }
+        if (filePanel != null) {
+            if (!insideView(filePanel, px, py) && isPrimaryPress(event)) closeFilePanel();
+            return true;
+        }
+        if (keymapEditor != null) return true;
+        if (edgeDock.getVisibility() == VISIBLE && insideView(edgeDock, px, py)) {
+            if (isPrimaryPress(event)) {
+                gameVideo.releaseMouseCapture();
+                openDrawer();
+            }
+            return true;
+        }
+        return false;
+    }
+
+    private static boolean isPrimaryPress(MotionEvent event) {
+        int action = event.getActionMasked();
+        return (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_BUTTON_PRESS)
+                && ((event.getButtonState() | event.getActionButton()) & MotionEvent.BUTTON_PRIMARY) != 0;
+    }
+
+    private static boolean insideView(View view, float px, float py) {
+        return view.getVisibility() == VISIBLE && px >= view.getLeft() && px < view.getRight()
+                && py >= view.getTop() && py < view.getBottom();
+    }
+
+    boolean toggleMouseCapture() {
+        return gameActive && gamePad != null
+                ? gamePad.toggleMouseCapture()
+                : gameVideo != null && gameVideo.toggleMouseCapture();
     }
 
     void attachMouseBar(FrameLayout safeArea, int controlsIndex, VirtualMouseBar bar) {
@@ -824,7 +915,9 @@ final class SessionControls extends FrameLayout {
     }
 
     void cancelMouseInput() {
+        if (gameVideo != null) gameVideo.releaseMouse();
         if (mouseBar != null) mouseBar.cancelInput();
+        if (gameActive && gamePad != null) gamePad.release();
     }
 
     void setPictureInPicture(boolean value) {
@@ -838,8 +931,8 @@ final class SessionControls extends FrameLayout {
         }
         setVisibility(value ? GONE : VISIBLE);
         updateEdgeDockVisibility();
+        updateGamePadVisibility();
         positionMouse();
-        keymapUpdated.run();
     }
 
     private void toggleMouse() {
@@ -849,7 +942,8 @@ final class SessionControls extends FrameLayout {
     private void positionMouse() {
         if (mouseBar == null) return;
         boolean visible = !pictureInPicture && !viewOnly && keymapEditor == null && filePanel == null
-                && mouseVisible && waiting.getVisibility() == GONE;
+                && !drawerOpen && mouseVisible && waiting.getVisibility() == GONE;
+        if (gameActive && !mouseVisible) visible = false;
         notifyExpandedMouseVisibility();
         if (!visible) {
             if (mouseBar.getVisibility() == VISIBLE) cancelMouseInput();
@@ -935,12 +1029,36 @@ final class SessionControls extends FrameLayout {
                 new android.graphics.Rect(0, 0, Math.max(1, bw), Math.max(1, bh))));
     }
 
+    boolean menuOpen() { return drawerOpen || keymapEditor != null || filePanel != null; }
+
+    boolean dismissPanelOnBack() { return handleBack(); }
+
+    void showControlsMenu() { openDrawer(); }
+
+    boolean acceptsTouchpadScroll() {
+        return !drawerOpen && keymapEditor == null && filePanel == null && waiting.getVisibility() == GONE;
+    }
+
+    boolean acceptsRemappedMouseButton() {
+        return acceptsTouchpadScroll() && !keyboard.isOpen()
+                && (!gameActive || (gameVideo != null && gameVideo.mouseCaptured()));
+    }
+
+    void closeFileBrowser() {
+        if (remoteList != null) closeFilePanel();
+    }
+
+    void fileBrowserChanged(org.json.JSONObject event) {
+        if (remoteList != null) remoteList.receive(event);
+    }
+
     void setMuted(boolean value) {
         drawer.setMuted(value);
     }
 
     void videoSize(int width, int height) {
         waiting.setVisibility(GONE);
+        updateGamePadVisibility();
         positionMouse();
         keymapUpdated.run();
     }
@@ -955,6 +1073,7 @@ final class SessionControls extends FrameLayout {
     }
 
     void videoSettings(RemoteVideoSettings value) {
+        settings = value;
         if (gameVideo != null) gameVideo.setStreamFrameRate(value.applied.frameRate);
         drawer.setVideoSettings(value);
     }
@@ -967,12 +1086,60 @@ final class SessionControls extends FrameLayout {
         drawer.setPrivacy(value);
     }
 
+    void filesChanged() {
+        if (gameSession == null) return;
+        if (fileList != null) fileList.notifyDataSetChanged();
+        SessionFiles files = gameSession.files;
+        String send = files.sendStatus();
+        String receive = files.receiveStatus();
+        StringBuilder sb = new StringBuilder();
+        if (!send.isEmpty()) sb.append(send);
+        if (!receive.isEmpty()) {
+            if (sb.length() > 0) sb.append('\n');
+            sb.append(receive);
+        }
+        drawer.setFileStatus(sb.toString(), files.size() > 0);
+        drawer.refreshState();
+    }
+
+    void videoBottomChanged(int bottom) { }
+
     void fileStatus(String status, boolean received) {
         drawer.setFileStatus(status, received);
     }
 
+    private void updateAutoKeyboard() {
+        if (gameSession == null) return;
+        gameSession.cancelTextFocus();
+        gameSession.autoKeyboard = !gameActive && !keyboard.isOpen()
+                && (inputDefaults == null || inputDefaults.getBoolean(AUTO_KEYBOARD, false));
+    }
+
+    private void keyboardChanged() {
+        updateAutoKeyboard();
+        updateEdgeDockVisibility();
+        requestLayout();
+        positionMouse();
+        positionEdgeDock();
+    }
+
+    void showKeyboardForTextField() {
+        if (keyboard.isOpen() || gameActive || pictureInPicture || drawerOpen || filePanel != null
+                || keymapEditor != null || gameSession == null || gameSession.isViewOnly() || viewOnly
+                || !gameSession.autoKeyboard) return;
+        Configuration config = getResources().getConfiguration();
+        if (config.keyboard == Configuration.KEYBOARD_QWERTY
+                && config.hardKeyboardHidden == Configuration.HARDKEYBOARDHIDDEN_NO) return;
+        closeDrawer();
+        keyboard.bringToFront();
+        keyboard.open();
+    }
+
     boolean closeKeyboard() {
-        return keyboard.close();
+        boolean closed = keyboard.close();
+        updateAutoKeyboard();
+        updateEdgeDockVisibility();
+        return closed;
     }
 
     void resetKeyboardContext() {
@@ -998,6 +1165,7 @@ final class SessionControls extends FrameLayout {
         closeDrawer();
         keyboard.bringToFront();
         keyboard.toggle();
+        updateAutoKeyboard();
     }
 
     private int drawerWidth(int viewportWidth) {
@@ -1062,6 +1230,11 @@ final class SessionControls extends FrameLayout {
         keyboardInsetChanged.accept(keyboard.isOpen() ? getHeight() - keyboard.getTop() : 0);
         positionEdgeDock();
         positionMouse();
+    }
+
+    @Override public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if (!focused) releaseTransientInputs();
     }
 
     @Override protected void onAttachedToWindow() {

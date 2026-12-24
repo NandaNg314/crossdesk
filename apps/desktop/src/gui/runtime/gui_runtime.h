@@ -13,8 +13,11 @@
 #include <condition_variable>
 #include <deque>
 #include <future>
+#include <map>
 #include <memory>
+#include <optional>
 #include <string>
+#include <thread>
 
 #if defined(_WIN32) || (defined(__linux__) && !defined(__OHOS__))
 namespace crossdesk::unlock { struct HostExchange; }
@@ -41,7 +44,11 @@ namespace crossdesk::unlock { struct HostExchange; }
 #include "runtime/roughtime.h"
 #include "runtime/privacy_session_policy.h"
 #include "runtime/trusted_devices.h"
+#include "runtime/wake_manager.h"
+#include "runtime/power_manager.h"
 #ifdef __APPLE__
+#include "platform/macos/gui/runtime/mac_microphone_defaults.h"
+#include "platform/macos/privacy/privacy_display_off.h"
 #include "platform/macos/gui/runtime/mac_permission_migration.h"
 #endif
 #ifdef _WIN32
@@ -50,6 +57,8 @@ namespace crossdesk::unlock { struct HostExchange; }
 #include "platform/windows/gui/runtime/session_microphone_defaults.h"
 #include "platform/windows/gui/runtime/vb_cable_setup.h"
 #include "platform/windows/input/locked_mouse_motion.h"
+#include "platform/windows/privacy/maximized_window_recovery.h"
+#include "platform/windows/privacy/privacy_display_off.h"
 #include "runtime/host_ip_policy.h"
 #include "runtime/local_host_status.h"
 #endif
@@ -58,6 +67,10 @@ namespace crossdesk {
 
 #ifdef _WIN32
 class DeviceRegistration;
+#elif defined(__linux__) && !defined(__OHOS__)
+class X11Greeter;
+class X11SessionHost;
+class X11DesktopAgent;
 #endif
 
 // Shared GUI runtime. It owns subsystem controllers and cross-cutting session
@@ -159,6 +172,7 @@ class GuiRuntime : protected gui_detail::GuiState {
   void UnmuteRemoteAudio(const std::shared_ptr<RemoteSession>& props);
   void ToggleMicrophone(const std::shared_ptr<RemoteSession>& session);
   void TickMicrophone();
+  MicrophoneInputStatus UpdateMicrophoneDefaults();
   void StopMicrophone(RemoteSession::MicrophoneUi result = RemoteSession::MicrophoneUi::off);
   void HandleMicrophoneRequest(const std::string& id, PeerEventHandler* source,
                                MicrophoneControl request);
@@ -174,6 +188,10 @@ class GuiRuntime : protected gui_detail::GuiState {
   bool microphone_capture_started_ = false;
   std::mutex incoming_microphone_mutex_;
   VirtualMicrophone virtual_microphone_;
+  bool microphone_input_failed_ = false;
+#ifdef __APPLE__
+  MacMicrophoneDefaults session_microphone_defaults_;
+#endif
 #ifdef _WIN32
   // The setup job is shared by Settings and the authorized controller waiting for it.
   void RefreshVbCableEndpoint();
@@ -255,10 +273,15 @@ class GuiRuntime : protected gui_detail::GuiState {
   void TickSessionUnlock();
 #endif
   std::optional<TrustedDevices::Device> VerifiedController(const std::string& remote_id);
-  bool TrustController(const std::string& remote_id, const std::string& expected_key);
-  bool AddTrustedDevice(const TrustedDevices::Device& device);
-  bool RemoveTrustedDevice(const std::string& public_key);
+  enum class TrustUpdateResult {
+    Saved, Existing, StorageError, SyncError, Unconfirmed, OtherSession, Disconnected
+  };
+  TrustUpdateResult AddTrustedDevice(const TrustedDevices::Device& device);
+  TrustUpdateResult RemoveTrustedDevice(const std::string& public_key);
   int SendTrustMessage(const std::string& remote_id, const nlohmann::json& message);
+  wol::WakeManager wake_;
+  power::Manager power_;
+  std::atomic<bool> power_endpoint_{false};
   std::unique_ptr<TrustedDevices> trusted_devices_;
   struct ControllerTrust {
     PeerEventHandler* events = nullptr;
@@ -304,6 +327,15 @@ class GuiRuntime : protected gui_detail::GuiState {
   void ReceiveDisplayResolutionStartup(const std::string& id, PeerEventHandler* source,
       std::vector<DisplayResolutionPreference> preferences);
   bool DisplayResolutionsReadyForCapture(const std::string& id = {});
+  bool ViewportPending() const {
+#if defined(__APPLE__)
+    return mac_follow_.pending;
+#elif defined(__linux__) && !defined(__OHOS__)
+    return linux_viewport_.pending;
+#else
+    return false;
+#endif
+  }
 
   void CloseRemoteSession(std::shared_ptr<RemoteSession> props);
   void CloseAllRemoteSessions();
@@ -368,6 +400,19 @@ class GuiRuntime : protected gui_detail::GuiState {
   PrivacyController privacy_;
   // Set before initializing callbacks; immutable for the process lifetime.
   bool unattended_host_ = false;
+#if defined(__linux__) && !defined(__OHOS__)
+  const X11Greeter* greeter_ = nullptr;
+  X11SessionHost* x11_host_ = nullptr;
+  std::shared_ptr<X11DesktopAgent> x11_desktop_;
+  // Guarded by host_information_mutex_. Retry only the current connection.
+  struct X11HostInfoRetry {
+    uint64_t connection = 0;
+    std::chrono::milliseconds delay{250};
+    std::chrono::steady_clock::time_point due{};
+  };
+  std::map<std::string, X11HostInfoRetry> x11_host_info_retries_;
+  void RetryX11HostInformation();
+#endif
 #if CROSSDESK_HAS_DEVICE_CLI
   bool UpdateMaintenanceActive() const;
   bool device_cli_only_ = false;
@@ -418,8 +463,9 @@ class GuiRuntime : protected gui_detail::GuiState {
       const std::vector<DisplayResolutionPreference>& preferences = {},
       const std::vector<DisplayResolutionInfo>* resolutions = nullptr);
   void RefreshHostCapabilities();
-  void AnnounceHostCapabilities(const std::string& id);
-  void SendHostInformation(const std::string& id, nlohmann::json information);
+  void AnnounceHostCapabilities(const std::string& id, uint64_t retry_connection = 0);
+  void SendHostInformation(const std::string& id, nlohmann::json information,
+                           uint64_t retry_connection = 0);
   std::mutex host_information_mutex_;
 #ifdef __APPLE__
   void SyncMacKeyboardInput(const std::vector<std::string>& controllers);
@@ -434,6 +480,12 @@ class GuiRuntime : protected gui_detail::GuiState {
   // Accessed only by the serialized remote input worker.
   std::unordered_map<std::string, LockedMouseMotion> locked_mouse_motion_;
   std::shared_ptr<LocalHostChannel> local_host_;
+  // GUI thread only. A replacement pipe or signaling login invalidates pending work.
+  uint64_t power_pipe_generation_ = 0, power_host_epoch_ = 0;
+  std::string power_host_channel_;
+  bool ManagedPowerReady() const;
+  bool SendManagedPower(const power::Json& message);
+  void SyncManagedPower();
   std::atomic<bool> local_gui_ready_{false};
   // The service relays clipboard writes to the attached user's desktop.
   std::atomic<bool> frontend_clipboard_sync_{false};
@@ -500,13 +552,76 @@ class GuiRuntime : protected gui_detail::GuiState {
     DisplayResolutionChange change;
     uint64_t epoch;
     uint64_t next_check = 0;
+#ifdef __APPLE__
+    bool mac_started = false;
+    bool mac_replaced = false;
+    DisplayResolution previous_mode;
+#endif
 #ifdef _WIN32
     uint64_t verify_until = 0;
     DisplayResolutionRestoration::Restore rollback;
+    bool virtual_started = false;
 #endif
   };
 #ifdef _WIN32
   bool VerifyWindowsDisplayResolution(PendingDisplayResolution& command, RemoteAction& reply);
+  bool PrepareVirtualFollow(PendingDisplayResolution& command);
+  bool StartVirtualFollow(const PendingDisplayResolution& command, const DisplayResolutionInfo& source);
+  void PollVirtualFollow();
+  void StopVirtualFollow();
+  // The application thread owns the guard. Native queries on transport
+  // threads also read the slot snapshot under windows_display_mode_mutex.
+  struct VirtualFollow {
+    enum class Phase { inactive, starting, live, replacing, restoring };
+    std::atomic<Phase> phase{Phase::inactive};
+    bool Transitioning() const {
+      const auto current = phase.load();
+      return current == Phase::starting || current == Phase::replacing || current == Phase::restoring;
+    }
+    WindowsPrivacyDisplayOff guard;
+    std::optional<DisplayResolutionInfo> source;
+    std::optional<PendingDisplayResolution> replacement;
+    std::string owner;
+    DisplayResolution target;
+    uint64_t previous_frame = 0;
+    uint64_t deadline = 0;
+  } virtual_follow_;
+#endif
+#if defined(_WIN32) || defined(__APPLE__) || (defined(__linux__) && !defined(__OHOS__))
+  bool CanFollowDisplay(const std::string& owner, int slot);
+#endif
+#if defined(__linux__) && !defined(__OHOS__)
+  struct LinuxViewport {
+    // Keep the rollback on the device thread even if the transport removes
+    // all queued requests when the controller disconnects.
+    std::optional<PendingDisplayResolution> command;
+    DisplayResolutionRestoration::Restore rollback;
+    uint64_t deadline = 0;
+    std::atomic<bool> pending{false};
+    std::atomic<DisplayResolution> frame{};
+  } linux_viewport_;
+  bool PollLinuxViewport();
+#endif
+#ifdef __APPLE__
+  struct MacFollow {
+    MacDisplayLease guard;
+    // Source is also read by host-info queries under native_display_resolution_mutex.
+    std::optional<DisplayResolutionInfo> source;
+    std::string owner;
+    std::weak_ptr<PeerEventHandler> peer;
+    DisplayResolutionChange change;
+    DisplayResolutionRestoration::Restore rollback;
+    std::atomic<bool> pending{false};
+    bool restoring = false;
+    bool cleanup_pending = false;
+    bool confirmed = false;
+    uint64_t revision = 0;
+    uint64_t deadline = 0;
+    uint64_t next_health = 0;
+  } mac_follow_;
+  void StopMacFollow(bool shutdown = false);
+  bool PollMacFollow();
+  bool PrepareMacFollow(PendingDisplayResolution& command, bool& accepted);
 #endif
   static constexpr size_t kMaxDisplayResolutionCommands = 32;
   std::mutex display_resolution_commands_mutex_;
@@ -514,14 +629,22 @@ class GuiRuntime : protected gui_detail::GuiState {
   struct InitialDisplayResolutions {
     std::weak_ptr<PeerEventHandler> source;
     DisplayResolutionStartup state;
+#ifdef _WIN32
+    // These outputs can arrive only after capture or privacy has started.
+    std::vector<DisplayResolutionPreference> deferred_vdd;
+#endif
     uint64_t generation = 0;
   };
   std::map<std::string, InitialDisplayResolutions> initial_display_resolutions_;
   uint64_t next_display_resolution_startup_ = 0;
   std::vector<DisplayResolutionInfo> last_display_resolutions_;
   uint64_t next_display_resolution_poll_ = 0;
-#ifdef _WIN32
+#if defined(_WIN32) || (defined(__linux__) && !defined(__OHOS__))
   std::atomic<bool> display_geometry_changed_{false};
+#endif
+#ifdef _WIN32
+  bool resolution_used_privacy_display_ = false;
+  std::map<std::string, MaximizedWindowRecovery> pending_window_recovery_;
 #endif
 #if defined(__linux__) && !defined(__OHOS__)
   uint64_t last_randr_generation_ = 0;
@@ -536,6 +659,33 @@ class GuiRuntime : protected gui_detail::GuiState {
   uint32_t last_privacy_revision_ = 0;
   uint64_t last_privacy_status_tick_ = 0;
   ClipboardController clipboard_;
+#ifndef __OHOS__
+  // A desktop has one input focus. A newer click from any peer invalidates
+  // an outstanding query, but only its originator can receive the reply.
+  struct FocusQuery {
+    std::string id;
+    uint64_t epoch;
+    uint32_t request;
+    int display;
+    float x, y;
+    std::chrono::steady_clock::time_point started;
+  };
+  // The capture callback may run until devices_ is destroyed.
+  std::atomic<int> caret_display_{-1};
+  std::mutex focus_mutex_;
+  std::condition_variable focus_changed_;
+  std::optional<FocusQuery> pending_focus_;
+  std::thread focus_worker_;
+  bool focus_stopping_ = false;
+  uint64_t focus_revision_ = 0;
+  struct CaretWatch;
+  CaretWatch* caret_watch_ = nullptr;  // Borrowed under focus_mutex_.
+  void OfferCaretFrame(const std::string& id, int slot, const MiniRtcVideoFrame& frame);
+  bool CanQueryTextFocus() const;
+  void QueueTextFocus(const std::string& id, const RemoteAction& action);
+  void RunTextFocus();
+  void StopTextFocus();
+#endif
   SessionDeviceManager devices_;
   FileTransferManager transfers_;
   SettingsManager settings_;

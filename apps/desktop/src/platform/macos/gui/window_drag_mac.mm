@@ -3,6 +3,7 @@
 #include "platform/macos/gui/window_colors.h"
 #include "platform/macos/input/keyboard/mac_fullscreen_shortcut.h"
 #include "platform/macos/input/mac_injected_event.h"
+#include "rd_log.h"
 
 #import <AppKit/AppKit.h>
 #import <CoreGraphics/CoreGraphics.h>
@@ -80,6 +81,18 @@ static NSTimeInterval StreamWindowAnimationDuration(NSTimeInterval duration) {
   return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion ? 0 : duration;
 }
 
+static NSSize MaximizedStreamContentSize(NSWindow* window) {
+  const NSRect available = window.screen.visibleFrame;
+  if (window.styleMask & NSWindowStyleMaskFullScreen) {
+    // Fall back to the windowed style if we missed the entry notification.
+    const auto style = window.styleMask & ~NSWindowStyleMaskFullScreen;
+    return [NSWindow contentRectForFrameRect:available styleMask:style].size;
+  }
+  // The native titlebar can include display tabs.
+  const CGFloat title_height = NSHeight(window.frame) - NSHeight(window.contentView.bounds);
+  return NSMakeSize(NSWidth(available), NSHeight(available) - title_height);
+}
+
 static void AnimateStreamWindowFrame(NSWindow* window, NSRect start,
                                      NSRect target, NSTimeInterval duration,
                                      BOOL displayDuringResize) {
@@ -104,12 +117,14 @@ static void AnimateStreamWindowFrame(NSWindow* window, NSRect start,
 @property(nonatomic, readonly) std::uint64_t activationOrder;
 @property(nonatomic, readonly) BOOL fullscreenKeyDown;
 @property(nonatomic, readonly) BOOL immersiveFullscreen;
+@property(nonatomic, readonly) NSSize windowedContentSize;
+@property(nonatomic, readonly) NSSize maximizedContentSize;
 @property(nonatomic) NSPoint fileDropLocation;
 @property(nonatomic) BOOL hasFileDropLocation;
 - (void)recordActivation:(NSNotification*)notification;
 - (void)updateFullscreenTiling:(NSWindow*)window;
 - (void)prepareForClose:(NSWindow*)window;
-- (void)resetFullscreenKey:(NSNotification*)notification;
+- (void)resetFullscreenInput:(NSNotification*)notification;
 - (void)installFullscreenShortcut:(std::function<bool()>)request forWindow:(NSWindow*)window;
 - (void)minimizeFullscreenWindow:(NSWindow*)window;
 - (CGFloat)videoInsetForContentSize:(NSSize)size inWindow:(NSWindow*)window;
@@ -132,6 +147,8 @@ static void AnimateStreamWindowFrame(NSWindow* window, NSRect start,
   std::optional<bool> _immersiveForEntry;
   std::optional<NSWindowCollectionBehavior> _savedTiling;
   id _fullscreenKeyMonitor;
+  id _topEdgeMonitor;
+  BOOL _trackingTopEdgePress;
   crossdesk::MacFullscreenShortcut _fullscreenShortcut;
 }
 
@@ -150,18 +167,53 @@ static void AnimateStreamWindowFrame(NSWindow* window, NSRect start,
         const bool down = event.type == NSEventTypeKeyDown;
         return delegate->_fullscreenShortcut.Handle(event.keyCode, cgEvent, down, request) ? nil : event;
       }];
-  [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(resetFullscreenKey:)
+  [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(resetFullscreenInput:)
       name:NSWindowDidResignKeyNotification object:window];
 }
 
 - (BOOL)fullscreenKeyDown { return _fullscreenShortcut.InProgress(); }
-- (void)resetFullscreenKey:(NSNotification*)notification {
+- (void)resetFullscreenInput:(NSNotification*)notification {
   _fullscreenShortcut = {};
+  _trackingTopEdgePress = NO;
   NSWindow* window = notification.object;
   if (!_transitioning && (window.styleMask & NSWindowStyleMaskFullScreen)) {
     // Restore desktop presentation when the user swipes to another Space.
     ReconcilePresentation(window);
   }
+}
+
+- (void)monitorFullscreenTopEdge:(NSWindow*)window {
+  // AppKit can delay or swallow a click in the top point of a fullscreen
+  // window. Route the entire press to Winit, even if it leaves that strip.
+  __weak NSView* weakView = window.contentView;
+  __weak CrossDeskStreamTransitionDelegate* weakDelegate = self;
+  _topEdgeMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:
+      NSEventMaskLeftMouseDown | NSEventMaskLeftMouseDragged | NSEventMaskLeftMouseUp
+      handler:^NSEvent*(NSEvent* event) {
+        auto* delegate = weakDelegate;
+        NSView* view = weakView;
+        NSWindow* target = view.window;
+        if (!delegate || !target.isKeyWindow || event.window != target) return event;
+        if (event.type == NSEventTypeLeftMouseDown) {
+          delegate->_trackingTopEdgePress = NO;
+          if (delegate.transitioning || !NSApp.isActive || !target.onActiveSpace) return event;
+          NSRect edge = view.bounds;
+          if (!view.isFlipped) edge.origin.y = NSMaxY(edge) - 1;
+          edge.size.height = 1;
+          const NSPoint point = [view convertPoint:event.locationInWindow fromView:nil];
+          if (!NSMouseInRect(point, edge, view.isFlipped)) return event;
+          delegate->_trackingTopEdgePress = YES;
+          [view mouseDown:event];
+        } else if (!delegate->_trackingTopEdgePress) {
+          return event;
+        } else if (event.type == NSEventTypeLeftMouseUp) {
+          delegate->_trackingTopEdgePress = NO;
+          [view mouseUp:event];
+        } else {
+          [view mouseDragged:event];
+        }
+        return nil;
+      }];
 }
 
 - (void)updateFullscreenTiling:(NSWindow*)window {
@@ -184,6 +236,11 @@ static void AnimateStreamWindowFrame(NSWindow* window, NSRect start,
 }
 
 - (void)releaseFullscreenPresentation:(NSWindow*)window {
+  if (_topEdgeMonitor) {
+    [NSEvent removeMonitor:_topEdgeMonitor];
+    _topEdgeMonitor = nil;
+    _trackingTopEdgePress = NO;
+  }
   _immersiveForEntry.reset();
   [self updateFullscreenTiling:window];
   if (!_holdsFullscreenPresentation) return;
@@ -357,12 +414,17 @@ static void AnimateStreamWindowFrame(NSWindow* window, NSRect start,
 }
 
 - (void)willToggleFullscreen:(NSNotification*)notification {
-  NSView* content = ((NSWindow*)notification.object).contentView;
+  NSWindow* window = notification.object;
+  NSView* content = window.contentView;
   if (_transitioning || _closing) return;
   _savedRedrawPolicy = content.layerContentsRedrawPolicy;
   _transitioning = YES;
   if (!_holdsFullscreenPresentation &&
       [notification.name isEqualToString:NSWindowWillEnterFullScreenNotification]) {
+    // A session can enter fullscreen before its first resolution request.
+    // Capture both restore sizes before hiding the titlebar, menu bar and Dock.
+    _windowedContentSize = content.bounds.size;
+    _maximizedContentSize = MaximizedStreamContentSize(window);
     _holdsFullscreenPresentation = YES;
     ++fullscreen_streams;
     // Apply before AppKit switches Spaces so the menu bar's rollover area is
@@ -421,6 +483,17 @@ static void AnimateStreamWindowFrame(NSWindow* window, NSRect start,
 - (void)didToggleFullscreen:(NSNotification*)notification {
   NSWindow* window = notification.object;
   [self finishTransition:window];
+  if ([notification.name isEqualToString:NSWindowDidEnterFullScreenNotification] && !_closing) {
+    if (self.immersiveFullscreen && !_topEdgeMonitor) [self monitorFullscreenTopEdge:window];
+    const NSSize content = window.contentView.bounds.size;
+    const CGFloat scale = window.backingScaleFactor;
+    float primaryScale = 1.0f;
+    const auto target = crossdesk::MacPrimaryDesktopResolution(primaryScale);
+    using crossdesk::get_logger;
+    LOG_INFO("macOS fullscreen: content={}x{} scale={} primary target={}x{} scale={}",
+             std::lround(content.width * scale), std::lround(content.height * scale),
+             scale, target.width, target.height, primaryScale);
+  }
   if ([notification.name isEqualToString:NSWindowDidExitFullScreenNotification]) {
     _windowedFrame = NSZeroRect;
     _windowedTitle = nil;
@@ -559,6 +632,60 @@ bool CenterNativeWindowOnScreen(void *opaque_slint_view) {
     NSScreen *screen = window.screen ?: NSScreen.mainScreen;
     if (!window || !screen) return false;
     CenterWindowOnScreen(window, screen);
+    return true;
+  }
+}
+
+static NSSize FullscreenContentSize(NSScreen* screen) {
+  NSSize size = screen.frame.size;
+  if (@available(macOS 12.0, *)) {
+    const auto insets = screen.safeAreaInsets;
+    size.width -= insets.left + insets.right;
+    size.height -= insets.top + insets.bottom;
+  }
+  return size;
+}
+
+DisplayResolution MacPrimaryDesktopResolution(float& scale) {
+  @autoreleasepool {
+    // AppKit lists the primary display first. mainScreen follows the key window.
+    NSScreen *primary = NSScreen.screens.firstObject;
+    if (!primary) return {};
+    scale = static_cast<float>(primary.backingScaleFactor);
+    const NSSize size = FullscreenContentSize(primary);
+    return {int(std::lround(size.width * scale)), int(std::lround(size.height * scale))};
+  }
+}
+
+bool MacStreamViewportModes(void* stream_view, float windowed_titlebar_height, bool logical,
+                            std::vector<DisplayResolution>& modes) {
+  @autoreleasepool {
+    NSView* view = (__bridge NSView*)stream_view;
+    NSWindow* window = view.window;
+    NSScreen* screen = window.screen;
+    if (!screen || window.isMiniaturized || view.inLiveResize) return false;
+    auto* delegate = (CrossDeskStreamTransitionDelegate*)
+        objc_getAssociatedObject(window, &stream_transition_key);
+    if (delegate.transitioning) return false;
+
+    // These are only extra timings for the driver. The actual request uses
+    // the video rectangle shared by the renderer and pointer mapping.
+    const auto add = [&](NSSize size, CGFloat top) {
+      const CGFloat scale = logical ? 1 : window.backingScaleFactor;
+      const DisplayResolution mode{int(std::lround(size.width * scale)) & ~1,
+                                   int(std::lround((size.height - top) * scale)) & ~1};
+      if (ValidVirtualFollowResolution(mode) && (modes.empty() || !(modes.back() == mode)))
+        modes.push_back(mode);
+    };
+    // The requested size already gets a timing. Use the two wire hints for
+    // the other sizes so leaving fullscreen can reuse a shared privacy VDD.
+    if ((window.styleMask & NSWindowStyleMaskFullScreen) && delegate.windowedContentSize.width > 0) {
+      add(delegate.windowedContentSize, windowed_titlebar_height);
+      add(delegate.maximizedContentSize, windowed_titlebar_height);
+    } else {
+      add(FullscreenContentSize(screen), 0);
+      add(MaximizedStreamContentSize(window), windowed_titlebar_height);
+    }
     return true;
   }
 }

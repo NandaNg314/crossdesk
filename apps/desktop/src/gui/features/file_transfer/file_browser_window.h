@@ -86,7 +86,8 @@ class FileBrowserWindow {
   FileTransferManager& transfers_;
   std::string remote_;
   uint64_t connection_generation_;
-  bool chinese_;
+  const bool controller_;
+  int language_;
   bool disconnected_ = false;
   bool show_pending_ = false;
   window_work_area::WindowFit fit_;

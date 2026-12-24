@@ -1,11 +1,12 @@
 # Linux 无头运行
 
-[返回 README](../README_ZH.md) · [English](HEADLESS_EN.md)
+[返回 README](README_ZH.md) · [English](HEADLESS_EN.md)
 
 无显示器的 Linux 主机可复用已有 X11 桌面，也可通过 Xvfb 创建独立虚拟桌面。画面采集、键鼠、光标和剪贴板使用同一个显示会话。
 
 先按希望看到的桌面选择方式：
 
+- 如需操作 [X11 登录界面](USER_GUIDE.md#linux-x11-login)，请开启 **开机自启**。
 - **已有桌面和打开的应用：** 按下节正常启动。
 - **服务器上的独立桌面：** 使用 [创建独立虚拟桌面](#创建独立虚拟桌面)。
 - **关闭终端后继续运行：** 查看 [后台运行](#后台运行)。
@@ -69,7 +70,7 @@ xmake r crossdesk --headless
 
 | 设置名称 | 可选值 / 格式 | 生效方式 |
 | --- | --- | --- |
-| `language` | `system` / `zh-CN` / `en-US` / `ru-RU` / `zh-Hant` / `ja` / `ko` / `de` / `fr` / `es` / `pt-BR` / `tr` / `he` / `vi` | 立即切换控制台和 GUI 语言，下次启动保留 |
+| `language` | `system` / `zh-CN` / `en-US` / `ru-RU` / `zh-Hant` / `ja` / `ko` / `de` / `fr` / `es` / `pt-BR` / `tr` / `he` / `vi` / `ar` | 立即切换控制台和 GUI 语言，下次启动保留 |
 | `codec` | `h264` / `h265` / `av1` | 保存后重新连接 |
 | `turn` | `off` / `auto` / `udp` / `tcp` / `relay` | 下次远程连接生效。`udp` 和 `tcp` 分别强制用指定协议中继，`relay` 仅使用服务端提供的中继 |
 | `network_proxy` | `http://proxy:8080`、`socks5://proxy:1080`、`system` 或 `off` | 通过固定代理连接 ID 服务，并使用经代理的 TCP 中继传输远控数据 |
@@ -117,6 +118,8 @@ Debian/Ubuntu 的普通版 `crossdesk` 不依赖 Xvfb 或 Xfce，复用已有桌
 sudo apt install xvfb xfce4 dbus
 crossdesk --headless-size 1920x1080 --headless-session startxfce4
 ```
+
+使用 **画面设置 → 分辨率 → 跟随控制窗口** 时，CrossDesk 可在自建的 Xvfb 桌面上临时匹配视频区尺寸。`--headless-size` 决定初始尺寸和匹配上限。例如，上限为 1920×1080 时，1366×758 的视频区可直接匹配，2160×1440 的视频区会按比例匹配到 1620×1080。最后一个控制端断开后，桌面恢复到首次调整前的分辨率。
 
 默认分辨率为 1920×1080，宽高必须是 320–8192 范围内的偶数。`--headless-session` 接收一个可执行程序名称或路径，通过独立的 `dbus-run-session` 启动。需要参数时，创建可执行脚本，在脚本中用 `exec` 启动桌面或窗口管理器。
 

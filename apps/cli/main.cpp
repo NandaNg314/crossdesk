@@ -1070,7 +1070,7 @@ Zoom uses the current center when no mouse position is available or the pointer 
 Local mode stays active after commands, paste or focus loss; remote input remains paused.
 Ctrl+T and Ctrl+C pass through in control mode; another Ctrl+] leaves local mode and forwards Ctrl+] if control is enabled.
 Default ANSI detail: quadrant. Default quality: high (1920x1080); ultra requests up to 3840x2160.
-Remote previews automatically adapt resolution and frame rate to network conditions.
+Remote previews prioritize resolution at every frame rate.
 Cell aspect is character width/height: auto detects terminal geometry; use --cell-aspect to calibrate.
 Display index is zero-based. ANSI cannot reproduce full desktop text at fit scale.
 Auto rendering prefers Kitty, then Sixel, then ANSI. Explicit pixel renderers require a successful probe.
@@ -1080,7 +1080,7 @@ Explicit --fps keeps a fixed preview request. Kitty transport fallback keeps the
 Preview requests above 15 use the negotiated interactive 30 FPS stream; lower requests use 1/8/15 FPS.
 bridge: private NDJSON v1, default 8 FPS, credentials on a separate inherited descriptor.
 agent: crossdesk-automation/1, structured actions and PNG screenshots; no terminal required.
-No IP direct connection, audio playback, clipboard or file transfer support.
+Terminal view and bridge use ID connection; the agent protocol also supports LAN IP direct (connect_direct) and automation clipboard/file transfers.
 )";
 } // namespace
 int main(int argc, char **argv) {

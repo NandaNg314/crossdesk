@@ -91,7 +91,7 @@ public class ControllerTest {
 
     @Test public void mouseInputSupportsMiddleButtonAndCleanRelease() {
         java.util.List<Integer> flags = new java.util.ArrayList<>();
-        RemoteMouseInput input = new RemoteMouseInput((x, y, flag, wheel) -> flags.add(flag));
+        RemoteMouseInput input = new RemoteMouseInput((x, y, flag, wheel, clickRelease) -> flags.add(flag));
         input.viewportWidth = 1000;
         input.viewportHeight = 800;
         input.virtualMiddle(true);
@@ -171,7 +171,7 @@ public class ControllerTest {
     @Test public void virtualButtonMaintainsHoldAcrossSimultaneousRelativeMotion() {
         java.util.List<Integer> flags = new java.util.ArrayList<>();
         float[] pos = {0.5f, 0.5f};
-        RemoteMouseInput input = new RemoteMouseInput((x, y, flag, wheel) -> {
+        RemoteMouseInput input = new RemoteMouseInput((x, y, flag, wheel, clickRelease) -> {
             pos[0] = x;
             pos[1] = y;
             flags.add(flag);

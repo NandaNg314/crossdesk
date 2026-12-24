@@ -1,8 +1,11 @@
 #pragma once
 
+#include <display_resolution.h>
+
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <vector>
 
 namespace crossdesk {
 
@@ -19,6 +22,9 @@ bool ConfigureOpaqueWindowChrome(void* slint_view);
 // Centers the complete AppKit window frame in its screen's usable area.
 // Returns false until its native window and screen are ready.
 bool CenterNativeWindowOnScreen(void* slint_view);
+DisplayResolution MacPrimaryDesktopResolution(float& scale);
+bool MacStreamViewportModes(void* stream_view, float windowed_titlebar_height, bool logical,
+                            std::vector<DisplayResolution>& modes);
 
 // Configures the connection or DeskHub window with a native titlebar.
 // Only DeskHub is resizable. |slint_view| is its AppKit NSView*.

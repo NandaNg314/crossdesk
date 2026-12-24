@@ -49,6 +49,9 @@ class GuiRuntime;
 class DeviceControllerFactory;
 class ScreenCapturerFactory;
 class ScreenCapturer;
+#ifdef __APPLE__
+struct MacWindowKeyMonitor;
+#endif
 
 // Owns media capture/playback and remote input devices for the active GUI
 // session. GuiRuntime supplies application intent; this class handles device
@@ -69,7 +72,15 @@ public:
 
   int InitializeScreenCapturer();
   int EnsureCaptureReady();
+  // The X11 desktop can have fewer active outputs than the greeter negotiated.
+  size_t DisplayStreamCount() const { return registered_display_stream_count_.load(); }
   int StartScreenCapturer();
+#if defined(__APPLE__) || (defined(__linux__) && !defined(__OHOS__))
+  void CommitViewport() {
+    SyncDisplayInfo();
+    capture_restart_pending_ = true;
+  }
+#endif
   int StopScreenCapturer();
   bool ReleaseRemoteMouseButtons();
   bool ReleaseRemoteMouseButtons(const std::string& remote_id,
@@ -138,6 +149,9 @@ public:
   void PushAudio(const std::string& remote_id, const char *data, size_t size);
 
   bool SupportsTextInput() const;
+#if defined(__linux__) && !defined(__OHOS__)
+  bool NeedsKeyRepeatRelease() const;
+#endif
 #ifdef __APPLE__
   bool MacInputMethodActive() const { return mac_keyboard_source_.UsesInputMethod(); }
   bool SendMacKeyboardCommand(const KeyboardKey& key, bool down, uint64_t modifiers);
@@ -183,7 +197,7 @@ private:
   bool ShouldSendCapturedFrame(std::chrono::steady_clock::time_point now,
                                int fps);
   bool ShouldCaptureCursor() const;
-  bool SyncDisplayInfo();
+  std::vector<DisplayInfo> SyncDisplayInfo();
   void RefreshIdleDisplays();
   void UpdateSpeakerCaptureOptions(const std::vector<std::string>& controllers);
   std::vector<std::string> DisplayViewers(int slot, std::optional<bool> separate_cursor = {}) const;
@@ -240,7 +254,6 @@ private:
 #ifdef __APPLE__
   MacHeadlessDisplay headless_display_;
   MacKeyboardInputSource mac_keyboard_source_;
-  struct MacWindowKeyMonitor;
   std::shared_ptr<MacWindowKeyMonitor> window_key_monitor_;
   void MonitorMacWindowKeys();
 #endif
@@ -281,9 +294,6 @@ private:
   std::mutex capture_delivery_mutex_;
   std::atomic<bool> capture_restart_pending_{true};
   bool last_frame_from_secure_desktop_ = false;
-  // Polled on the device thread. Capture workers only read the final rate.
-  std::unordered_map<std::string, int> source_frame_limits_;
-  std::chrono::steady_clock::time_point next_source_limit_poll_{};
   std::atomic<int> capture_frame_rate_{60};
   std::chrono::steady_clock::time_point next_frame_deadline_{};
   std::chrono::steady_clock::time_point next_capture_start_retry_{};

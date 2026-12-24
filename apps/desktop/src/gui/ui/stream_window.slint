@@ -3,7 +3,7 @@ import { LinuxTitlebar, LinuxTitlebarStyle } from "linux_titlebar.slint";
 import { SurfaceSeparator, FlatSurface, UiSurface } from "ui_surface.slint";
 import { UiRadius } from "ui_radius.slint";
 import { RoundedLineEdit } from "rounded_line_edit.slint";
-import { ScrollView, Slider, CheckBox } from "std-widgets.slint";
+import { ScrollView, Slider, CheckBox, Spinner } from "std-widgets.slint";
 import { WorkbenchButton } from "workbench_controls.slint";
 import { SettingsSelect, SettingsButton } from "settings_controls.slint";
 import { KeyboardMappingDialog, MappingStrings } from "keyboard_mapping.slint";
@@ -27,6 +27,7 @@ export struct NetworkStatsRow {
 }
 
 export global StreamStrings {
+    in-out property <string> power: "Power management";
     in-out property <string> send-shortcut: "Send Shortcut";
     in-out property <string> window-minimize: "Minimize";
     in-out property <string> window-maximize: "Maximize";
@@ -50,9 +51,13 @@ export global StreamStrings {
     in-out property <string> frame-rate: "Capture frame rate";
     in-out property <string> video-bitrate: "Max bitrate";
     in-out property <string> bitrate-auto: "Auto";
+    in-out property <string> adaptation-policy: "Video preference";
     in-out property <string> quality-low: "Low";
     in-out property <string> quality-medium: "Medium";
     in-out property <string> quality-high: "High";
+    in-out property <string> priority-frame-rate: "Frame rate";
+    in-out property <string> priority-quality: "Quality";
+    in-out property <string> priority-balanced: "Balanced";
 
     in-out property <string> open-display-window: "Open in separate window";
     in-out property <string> cannot-open-display-window: "This display cannot be opened in a separate window.";
@@ -73,6 +78,8 @@ export global StreamStrings {
     in-out property <string> clipboard-global-off: "Turn on clipboard sync in Settings first";
     in-out property <string> mute: "Mute";
     in-out property <string> select-file: "Select File to Send";
+    in-out property <string> file-browser-tooltip: "File transfers\nOpening this allows the other device to browse your folders and send files during this session.";
+    in-out property <string> file-request-hint: "The other device wants to transfer files. Click the folder button.";
     in-out property <string> show-stats: "Show network status";
     in-out property <string> hide-stats: "Hide network status";
     in-out property <string> fullscreen: "Fullscreen";
@@ -127,15 +134,23 @@ component StreamControlSurface inherits FlatSurface {
 component StreamNotice inherits FlatSurface {
     in property <string> text;
     in property <length> text-size: ImGuiFontStyle.base;
-    preferred-width: message.preferred-width + 24px;
+    in property <bool> busy: false;
+    private property <length> spinner-space: root.busy ? 24px : 0px;
+    preferred-width: message.preferred-width + 24px + root.spinner-space;
     height: message.preferred-height + 20px;
     background: UiTheme.warning-fill(#fff4d6);
     outline-color: UiTheme.pick(#e8c56a, #a27e42);
     border-radius: UiRadius.surface;
     message := Text {
-        x: 12px; y: 10px; width: parent.width - 24px;
+        x: 12px; y: 10px;
+        width: parent.width - 24px - root.spinner-space;
         text: root.text; color: UiTheme.warning-text(#805b12);
         font-size: root.text-size; wrap: word-wrap;
+    }
+    if root.busy: Spinner {
+        x: message.x + message.width + 8px;
+        y: (parent.height - self.height) / 2;
+        width: 16px; height: 16px; indeterminate: true;
     }
 }
 
@@ -1048,10 +1063,16 @@ export component StreamWindow inherits Window {
     in property <image> frame;
     in property <bool> has-frame: false;
     in property <string> status-text: "";
+    in property <string> recovery-text;
+    in property <string> recovery-button;
+    in property <bool> recovery-retry;
+    callback retry-connection();
     in property <string> receiving-text: "";
+    in property <string> resizing-text: "";
     // A disconnect can arrive while a minimized window still holds its last frame.
     private property <bool> show-frame: root.has-frame && root.status-text == "";
     in property <string> service-warning: "";
+    in property <string> input-warning: "";
     in property <string> video-warning: "";
     private property <string> drop-error;
     public function show-drop-error(message: string) {
@@ -1217,17 +1238,21 @@ export component StreamWindow inherits Window {
         ? StreamStrings.requesting-lock
         : root.drop-error != "" ? root.drop-error
         : root.video-warning != "" ? root.video-warning
+        : root.input-warning != "" ? root.input-warning
         : microphone-hint-timer.running ? root.microphone-tooltip
         : !root.service-warning-expired ? root.service-warning : "";
+    private property <bool> show-resizing-notice: root.resizing-text != "" && root.status-text == ""
+        && root.warning-text == "" && !root.modal-visible && !root.control-menu-open
+        && !root.fullscreen-transitioning;
     in property <bool> video-settings-enabled: false;
     in property <string> video-settings-feedback: "";
     in-out property <int> video-quality-index: 2;
     in property <bool> high-frame-rate-supported;
     private property <[string]> standard-frame-rates: ["30 fps", "60 fps"];
-    private property <[string]> all-frame-rates: ["30 fps", "60 fps", "120 fps", "144 fps"];
     in-out property <int> frame-rate-index: 1;
     in-out property <int> video-bitrate-index: 0;
-    callback change-video-settings(int, int, int);
+    in-out property <int> adaptation-policy-index: 1;
+    callback change-video-settings(int, int, int, int);
     in-out property <float> mouse-sensitivity-percent: 100;
     in-out property <float> wheel-sensitivity-percent: 100;
     in property <string> sensitivity-error;
@@ -1243,20 +1268,7 @@ export component StreamWindow inherits Window {
     in property <[string]> remote-resolutions;
     in property <bool> remote-resolution-visible: false;
     in property <int> remote-resolution-index: -1;
-    private property <int> resolution-selection: -1;
-    changed remote-resolution-index => { root.resolution-selection = root.remote-resolution-index; }
-    resolution-confirmation-timer := Timer {
-        interval: 1ms;
-        running: false;
-        triggered => {
-            self.running = false;
-            root.resolution-selection = root.remote-resolution-index;
-        }
-    }
-    function restore-confirmed-resolution() {
-        resolution-confirmation-timer.running = true;
-        resolution-confirmation-timer.restart();
-    }
+    in property <string> follow-resolution;
     in property <bool> remote-resolution-enabled: false;
     in property <string> remote-resolution-feedback: "";
     callback change-remote-resolution(int);
@@ -1288,6 +1300,32 @@ export component StreamWindow inherits Window {
     in property <string> stats-encoder: "—";
     in property <string> stats-decoder: "—";
     in property <bool> stats-encryption-enabled: false;
+    in property <bool> file-browser-supported;
+    in property <bool> file-browser-requested;
+    private property <bool> file-request-shown;
+    private property <bool> can-show-file-request: root.file-browser-requested
+        && root.session-connected && root.window-active && !root.view-only
+        && !root.game-mouse-active && !root.remote-pointer-active && !root.control-drag-pending
+        && !root.control-menu-open && !root.modal-visible && !root.fullscreen-transitioning;
+    changed file-browser-requested => {
+        if !root.file-browser-requested {
+            root.file-request-shown = false;
+            file-request-timer.running = false;
+        }
+    }
+    changed can-show-file-request => {
+        if root.can-show-file-request && !root.file-request-shown {
+            root.file-request-shown = true;
+            root.control-expanded = true;
+            file-request-timer.running = true;
+            file-request-timer.restart();
+        }
+    }
+    file-request-timer := Timer {
+        running: false;
+        interval: 10s;
+        triggered => { self.running = false; }
+    }
     in property <bool> file-transfer-visible: false;
     in property <[FileTransferEntry]> file-transfers;
 
@@ -1314,6 +1352,7 @@ export component StreamWindow inherits Window {
     in property <bool> secure-attention-available;
     private property <bool> shortcuts-enabled: root.shortcuts-visible && root.mouse-control-enabled
         && !root.view-only && !root.modal-visible;
+    callback power-management();
     callback send-shortcut(string);
     callback toggle-mouse-control;
     callback toggle-privacy;
@@ -1414,10 +1453,9 @@ export component StreamWindow inherits Window {
     in-out property <bool> video-menu-open: false;
     changed video-menu-open => { if !self.video-menu-open { root.commit-input-sensitivity(); } }
     private property <length> video-menu-width: min(320px, video.width - 8px);
-    // Quality, frame rate, keyboard and two sensitivity rows, plus optional resolution.
     private property <length> settings-content-height:
-        2 * 10px - StreamSettingsStyle.row-spacing
-        + (root.remote-resolution-visible ? 6 : 5) * (StreamSettingsStyle.labeled-row-height + StreamSettingsStyle.row-spacing)
+        2 * 10px + StreamSettingsStyle.labeled-row-height
+        + (root.remote-resolution-visible ? 7 : 6) * (StreamSettingsStyle.labeled-row-height + StreamSettingsStyle.row-spacing)
         + (root.global-keyboard-hook-visible ? 2 : 1) * (28px + StreamSettingsStyle.row-spacing)
         + (root.video-settings-enabled && root.video-settings-feedback == "" ? 0px : 38px)
         + (root.sensitivity-error == "" ? 0px : 28px)
@@ -1592,8 +1630,9 @@ export component StreamWindow inherits Window {
     private property <length> immersive-control-pos-y: -1px;
     private property <length> control-press-x: 0px;
     private property <length> control-press-y: 0px;
-    private property <length> titlebar-height:
-        root.fullscreen-enabled || root.native-display-tabs ? 0px : root.windows-titlebar ? root.windows-caption-height : LinuxTitlebarStyle.height;
+    out property <length> windowed-titlebar-height:
+        root.native-display-tabs ? 0px : root.windows-titlebar ? root.windows-caption-height : LinuxTitlebarStyle.height;
+    private property <length> titlebar-height: root.fullscreen-enabled ? 0px : root.windowed-titlebar-height;
     callback begin-control-drag(length, length);
     callback move-control-drag(length, length);
     callback end-control-drag;
@@ -1933,7 +1972,7 @@ export component StreamWindow inherits Window {
             }
 
             Text {
-                visible: !root.show-frame && self.text != "";
+                visible: !root.show-frame && self.text != "" && !root.show-resizing-notice;
                 text: root.status-text != "" ? root.status-text : root.receiving-text;
                 color: root.status-text != "" ? white : #ffffffea;
                 font-size: root.status-text != "" ? ImGuiFontStyle.prominent : 14px;
@@ -2224,7 +2263,13 @@ export component StreamWindow inherits Window {
                     muted: root.view-only;
                     x: microphone-button.x + root.control-microphone-width;
                     y: (parent.height - self.height) / 2;
-                    icon: FontAwesomeIcons.folder-open; tooltip: StreamStrings.select-file;
+                    icon: FontAwesomeIcons.folder-open;
+                    tooltip: root.file-browser-supported ? StreamStrings.file-browser-tooltip : StreamStrings.select-file;
+                    accessible-role: button;
+                    accessible-label: self.tooltip;
+                    accessible-enabled: self.action-enabled;
+                    accessible-action-default => { if self.action-enabled { self.clicked(); } }
+                    selected: file-request-timer.running && root.can-show-file-request;
                     clicked => { root.close-control-menus(); root.select-file(); }
                 }
                 clipboard-button := ControlBarButton {
@@ -2758,9 +2803,17 @@ export component StreamWindow inherits Window {
                         color: root.disconnect-lock-failed ? UiTheme.danger-text : UiTheme.secondary-text(#667085);
                         font-size: 12px; wrap: word-wrap;
                     }
+                    power-menu := WorkbenchButton {
+                        x: disconnect-header.x; width: disconnect-header.width;
+                        y: disconnect-message.y + disconnect-message.height + (self.visible ? 10px : 0px);
+                        visible: root.session-connected && !root.view-only && !root.disconnect-lock-pending;
+                        height: self.visible ? 32px : 0px;
+                        text: StreamStrings.power;
+                        clicked => { root.close-control-menus(); root.power-management(); }
+                    }
                     disconnect-actions := HorizontalLayout {
                         x: disconnect-header.x; width: disconnect-header.width;
-                        y: disconnect-message.y + disconnect-message.height + 14px;
+                        y: power-menu.y + power-menu.height + 14px;
                         height: 34px; spacing: 12px;
                         cancel-disconnect := WorkbenchButton {
                             width: max(128px, self.content-width);
@@ -2851,21 +2904,19 @@ export component StreamWindow inherits Window {
                         height: root.settings-content-height;
                         padding: 10px; spacing: StreamSettingsStyle.row-spacing;
                         padding-right: root.settings-content-height > root.video-menu-height ? 24px : 10px;
-                        if root.remote-resolution-visible: VerticalLayout {
-                            spacing: 4px;
-                            Text { text: StreamStrings.remote-resolution; color: UiTheme.secondary-text(#5c626c); font-size: 11px; height: 18px; }
+                        if root.remote-resolution-visible: StreamSettingRow {
+                            label: StreamStrings.remote-resolution;
+                            value-text: root.follow-resolution;
                             SettingsSelect {
                                 height: StreamSettingsStyle.control-height;
                                 width: parent.width;
                                 maximum-popup-height: 240px;
                                 model: root.remote-resolutions;
-                                current-index <=> root.resolution-selection;
+                                // Keep the host-confirmed mode until the request succeeds.
+                                controlled-selection: true;
+                                current-index: root.remote-resolution-index;
                                 enabled: root.remote-resolution-enabled;
-                                selected(index) => {
-                                    root.change-remote-resolution(index);
-                                    // Restore the host-confirmed value after selection.
-                                    root.restore-confirmed-resolution();
-                                }
+                                selected(index) => { root.change-remote-resolution(index); }
                             }
                         }
                         if root.remote-resolution-visible && root.remote-resolution-feedback != "": Text {
@@ -2876,19 +2927,25 @@ export component StreamWindow inherits Window {
                             label: StreamStrings.video-quality;
                             options: [StreamStrings.quality-low, StreamStrings.quality-medium, StreamStrings.quality-high];
                             selected: root.video-quality-index; enabled: root.video-settings-enabled;
-                            choose(index) => { root.change-video-settings(index, root.frame-rate-index, root.video-bitrate-index); }
+                            choose(index) => { root.change-video-settings(index, root.frame-rate-index, root.adaptation-policy-index, root.video-bitrate-index); }
                         }
                         VideoSettingRow {
                             label: StreamStrings.frame-rate;
-                            options: root.high-frame-rate-supported ? ["30", "60", "90", "120", "144"] : root.standard-frame-rates;
+                            options: root.high-frame-rate-supported ? ["30", "60", "90", "120", "144", "165", "180", "240"] : root.standard-frame-rates;
                             selected: root.frame-rate-index; enabled: root.video-settings-enabled;
-                            choose(index) => { root.change-video-settings(root.video-quality-index, index, root.video-bitrate-index); }
+                            choose(index) => { root.change-video-settings(root.video-quality-index, index, root.adaptation-policy-index, root.video-bitrate-index); }
                         }
                         VideoSettingRow {
                             label: StreamStrings.video-bitrate;
                             options: [StreamStrings.bitrate-auto, "10M", "20M", "35M", "50M", "80M"];
                             selected: root.video-bitrate-index; enabled: root.video-settings-enabled;
-                            choose(index) => { root.change-video-settings(root.video-quality-index, root.frame-rate-index, index); }
+                            choose(index) => { root.change-video-settings(root.video-quality-index, root.frame-rate-index, root.adaptation-policy-index, index); }
+                        }
+                        VideoSettingRow {
+                            label: StreamStrings.adaptation-policy;
+                            options: [StreamStrings.priority-frame-rate, StreamStrings.priority-quality, StreamStrings.priority-balanced];
+                            selected: root.adaptation-policy-index; enabled: root.video-settings-enabled;
+                            choose(index) => { root.change-video-settings(root.video-quality-index, root.frame-rate-index, index, root.video-bitrate-index); }
                         }
                         if !root.video-settings-enabled || root.video-settings-feedback != "": Text {
                             text: root.video-settings-enabled ? root.video-settings-feedback : StreamStrings.video-settings-unavailable; wrap: word-wrap;
@@ -2938,6 +2995,16 @@ export component StreamWindow inherits Window {
                 }
             }
 
+            if file-request-timer.running && root.can-show-file-request
+                && root.control-expanded && root.control-content-visible
+                && !(root.hovered-control.text != "" && root.control-tooltip-visible): HoverTooltip {
+                text: StreamStrings.file-request-hint;
+                available-width: min(280px, video.width - 8px);
+                x: clamp(control.x + file-button.x + file-button.width / 2 - self.width / 2,
+                    4px, video.width - self.width - 4px);
+                y: root.control-panel-y(self.height);
+                z: 12;
+            }
             if root.hovered-control.text != "" && root.control-tooltip-visible: HoverTooltip {
                 text: root.hovered-control.text;
                 available-width: min(240px, video.width - 8px);
@@ -2995,11 +3062,13 @@ export component StreamWindow inherits Window {
                 command(op, i) => { root.mapping-command(op, i); }
                 close => { root.mapping-open = false; }
             }
-            if root.warning-text != "" && !root.modal-visible: StreamNotice {
+            if (root.warning-text != "" || root.show-resizing-notice) && !root.modal-visible: StreamNotice {
                 x: (parent.width - self.width) / 2;
                 y: 12px;
-                width: min(root.disconnect-lock-pending ? self.preferred-width : 600px, parent.width - 32px);
-                text: root.warning-text;
+                width: min(root.disconnect-lock-pending || root.show-resizing-notice
+                    ? self.preferred-width : 600px, parent.width - 32px);
+                busy: root.show-resizing-notice;
+                text: root.show-resizing-notice ? root.resizing-text : root.warning-text;
                 z: 12;
                 Timer {
                     running: root.service-warning != "" && !root.service-warning-expired;
@@ -3227,6 +3296,41 @@ export component StreamWindow inherits Window {
                 root.pointer-shift = event.modifiers.shift;
                 root.scroll-input(event.delta-x, event.delta-y, 0px, 0px);
                 accept
+            }
+        }
+
+        if root.recovery-text != "": Rectangle {
+            z: 202;
+            y: root.titlebar-height;
+            width: parent.width;
+            height: parent.height - self.y;
+            background: #13171e;
+            TouchArea { }
+            Text {
+                x: 24px; width: parent.width - 48px;
+                y: parent.height / 2 - self.height - 12px;
+                height: self.preferred-height;
+                text: root.recovery-text;
+                wrap: word-wrap;
+                color: white;
+                font-size: ImGuiFontStyle.prominent;
+                horizontal-alignment: center;
+            }
+            HorizontalLayout {
+                y: parent.height / 2 + 12px;
+                height: 36px;
+                spacing: 12px;
+                alignment: center;
+                SecondaryButton {
+                    width: 136px;
+                    text: root.recovery-retry ? StreamStrings.window-close : StreamStrings.cancel;
+                    clicked => { root.disconnect(); }
+                }
+                if root.recovery-retry: PrimaryButton {
+                    width: 156px;
+                    text: root.recovery-button;
+                    clicked => { root.retry-connection(); }
+                }
             }
         }
 

@@ -1,3 +1,4 @@
+import { WakeDialog, WakeUi } from "wake_dialog.slint";
 import { UiTheme } from "ui_theme.slint";
 import { LinuxTitlebar, LinuxTitlebarStyle } from "linux_titlebar.slint";
 import { SurfaceSeparator, FlatSurface, UiSurface } from "ui_surface.slint";
@@ -245,6 +246,8 @@ export global UiStrings {
     in-out property <string> mute-local-audio: "Sound on controller only";
     in-out property <string> capture-all-audio-outputs: "Capture all audio outputs";
     in-out property <string> capture-all-audio-outputs-hint;
+    in-out property <string> auto-switch-microphone-input;
+    in-out property <string> auto-switch-microphone-input-hint;
     in-out property <string> privacy-on-connect: "Privacy screen on connect";
     in-out property <string> lock-on-disconnect: "Lock screen on disconnect";
     in-out property <string> file-save-path: "File save path";
@@ -709,6 +712,7 @@ export component MainWindow inherits Window {
     }
     in property <bool> ip-direct-enabled: true;
     in property <bool> id-connections-blocked;
+    in property <string> id-outgoing-unavailable;
     in property <int> network-mode-saved: 2;
     in property <bool> network-mode-editable: true;
     private property <bool> ip-only-saved: root.network-mode-saved == 1;
@@ -788,6 +792,7 @@ export component MainWindow inherits Window {
     }
     function submit-connection() {
         if root.connection-pending || root.lan-connecting { return; }
+        if !root.lan-mode && root.id-outgoing-unavailable != "" { return; }
         if root.lan-mode {
             root.request-lan-connection(root.remote-id-input, "", false, root.connect-view-only);
         } else { root.connect-requested(root.remote-id-input); }
@@ -1052,7 +1057,7 @@ export component MainWindow inherits Window {
     in property <string> portable-service-status: "";
     in-out property <bool> portable-service-do-not-remind: false;
 
-    in-out property <int> language-index: 13;
+    in-out property <int> language-index: 14;
     in property <[string]> language-options;
     in-out property <int> theme-index: 0;
     in property <[string]> theme-options;
@@ -1072,7 +1077,6 @@ export component MainWindow inherits Window {
     in-out property <bool> self-hosted-enabled: false;
     in-out property <bool> autostart-enabled: false;
     in property <bool> autostart-available: true;
-    in property <bool> service-autostart-platform: false;
     in property <string> service-autostart-hint;
     in property <bool> autostart-system-managed: false;
     in property <AutostartStatus> autostart-status: AutostartStatus.checking;
@@ -1099,6 +1103,8 @@ export component MainWindow inherits Window {
     in-out property <bool> mute-local-audio: false;
     in property <bool> capture-all-audio-outputs-available: false;
     in-out property <bool> capture-all-audio-outputs: false;
+    in property <bool> auto-switch-microphone-input-available: false;
+    in-out property <bool> auto-switch-microphone-input: true;
     in property <bool> privacy-setting-available: false;
     in-out property <bool> privacy-on-connect-enabled: false;
     in-out property <bool> privacy-local-unlock-allowed: true;
@@ -1118,6 +1124,7 @@ export component MainWindow inherits Window {
     in property <string> device-fingerprint;
     in property <string> trusted-devices-error;
     in property <string> trusted-devices-notice;
+    in property <bool> trust-update-pending;
     in property <string> trust-copy-error;
     in property <string> trust-copy-notice;
     in-out property <string> trust-pairing-input;
@@ -1277,7 +1284,7 @@ export component MainWindow inherits Window {
         && !root.permission-dialog-open && !root.wayland-notice-open
         && !root.portable-service-dialog-open
         && !root.portable-service-suppressed-notice-open
-        && root.offline-warning == "" && root.untrusted-target == "" && root.lan-access-warning == "";
+        && !WakeUi.opened && root.offline-warning == "" && root.untrusted-target == "" && root.lan-access-warning == "";
     out property <bool> can-show-release-welcome: !root.release-welcome-open
         && root.main-unobstructed;
     // Background downloads use the status bar. Opening or dismissing the
@@ -1536,6 +1543,10 @@ export component MainWindow inherits Window {
                         if root.about-page != AboutPage.overview { root.about-back(); }
                         else { root.about-open = false; }
                     }
+                    return accept;
+                }
+                if WakeUi.opened {
+                    if event.text == Key.Escape { WakeUi.action("cancel", ""); }
                     return accept;
                 }
                 if root.invite-dialog-open {
@@ -2061,14 +2072,15 @@ export component MainWindow inherits Window {
                 Text {
                     x: 16px; y: 133px; width: parent.width - 32px; height: 24px;
                     text: root.connection-input-error != "" ? root.connection-input-error
-                        : root.lan-mode ? GalleryStrings.texts[87] : "";
+                        : root.lan-mode ? GalleryStrings.texts[87] : root.id-outgoing-unavailable;
                     font-size: 11px; color: root.connection-input-error != "" ? UiTheme.error-text(#be3d42) : WorkbenchStyle.muted-text; wrap: word-wrap;
                 }
                 WorkbenchButton {
                     x: 16px; y: 158px; width: parent.width - 32px; height: 36px;
                     primary: true;
                     text: root.connection-pending || root.lan-connecting ? GalleryStrings.texts[56] : UiStrings.connect;
-                    enabled: !root.connection-pending && !root.lan-connecting;
+                    enabled: !root.connection-pending && !root.lan-connecting
+                        && (root.lan-mode || root.id-outgoing-unavailable == "");
                     clicked => { root.submit-connection(); }
                 }
             }
@@ -2333,13 +2345,14 @@ export component MainWindow inherits Window {
                                     {label: GalleryStrings.texts[252],
                                      enabled: connection.platform == "windows" || connection.platform == "linux" || connection.platform == "unknown",
                                      disabled-reason: connection.platform == "macos" ? GalleryStrings.texts[255] : GalleryStrings.texts[256]},
+                                    {label: GalleryStrings.texts[313], enabled: true},
                                     {label: GalleryStrings.texts[95], enabled: true},
                                 ];
                                 items: connection.incoming ? self.incoming-actions : self.outgoing-actions;
                                 item-icons: [FontAwesomeIcons.pen,
                                     connection.incoming ? FontAwesomeIcons.trash-can : FontAwesomeIcons.tags,
-                                    FontAwesomeIcons.key, FontAwesomeIcons.lock, FontAwesomeIcons.trash-can];
-                                destructive-index: connection.incoming ? 1 : 4;
+                                    FontAwesomeIcons.key, FontAwesomeIcons.lock, FontAwesomeIcons.signal, FontAwesomeIcons.trash-can];
+                                destructive-index: connection.incoming ? 1 : 5;
                                 opened => { root.recent-tooltip-visible = false; root.copy-feedback = CopyFeedback.idle; }
                                 selected(action) => {
                                     root.copy-feedback = CopyFeedback.idle;
@@ -2356,6 +2369,8 @@ export component MainWindow inherits Window {
                                         root.edit-windows-lock = action == 3 && connection.platform == "windows";
                                         root.password-device-name = connection.display-name;
                                         root.password-device-id = connection.remote-id;
+                                    } else if action == 4 && !connection.incoming {
+                                        WakeUi.action("open", connection.remote-id);
                                     } else if action == 1 && !connection.incoming {
                                         root.open-device-groups(connection.remote-id, connection.display-name, connection.endpoint);
                                     }
@@ -2627,7 +2642,7 @@ export component MainWindow inherits Window {
                     horizontal-stretch: 0;
                     font-size: 11px; color: WorkbenchStyle.muted-text; vertical-alignment: center;
                 }
-                if !root.lan-mode && !status-bar.online: WorkbenchButton {
+                if !root.lan-mode && !status-bar.online && root.id-outgoing-unavailable == "": WorkbenchButton {
                     width: max(64px, reconnect-label-metrics.preferred-width + 22px);
                     height: 22px;
                     text: UiStrings.signal-reconnect;
@@ -3871,7 +3886,7 @@ export component MainWindow inherits Window {
                         }
                         SettingsGroup {
                             title: GalleryStrings.texts[116];
-                            rows: 6 + (root.proxy-mode-index > 0 ? (proxy-row.stacked ? 3 : 2) : 0) + (root.proxy-check-result != "" ? 2 : 0) + (root.proxy-mode-index == 2 ? (root.proxy-username != "" ? 4 : 2) : 0) + (root.can-change-ip-only ? 0 : 2);
+                            rows: 6 + (root.proxy-mode-index > 0 ? (proxy-row.stacked ? 3 : 2) : 0) + (root.proxy-check-result != "" ? 2 : 0) + (root.proxy-mode-index == 2 ? (root.proxy-username != "" ? 4 : 2) : 0);
                             SettingsRow {
                                 label: GalleryStrings.texts[257]; label-reserve: mode-select.width + 28px;
                                 mode-select := SettingsSelect {
@@ -3882,14 +3897,6 @@ export component MainWindow inherits Window {
                                         root.can-change-ip-only || root.ip-only-saved,
                                         !root.ip-only-saved || root.can-change-ip-only];
                                     current-index <=> root.network-mode-index;
-                                }
-                            }
-                            if !root.can-change-ip-only: Rectangle {
-                                height: 72px;
-                                Text {
-                                    x: 12px; width: parent.width - 24px; height: 70px;
-                                    color: WorkbenchStyle.muted-text; font-size: 11px; wrap: word-wrap;
-                                    text: GalleryStrings.texts[249];
                                 }
                             }
                             SettingsToggleRow {
@@ -4004,8 +4011,9 @@ export component MainWindow inherits Window {
                         }
                         SettingsGroup {
                             title: GalleryStrings.texts[120];
-                            rows: 6 + (root.privacy-mode-options.length > 0 ? 1 : 0) + (root.mute-local-audio-available ? 1 : 0)
+                            rows: 6 + (WakeUi.available ? 1 : 0) + (root.privacy-mode-options.length > 0 ? 1 : 0) + (root.mute-local-audio-available ? 1 : 0)
                                 + (root.capture-all-audio-outputs-available ? 1 : 0)
+                                + (root.auto-switch-microphone-input-available ? 1 : 0)
                                 + (root.vb-cable-setup-visible ? 1 : 0)
                                 + (root.mac-permission-settings-visible ? 1 : 0)
                                 + (root.portable-service-settings-visible ? 1 : 0);
@@ -4022,6 +4030,13 @@ export component MainWindow inherits Window {
                                 checked <=> root.capture-all-audio-outputs;
                                 hover-changed(show, px, py) => {
                                     root.update-toggle-hint(UiStrings.capture-all-audio-outputs-hint, show, px, py);
+                                }
+                            }
+                            if root.auto-switch-microphone-input-available: SettingsHintToggleRow {
+                                label: UiStrings.auto-switch-microphone-input;
+                                checked <=> root.auto-switch-microphone-input;
+                                hover-changed(show, px, py) => {
+                                    root.update-toggle-hint(UiStrings.auto-switch-microphone-input-hint, show, px, py);
                                 }
                             }
                             if root.vb-cable-setup-visible: SettingsRow {
@@ -4049,6 +4064,15 @@ export component MainWindow inherits Window {
                             }
                             SettingsToggleRow { label: UiStrings.privacy-local-unlock; checked <=> root.privacy-local-unlock-allowed; enabled: root.privacy-setting-available; }
                             SettingsToggleRow { label: UiStrings.lock-on-disconnect; checked <=> root.lock-on-disconnect-enabled; enabled: root.lock-on-disconnect-available; }
+                            if WakeUi.available: SettingsRow {
+                                label: GalleryStrings.texts[313];
+                                SettingsButton {
+                                    x: parent.width - self.width - 12px; y: 4px;
+                                    width: max(104px, self.label-width); height: 28px;
+                                    text: TrustStrings.manage;
+                                    clicked => { WakeUi.action("settings", ""); }
+                                }
+                            }
                             SettingsToggleRow { label: TrustStrings.only; checked <=> root.trusted-devices-only; }
                             SettingsRow {
                                 label: TrustStrings.title; divider: root.mac-permission-settings-visible || root.portable-service-settings-visible;
@@ -4136,7 +4160,7 @@ export component MainWindow inherits Window {
                                 }
                             }
                         }
-                        if root.service-autostart-platform: Text {
+                        if root.service-autostart-hint != "": Text {
                             text: root.service-autostart-hint; wrap: word-wrap;
                             font-size: 11px; color: WorkbenchStyle.muted-text;
                         }
@@ -4254,6 +4278,7 @@ export component MainWindow inherits Window {
         local-fingerprint: root.device-fingerprint;
         error: root.trusted-devices-error;
         notice: root.trusted-devices-notice;
+        update-pending: root.trust-update-pending;
         copy-error: root.trust-copy-error;
         copy-notice: root.trust-copy-notice;
         pairing-input <=> root.trust-pairing-input;
@@ -5032,6 +5057,7 @@ export component MainWindow inherits Window {
         z: 200;
     }
     // Each explicit validation failure opens one modal, without a focus loop.
+    if WakeUi.opened: WakeDialog { }
     if root.lan-access-warning != "": Rectangle {
         width: parent.width; height: parent.height;
         background: UiTheme.scrim(#00000042);

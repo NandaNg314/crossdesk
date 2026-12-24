@@ -38,6 +38,12 @@ typedef NS_ENUM(NSInteger, CrossDeskPointerAction) {
   CrossDeskPointerActionMiddleUp,
 };
 
+typedef NS_ENUM(NSInteger, CrossDeskVideoAdaptationPolicy) {
+  CrossDeskVideoAdaptationPolicyFrameRatePriority = 0,
+  CrossDeskVideoAdaptationPolicyQualityPriority,
+  CrossDeskVideoAdaptationPolicyBalanced,
+};
+
 @class CrossDeskRTCBridge;
 @class UIImage;
 
@@ -67,6 +73,9 @@ typedef struct {
 
 @protocol CrossDeskRTCBridgeDelegate <NSObject>
 @optional
+- (void)rtcBridge:(CrossDeskRTCBridge *)bridge textFocusRequest:(uint32_t)request
+          display:(NSInteger)display editable:(BOOL)editable;
+- (void)rtcBridge:(CrossDeskRTCBridge *)bridge didReceiveWakeOffer:(NSData *)offer;
 - (void)rtcBridge:(CrossDeskRTCBridge *)bridge
     didChangeSignalState:(CrossDeskSignalState)state;
 - (void)rtcBridge:(CrossDeskRTCBridge *)bridge
@@ -91,11 +100,15 @@ typedef struct {
               platform:(NSString *)platform
           displayNames:(NSArray<NSString *> *)displayNames
           displaySizes:(NSArray<NSValue *> *)displaySizes
+         activeDisplay:(NSInteger)activeDisplay
+          displayFixed:(BOOL)displayFixed
+          captureEpoch:(NSInteger)captureEpoch
  supportsVideoSettings:(BOOL)supportsVideoSettings
  supportsHighFrameRate:(BOOL)supportsHighFrameRate
      supportsTextInput:(BOOL)supportsTextInput
         prefersImeKeys:(nullable NSNumber *)prefersImeKeys
  supportsRelativeMouse:(BOOL)supportsRelativeMouse
+  supportsPreciseWheel:(BOOL)supportsPreciseWheel
    supportsNativeTouch:(BOOL)supportsNativeTouch
      supportsNativePen:(BOOL)supportsNativePen
     supportsMicrophone:(BOOL)supportsMicrophone
@@ -109,6 +122,7 @@ typedef struct {
 - (void)rtcBridge:(CrossDeskRTCBridge *)bridge
     didReceiveVideoSettingsQuality:(NSInteger)quality
                         frameRate:(NSInteger)frameRate
+                       preference:(NSInteger)preference
                         requestID:(uint32_t)requestID
                          accepted:(BOOL)accepted;
 - (void)rtcBridge:(CrossDeskRTCBridge *)bridge
@@ -173,6 +187,7 @@ typedef struct {
 - (instancetype)initWithAudioQueue:(dispatch_queue_t)queue
                       audioHandler:(void (^)(NSData *pcm, NSTimeInterval receivedAt))handler;
 @property(nonatomic) BOOL viewOnly;
+@property(nonatomic, readonly) BOOL supportsTextFocus;
 @property(atomic) BOOL windowsUnlockPending;
 + (NSString *)keyboardMapping:(NSString *)request NS_SWIFT_NAME(keyboardMapping(_:));
 + (NSString *)gameLayout:(NSString *)request NS_SWIFT_NAME(gameLayout(_:));
@@ -194,10 +209,12 @@ typedef struct {
 - (void)configureWithSignalHost:(NSString *)host
                      signalPort:(NSInteger)signalPort
                           proxy:(NSString *)proxy full:(BOOL)full;
+- (void)setVideoAdaptationPolicy:(CrossDeskVideoAdaptationPolicy)policy;
 - (void)sendVideoSettingsWithQuality:(NSInteger)quality
                           frameRate:(NSInteger)frameRate
+                         preference:(NSInteger)preference
                           requestID:(uint32_t)requestID
-    NS_SWIFT_NAME(sendVideoSettings(quality:frameRate:requestID:));
+    NS_SWIFT_NAME(sendVideoSettings(quality:frameRate:preference:requestID:));
 - (void)requestDisconnectLock:(uint32_t)requestID;
 - (void)sendDisplayResolution:(NSInteger)displayID
                   displayKey:(NSString *)displayKey
@@ -209,6 +226,8 @@ typedef struct {
                          subscribe:(BOOL)subscribe
     NS_SWIFT_NAME(requestPresence(remoteIDs:subscribe:));
 - (void)invalidatePresence;
+- (void)wake:(NSData *)command completion:(void (^)(NSData *))completion
+    NS_SWIFT_NAME(wake(_:completion:));
 - (void)sendAnnouncementRequest:(NSData *)request requestID:(NSString *)requestID
     NS_SWIFT_NAME(sendAnnouncementRequest(_:requestID:));
 
@@ -232,19 +251,22 @@ typedef struct {
            pointerX:(float)pointerX pointerY:(float)pointerY
     NS_SWIFT_NAME(gameControl(_:x:y:binding:pointerX:pointerY:));
 - (void)sendTouchContacts:(NSArray<NSArray<NSNumber *> *> *)contacts display:(NSInteger)display
-    NS_SWIFT_NAME(sendTouch(contacts:display:));
+             focusRequest:(uint32_t)request
+    NS_SWIFT_NAME(sendTouch(contacts:display:focusRequest:));
 - (void)sendPointerAtX:(float)x
                      y:(float)y
                 action:(CrossDeskPointerAction)action
-    NS_SWIFT_NAME(sendPointer(x:y:action:));
-- (void)sendScrollX:(float)x y:(float)y deltaX:(NSInteger)deltaX
-              deltaY:(NSInteger)deltaY;
+          focusRequest:(uint32_t)request
+    NS_SWIFT_NAME(sendPointer(x:y:action:focusRequest:));
+- (void)sendScrollX:(float)x y:(float)y vertical:(BOOL)vertical
+             amount:(NSInteger)amount precise:(BOOL)precise;
 - (void)sendWindowsKeyCode:(NSUInteger)keyCode isDown:(BOOL)isDown
                    profile:(NSString *)profile swap:(BOOL)swap;
 - (void)sendKeyChord:(NSUInteger)keyCode modifiers:(NSArray<NSNumber *> *)modifiers;
 - (void)sendText:(NSString *)text;
 - (void)sendCommittedText:(NSString *)text;
 - (void)switchToDisplay:(NSInteger)displayIndex;
+- (void)followDisplay:(NSInteger)displayIndex NS_SWIFT_NAME(followDisplay(_:));
 + (BOOL)activatePlaybackAudio;
 - (void)setMicrophoneRequest:(uint32_t)request windows:(BOOL)windows;
 - (void)setAudioEnabled:(BOOL)enabled;

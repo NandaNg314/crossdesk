@@ -15,7 +15,10 @@ final class RemoteVideoSettings {
     static final int SAVE_QUALITY = 1, SAVE_FRAME_RATE = 2, SAVE_PREFERENCE = 4, SAVE_MAX_BITRATE = 8;
 
     static String[] preferences(){return new String[]{L10n.tr("帧率优先"),L10n.tr("画质优先"),L10n.tr("平衡")};}
-
+    static String[] details(){return new String[]{
+        L10n.tr("优先保持画面流畅，带宽或编码压力较大时会更积极地降低分辨率。"),
+        L10n.tr("始终保持较高分辨率，带宽不足时通过降低帧率来保证画面清晰度。"),
+        L10n.tr("兼顾清晰度和流畅度，只在持续压力下逐步降低分辨率。")};}
     static boolean validFrameRate(long rate) {
         return rate >= 15 && rate <= 240;
     }
@@ -26,8 +29,7 @@ final class RemoteVideoSettings {
         Values(int quality,int frameRate,int preference,int maxBitrateBps){
             this.quality=quality;
             this.frameRate=frameRate;
-            // The unified video policy always uses automatic (Balanced) adaptation.
-            this.preference=AUTOMATIC_PREFERENCE;
+            this.preference=preference >= 0 && preference <= 2 ? preference : AUTOMATIC_PREFERENCE;
             this.maxBitrateBps=maxBitrateBps;
         }
         boolean valid(){return quality>=0&&quality<=2&&validFrameRate(frameRate)&&preference>=0&&preference<=2&&maxBitrateBps>=0&&maxBitrateBps<=100_000_000;}
@@ -63,8 +65,8 @@ final class RemoteVideoSettings {
     RemoteVideoSettings(int preference,int displayLongEdge){
         this(preference, displayLongEdge, UNSET_QUALITY, 30);
     }
-    RemoteVideoSettings(int quality,int frameRate,int preference){
-        this(preference, 1920, quality, frameRate, 0);
+    RemoteVideoSettings(int quality,int frameRate,int preference,int... maxBitrateBps){
+        this(preference, 1920, quality, frameRate, maxBitrateBps.length > 0 ? maxBitrateBps[0] : 0);
     }
     static RemoteVideoSettings fromSaved(int quality,int frameRate,int preference,int maxBitrateBps){
         return new RemoteVideoSettings(preference, 1920, quality, frameRate, maxBitrateBps);
@@ -80,7 +82,7 @@ final class RemoteVideoSettings {
         int policy = preference >= 0 && preference <= 2 ? preference : AUTOMATIC_PREFERENCE;
         int rate = validFrameRate(frameRate) ? frameRate : 30;
         int bitrate = maxBitrateBps >= 0 && maxBitrateBps <= 100_000_000 ? maxBitrateBps : 0;
-        applied = new Values(recommendedQuality, 30, AUTOMATIC_PREFERENCE, 0);
+        applied = new Values(recommendedQuality, 30, policy, 0);
         initial = new Values(quality >= 0 && quality <= 2 ? quality : recommendedQuality,
                 rate, policy, bitrate);
         selection = initial;
