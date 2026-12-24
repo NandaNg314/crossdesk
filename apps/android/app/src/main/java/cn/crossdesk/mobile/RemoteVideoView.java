@@ -333,10 +333,12 @@ final class RemoteVideoView extends FrameLayout implements SurfaceHolder.Callbac
         int action = event.getActionMasked();
         if (action == MotionEvent.ACTION_CANCEL) { cancelContacts(); return true; }
         if (contacts.isEmpty() && action != MotionEvent.ACTION_DOWN && action != MotionEvent.ACTION_POINTER_DOWN) return true;
-        float[] frame = new float[4 * Math.min(event.getPointerCount(), 10)];
+        int maxPointers = Math.min(event.getPointerCount(), 10);
+        float[] frame = new float[4 * maxPointers];
         int size = 0;
-        for (int i = 0; i < event.getPointerCount(); i++) {
+        for (int i = 0; i < maxPointers; i++) {
             if (event.getToolType(i) != MotionEvent.TOOL_TYPE_FINGER) continue;
+            if (size + 4 > frame.length) break;
             int id = event.getPointerId(i);
             float px = event.getX(i), py = event.getY(i);
             int phase = 1;
@@ -811,14 +813,16 @@ final class RemoteVideoView extends FrameLayout implements SurfaceHolder.Callbac
             completion.accept(null);
             return;
         }
-        Bitmap image = Bitmap.createBitmap(RemotePreviewStore.WIDTH, RemotePreviewStore.HEIGHT, Bitmap.Config.ARGB_8888);
+        Bitmap created = null;
         try {
+            created = Bitmap.createBitmap(RemotePreviewStore.WIDTH, RemotePreviewStore.HEIGHT, Bitmap.Config.ARGB_8888);
+            final Bitmap image = created;
             PixelCopy.request(video.getHolder().getSurface(), previewCrop(frameWidth, frameHeight), image, result -> {
                 if (result == PixelCopy.SUCCESS) completion.accept(image);
                 else { image.recycle(); completion.accept(null); }
             }, new Handler(Looper.getMainLooper()));
-        } catch (IllegalArgumentException error) {
-            image.recycle();
+        } catch (RuntimeException | OutOfMemoryError error) {
+            if (created != null) created.recycle();
             completion.accept(null);
         }
     }
@@ -903,9 +907,14 @@ final class RemoteVideoView extends FrameLayout implements SurfaceHolder.Callbac
     private float uiOffsetX(VirtualMouseBar bar) { return uiCoupledOffsetX(bar); }
     private float uiCoupledOffsetX(VirtualMouseBar bar) {
         // Mirror SessionControls coupled offset without exposing private fields.
-        float shortSideDp = Math.min(getResources().getDisplayMetrics().widthPixels, getResources().getDisplayMetrics().heightPixels)
-                / Math.max(1f, density);
-        return (shortSideDp < 540f ? 10f : 12f) * density;
+        android.content.res.Configuration config = getResources().getConfiguration();
+        float shortSideDp = config.screenWidthDp > 0 && config.screenHeightDp > 0
+                ? Math.min(config.screenWidthDp, config.screenHeightDp)
+                : Math.min(getResources().getDisplayMetrics().widthPixels, getResources().getDisplayMetrics().heightPixels)
+                        / Math.max(1f, density);
+        boolean compactPhone = shortSideDp < 540f;
+        float tinyScale = compactPhone && shortSideDp < 350f ? Math.max(0.55f, shortSideDp / 360f) : 1f;
+        return (compactPhone ? 10f : 12f) * tinyScale * density;
     }
     private float uiOffsetY(VirtualMouseBar bar) { return -2f * density; }
     private float liftOffset(VirtualMouseBar bar) { return bar.pointerLift; }
@@ -1316,6 +1325,7 @@ final class RemoteVideoView extends FrameLayout implements SurfaceHolder.Callbac
     }
 
     private void scrollTrackpadContacts(MotionEvent event) {
+        if (event.getPointerCount() < 2) return;
         int first = event.getPointerId(0) < event.getPointerId(1) ? 0 : 1;
         int second = 1 - first;
         float x0 = event.getX(first), y0 = event.getY(first);
@@ -2049,20 +2059,26 @@ final class RemoteVideoView extends FrameLayout implements SurfaceHolder.Callbac
         int action = event.getActionMasked();
         int lifted = action == MotionEvent.ACTION_POINTER_UP ? event.getActionIndex() : -1;
         int count = event.getPointerCount() - (lifted >= 0 ? 1 : 0);
+        float focusX = 0, focusY = 0;
+        int first = -1, second = -1;
         if (count < 2) {
             scroll.reset();
             viewport.finishGesture();
             applyViewport();
             return;
         }
-        float focusX = 0, focusY = 0;
-        int first = -1, second = -1;
         for (int i = 0; i < event.getPointerCount(); i++) {
             if (i == lifted) continue;
             focusX += event.getX(i);
             focusY += event.getY(i);
             if (first < 0) first = i;
             else if (second < 0) second = i;
+        }
+        if (first < 0 || second < 0) {
+            scroll.reset();
+            viewport.finishGesture();
+            applyViewport();
+            return;
         }
         focusX /= count;
         focusY /= count;
@@ -2287,8 +2303,12 @@ final class RemoteVideoView extends FrameLayout implements SurfaceHolder.Callbac
             boolean buttonActive = dragging || mouseInput.hasAnyButton() || SystemClock.uptimeMillis() < clickPulseUntilMs;
             int alphaInt = Math.max(0, Math.min(255, Math.round(alpha * 255f)));
             boolean nearHiddenEdge = tipX > getWidth() - 8f * density || tipY > getHeight() - 8f * density;
-            float cursorScale = Math.min(getResources().getDisplayMetrics().widthPixels, getResources().getDisplayMetrics().heightPixels)
-                    / Math.max(1f, density) < 540f ? 0.64f : 0.76f;
+            android.content.res.Configuration config = getResources().getConfiguration();
+            float shortSideDp = config.screenWidthDp > 0 && config.screenHeightDp > 0
+                    ? Math.min(config.screenWidthDp, config.screenHeightDp)
+                    : Math.min(getResources().getDisplayMetrics().widthPixels, getResources().getDisplayMetrics().heightPixels)
+                            / Math.max(1f, density);
+            float cursorScale = shortSideDp < 540f ? 0.64f : 0.76f;
             Paint paint = cursorPaint;
             int saved = canvas.save();
             canvas.translate(tipX, tipY);

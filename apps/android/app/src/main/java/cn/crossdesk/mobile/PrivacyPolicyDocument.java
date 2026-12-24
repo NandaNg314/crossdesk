@@ -17,8 +17,9 @@ final class PrivacyPolicyDocument {
         available=document!=null&&!document.trim().isEmpty();
         String value=available?document:L10n.tr("隐私政策暂时无法读取，请拒绝联网并重新安装应用。");
         int start=value.indexOf("## 中文\n"),end=start<0?-1:value.indexOf("## English",start);
-        text=chinese&&start>=0&&end>start?value.substring(start+"## 中文\n".length(),end).trim():
-                !chinese&&end>=0?value.substring(end+"## English".length()).trim():value;
+        String zhHeader="## 中文\n",enHeader="## English";
+        text=chinese&&start>=0&&end>=start+zhHeader.length()?value.substring(start+zhHeader.length(),end).trim():
+                !chinese&&end>=0&&end+enHeader.length()<=value.length()?value.substring(end+enHeader.length()).trim():value;
     }
     private static String load(Context context){
         try{return LicenseCatalog.read(context,"PRIVACY.md");}catch(IOException error){return null;}

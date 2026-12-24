@@ -71,13 +71,19 @@ final class SessionFileList extends BaseAdapter {
     }
 
     @Override public int getCount() { return files.size(); }
-    @Override public SessionFiles.Transfer getItem(int position) { return files.get(position); }
-    @Override public long getItemId(int position) { return getItem(position).number; }
+    @Override public SessionFiles.Transfer getItem(int position) {
+        return position >= 0 && position < files.size() ? files.get(position) : null;
+    }
+    @Override public long getItemId(int position) {
+        SessionFiles.Transfer item = getItem(position);
+        return item == null ? position : item.number;
+    }
     @Override public boolean hasStableIds() { return true; }
 
     @Override public View getView(int position, View recycled, ViewGroup parent) {
         Row row = recycled == null ? new Row() : (Row) recycled.getTag();
-        row.bind(getItem(position));
+        SessionFiles.Transfer item = getItem(position);
+        if (item != null) row.bind(item);
         return row.root;
     }
 
@@ -145,6 +151,7 @@ final class SessionFileList extends BaseAdapter {
         }
 
         void act() {
+            if (item == null) return;
             if (item.canSave()) save.accept(item.file);
             else if (item.sending() && retry != null) retry.accept(item);
         }

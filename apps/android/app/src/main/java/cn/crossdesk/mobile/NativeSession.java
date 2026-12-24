@@ -354,7 +354,10 @@ final class NativeSession implements AutoCloseable {
             }
         }
         if (closed) return;
-        if (appearance != null) appearance.run();
+        if (appearance != null) {
+            try { appearance.run(); }
+            catch (RuntimeException error) { android.util.Log.w("CrossDesk", "Ignoring invalid remote cursor bitmap", error); }
+        }
         listener.cursorChanged(cursorShape, cursorBitmap, positionUpdate);
     };
     private Surface surface;
@@ -707,7 +710,12 @@ final class NativeSession implements AutoCloseable {
         }
         if (appearanceChanged) pendingAppearance = () -> {
             cursorShape = shape;
-            cursorBitmap = colors == null ? null : new RemoteCursorBitmap(colors, width, height, hotX, hotY, scale);
+            if (colors == null || width <= 0 || height <= 0 || (long) width * height > colors.length) {
+                cursorBitmap = null;
+            } else {
+                try { cursorBitmap = new RemoteCursorBitmap(colors, width, height, hotX, hotY, scale); }
+                catch (RuntimeException error) { cursorBitmap = null; }
+            }
         };
         if (!cursorPosted) cursorPosted = main.post(applyCursor);
     }
@@ -749,12 +757,13 @@ final class NativeSession implements AutoCloseable {
             boolean active = signal != null && !signal.closed;
             String result = nWake(active && relay ? signal.handle : 0,
                     active ? signal.identity.split("@", 2)[0] : "", input);
-            try {
-                JSONObject response = new JSONObject(result);
-                main.post(() -> completion.accept(response));
-            } catch (org.json.JSONException error) {
-                main.post(() -> completion.accept(new JSONObject()));
+            JSONObject response = null;
+            if (result != null && !result.isEmpty()) {
+                try { response = new JSONObject(result); }
+                catch (org.json.JSONException ignored) { }
             }
+            JSONObject finalResponse = response == null ? new JSONObject() : response;
+            main.post(() -> completion.accept(finalResponse));
         });
     }
     void presenceRequest(JSONArray ids){

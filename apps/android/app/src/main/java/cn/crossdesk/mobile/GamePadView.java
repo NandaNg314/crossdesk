@@ -110,7 +110,8 @@ final class GamePadView extends FrameLayout {
     }
     private void updateTools() {
         tools.setVisibility(editing ? VISIBLE : GONE);
-        profiles.setText(names.isEmpty() ? "" : names.get(active) + " ▾");
+        int index = names.isEmpty() ? -1 : Math.max(0, Math.min(names.size() - 1, active));
+        profiles.setText(index < 0 ? "" : names.get(index) + " ▾");
     }
     boolean isEditing() { return editing; }
     void setEditing(boolean value) {
@@ -148,41 +149,49 @@ final class GamePadView extends FrameLayout {
                                .put("h", getHeight() / density)
                                .put("first", prefs.getInt("action0", 32))
                                .put("second", prefs.getInt("action1", 82));
-            JSONObject scene =
-                new JSONObject(NativeSession.gameLayout(q.toString().getBytes(StandardCharsets.UTF_8)));
-            String next = scene.getString("saved");
+            String raw = NativeSession.gameLayout(q.toString().getBytes(StandardCharsets.UTF_8));
+            if (raw == null || raw.isEmpty()) return;
+            JSONObject scene = new JSONObject(raw);
+            String next = scene.optString("saved", saved);
             if (!next.equals(saved))
                 prefs.edit().putString("layouts_v1", next).apply();
             if (keys.isEmpty()) {
-                JSONArray options = scene.getJSONArray("keys");
-                for (int i=0;i<options.length();i++) {
-                    JSONObject option = options.getJSONObject(i);
-                    keys.put(option.getInt("key"),option.getString("label"));
+                JSONArray options = scene.optJSONArray("keys");
+                for (int i=0; options != null && i<options.length();i++) {
+                    JSONObject option = options.optJSONObject(i);
+                    if (option != null) keys.put(option.optInt("key"),option.optString("label"));
                 }
             }
-            active = scene.getInt("active");
-            minSize = scene.getInt("minSize");
-            maxSize = scene.getInt("maxSize");
-            canCopy = scene.getBoolean("canCopy");
+            minSize = scene.optInt("minSize", 50);
+            maxSize = scene.optInt("maxSize", 300);
+            canCopy = scene.optBoolean("canCopy", false);
             names.clear();
-            JSONArray titles = scene.getJSONArray("names");
-            for (int i = 0; i < titles.length(); i++) names.add(titles.getString(i));
-            JSONArray dirs = scene.getJSONArray("dirs");
+            JSONArray titles = scene.optJSONArray("names");
+            for (int i = 0; titles != null && i < titles.length(); i++) names.add(titles.optString(i));
+            if (names.isEmpty()) return;
+            active = Math.max(0, Math.min(names.size() - 1, scene.optInt("active", 0)));
+            JSONArray dirs = scene.optJSONArray("dirs");
             directions = 0;
-            for (int i = 0; i < 4; i++) directions |= dirs.getInt(i) << (8 * i);
+            for (int i = 0; dirs != null && i < 4 && i < dirs.length(); i++) directions |= dirs.optInt(i) << (8 * i);
             if (op.equals("select") || op.equals("copy") || op.equals("deleteProfile") || op.equals("remove")) {
                 selectedId = 0;
                 pad.clearGesture();
             }
             controls.clear();
-            JSONArray items = scene.getJSONArray("controls");
-            for (int i = 0; i < items.length(); i++) controls.add(new Control(items.getJSONObject(i)));
+            JSONArray items = scene.optJSONArray("controls");
+            for (int i = 0; items != null && i < items.length(); i++) {
+                JSONObject item = items.optJSONObject(i);
+                if (item == null) continue;
+                try { controls.add(new Control(item)); }
+                catch (JSONException ignored) { }
+            }
             if (op.equals("addStick")) selectedId = STICK;
             if (op.equals("add") && !controls.isEmpty()) selectedId = controls.get(controls.size() - 1).id;
             updateTools();
             pad.invalidate();
-        } catch (JSONException error) {
-            throw new IllegalStateException("Invalid game layout", error);
+        } catch (JSONException | RuntimeException error) {
+            // A malformed saved layout or a rejected native edit must never crash the session UI.
+            android.util.Log.w("CrossDesk", "Ignoring invalid game layout response", error);
         }
     }
     private void change(String op, int id, int key) {
@@ -194,8 +203,10 @@ final class GamePadView extends FrameLayout {
         return keys.getOrDefault(k, "");
     }
     private void chooseProfile() {
+        if (names.isEmpty()) return;
+        int current = Math.max(0, Math.min(names.size() - 1, active));
         List<String> rows = new ArrayList<>(names);
-        rows.set(active, "✓ " + rows.get(active));
+        rows.set(current, "✓ " + rows.get(current));
         if (canCopy)
             rows.add(L10n.tr("复制布局"));
         rows.add(L10n.tr("重命名"));
@@ -213,7 +224,7 @@ final class GamePadView extends FrameLayout {
                         nameProfile(false);
                     else
                         new AlertDialog.Builder(getContext())
-                            .setMessage(L10n.tr("删除") + " · " + names.get(active) + "?")
+                            .setMessage(L10n.tr("删除") + " · " + names.get(current) + "?")
                             .setNegativeButton(L10n.tr("取消"), null)
                             .setPositiveButton(
                                 L10n.tr("删除"), (dialog, which) -> change("deleteProfile", 0, 0))
@@ -222,11 +233,13 @@ final class GamePadView extends FrameLayout {
             .show();
     }
     private void nameProfile(boolean copy) {
+        if (names.isEmpty()) return;
+        int current = Math.max(0, Math.min(names.size() - 1, active));
         EditText input = new EditText(getContext());
         input.setSingleLine();
         input.setHint(L10n.tr("名称"));
         if (!copy) {
-            input.setText(names.get(active));
+            input.setText(names.get(current));
             input.selectAll();
         }
         AlertDialog dialog = new AlertDialog.Builder(getContext())
@@ -238,7 +251,7 @@ final class GamePadView extends FrameLayout {
         dialog.setOnShowListener(
             d -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
                 String name = input.getText().toString().trim();
-                if (!copy && name.equals(names.get(active))) {
+                if (!copy && name.equals(names.get(current))) {
                     dialog.dismiss();
                     return;
                 }
@@ -303,7 +316,9 @@ final class GamePadView extends FrameLayout {
             .setNegativeButton(L10n.tr("取消"), null).setPositiveButton(L10n.tr("保存"), null).create();
         dialog.setOnShowListener(d -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             String value = input.getText().toString();
-            int size = value.isEmpty() ? 0 : Integer.parseInt(value);
+            int size;
+            try { size = value.isEmpty() ? 0 : Integer.parseInt(value); }
+            catch (NumberFormatException error) { input.setError(range); return; }
             if (size < minSize || size > maxSize) {
                 input.setError(range);
                 return;
@@ -419,6 +434,7 @@ final class GamePadView extends FrameLayout {
                 return true;
             } else if (a == MotionEvent.ACTION_POINTER_DOWN && pinchFinger < 0) {
                 int first = e.findPointerIndex(dragFinger);
+                if (first < 0) return true;
                 float x = e.getX(first) / density, y = e.getY(first) / density;
                 float x2 = e.getX(idx) / density, y2 = e.getY(idx) / density;
                 if (drag == null) drag = selectedControl();
@@ -568,6 +584,7 @@ final class GamePadView extends FrameLayout {
             for (Control c : controls) {
                 boolean selected = editing && selectedId == c.id;
                 int percent = selected && pinchSize > 0 ? pinchSize : c.size;
+                if (c.size <= 0) continue;
                 float r = c.radius * percent / c.size, scale = percent / 100f;
                 float x = moved && c == drag ? dragX : c.x, y = moved && c == drag ? dragY : c.y;
                 paint.setStyle(Paint.Style.FILL);

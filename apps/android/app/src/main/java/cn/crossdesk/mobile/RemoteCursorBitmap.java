@@ -17,14 +17,18 @@ final class RemoteCursorBitmap {
     private int iconWidth, iconHeight;
 
     RemoteCursorBitmap(int[] colors, int width, int height, int hotX, int hotY, float scale) {
+        if (colors == null || width <= 0 || height <= 0 || (long) width * height > colors.length) {
+            throw new IllegalArgumentException("Invalid cursor bitmap");
+        }
         pixels = Bitmap.createBitmap(colors, width, height, Bitmap.Config.ARGB_8888);
         this.hotX = hotX;
         this.hotY = hotY;
-        this.scale = scale;
+        this.scale = Float.isFinite(scale) && scale > 0f ? scale : 1f;
     }
 
     void draw(Canvas canvas, float x, float y, float density) {
         float factor = density / scale;
+        if (!Float.isFinite(factor) || factor <= 0f) factor = 1f;
         paint.setFilterBitmap(factor != 1f);
         float left = x - hotX * factor, top = y - hotY * factor;
         bounds.set(left, top, left + pixels.getWidth() * factor, top + pixels.getHeight() * factor);
@@ -33,8 +37,9 @@ final class RemoteCursorBitmap {
 
     PointerIcon pointerIcon(float density) {
         float factor = density / scale;
-        int w = Math.max(1, Math.round(pixels.getWidth() * factor));
-        int h = Math.max(1, Math.round(pixels.getHeight() * factor));
+        if (!Float.isFinite(factor) || factor <= 0f) factor = 1f;
+        int w = Math.max(1, Math.min(512, Math.round(pixels.getWidth() * factor)));
+        int h = Math.max(1, Math.min(512, Math.round(pixels.getHeight() * factor)));
         if (icon != null && w == iconWidth && h == iconHeight) return icon;
         Bitmap bitmap = Bitmap.createScaledBitmap(pixels, w, h, true);
         // The wire permits a hotspot on the trailing edge. Android requires

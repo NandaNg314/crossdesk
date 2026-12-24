@@ -77,6 +77,7 @@ final class RecentConnections {
         if(!ref.isEmpty())secrets.remove(boundCredential(server,item.optString("id"),ref));
     }
     static boolean supportsWindowsUnlock(JSONObject item) {
+        if (item == null) return false;
         String platform = item.optString("platform");
         return platform.isEmpty() || platform.equals("unknown") || platform.equals("windows");
     }
@@ -132,11 +133,13 @@ final class RecentConnections {
     JSONObject find(String server,String id){return find(list(server),id);}
     boolean contains(String server,String id){return find(server,id) != null;}
     static String displayName(JSONObject item) {
+        if (item == null) return "";
         String alias = item.optString("alias");
         return alias.isEmpty() ? item.optString("name", item.optString("id")) : alias;
     }
     static Set<String> groups(JSONObject item) {
         Set<String> names = new TreeSet<>();
+        if (item == null) return names;
         JSONArray groups = item.optJSONArray("groups");
         if (groups == null) return names;
         for (int i = 0; i < groups.length(); i++) {

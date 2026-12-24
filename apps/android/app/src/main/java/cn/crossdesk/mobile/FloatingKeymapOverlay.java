@@ -45,6 +45,7 @@ final class FloatingKeymapOverlay extends FrameLayout {
     private int generation;
     private final List<ActiveKeyState> activeKeys = new ArrayList<>();
     private final List<WidgetControl> widgetControls = new ArrayList<>();
+    private final List<FloatingKeymapStore.Widget> activeWidgets = new ArrayList<>();
 
     private static final class ActiveKeyState {
         final int[] sequence;
@@ -126,6 +127,7 @@ final class FloatingKeymapOverlay extends FrameLayout {
             removeView(control.view);
         }
         widgetControls.clear();
+        activeWidgets.clear();
         activeKeys.clear();
 
         if (!store.isEnabled()) return;
@@ -133,6 +135,7 @@ final class FloatingKeymapOverlay extends FrameLayout {
         for (FloatingKeymapStore.Widget widget : profile.widgets) {
             WidgetControl control = createControl(widget);
             widgetControls.add(control);
+            activeWidgets.add(widget);
             addView(control.view, new LayoutParams(control.widthPx, control.heightPx, Gravity.TOP | Gravity.LEFT));
         }
         updateVisibilityAndPositions();
@@ -143,9 +146,17 @@ final class FloatingKeymapOverlay extends FrameLayout {
         int w = getWidth();
         int h = getHeight();
         int margin = ui.dp(6);
+        float density = getResources().getDisplayMetrics().density;
+        float fitScale = show && w > 0 && h > 0
+                ? computeFitScale(activeWidgets, w, h, density, store.globalScale(), margin)
+                : store.globalScale();
         for (WidgetControl control : widgetControls) {
             control.view.setVisibility(show ? VISIBLE : GONE);
             if (show && w > 0 && h > 0) {
+                int baseDp = effectiveBaseDp(control.widget, fitScale);
+                int widthPx = widgetWidthPx(control.widget, baseDp, density);
+                int heightPx = widgetHeightPx(control.widget, baseDp, density, h);
+                control.resize(baseDp, widthPx, heightPx);
                 float cx = control.widget.normX * w;
                 float cy = control.widget.normY * h;
                 float x = clamp(cx - control.widthPx / 2f, margin, Math.max(margin, w - control.widthPx - margin));
@@ -154,6 +165,82 @@ final class FloatingKeymapOverlay extends FrameLayout {
                 control.view.setTranslationY(y);
             }
         }
+    }
+
+    /** Effective size in dp after applying user/global scale while keeping controls touchable. */
+    static int effectiveBaseDp(FloatingKeymapStore.Widget widget, float scale) {
+        int scaled = Math.round(widget.sizeDp * scale);
+        return Math.max(18, Math.min(FloatingKeymapStore.MAX_SIZE_DP, scaled));
+    }
+
+    static int widgetWidthPx(FloatingKeymapStore.Widget widget, int baseDp, float density) {
+        boolean isWheel = widget.type == FloatingKeymapStore.WidgetType.SCROLL_WHEEL;
+        float dp = isWheel ? Math.max(18f, Math.round(baseDp * 0.84f)) : baseDp;
+        return Math.max(1, Math.round(dp * density));
+    }
+
+    static int widgetHeightPx(FloatingKeymapStore.Widget widget, int baseDp, float density, int windowHeightPx) {
+        boolean isWheel = widget.type == FloatingKeymapStore.WidgetType.SCROLL_WHEEL;
+        float dp = isWheel ? Math.round(baseDp * 1.95f) : baseDp;
+        int px = Math.max(1, Math.round(dp * density));
+        if (isWheel && windowHeightPx > 0) {
+            px = Math.min(px, Math.max(1, Math.round(windowHeightPx * 0.55f)));
+        }
+        return px;
+    }
+
+    /**
+     * Shrinks floating controls in compact/freeform windows and guarantees that no two
+     * controls overlap after edge clamping, so small windows never stack giant buttons.
+     */
+    static float computeFitScale(List<FloatingKeymapStore.Widget> widgets, int width, int height,
+                                 float density, float preferredScale, int marginPx) {
+        if (width <= 0 || height <= 0 || widgets.isEmpty()) return preferredScale;
+        float scale = preferredScale;
+        float shortSideDp = Math.min(width, height) / Math.max(0.1f, density);
+        if (shortSideDp < 360f) scale *= Math.max(0.45f, shortSideDp / 360f);
+        int count = widgets.size();
+        float[] lefts = new float[count];
+        float[] tops = new float[count];
+        float[] rights = new float[count];
+        float[] bottoms = new float[count];
+        float gap = 2f * density;
+        for (int iteration = 0; iteration < 18; iteration++) {
+            boolean fits = true;
+            for (int i = 0; i < count; i++) {
+                FloatingKeymapStore.Widget widget = widgets.get(i);
+                int baseDp = effectiveBaseDp(widget, scale);
+                int wpx = widgetWidthPx(widget, baseDp, density);
+                int hpx = widgetHeightPx(widget, baseDp, density, height);
+                if (wpx > width - 2 * marginPx || hpx > height - 2 * marginPx) {
+                    fits = false;
+                    break;
+                }
+                float x = clamp(widget.normX * width - wpx / 2f, marginPx,
+                        Math.max(marginPx, width - wpx - marginPx));
+                float y = clamp(widget.normY * height - hpx / 2f, marginPx,
+                        Math.max(marginPx, height - hpx - marginPx));
+                lefts[i] = x;
+                tops[i] = y;
+                rights[i] = x + wpx;
+                bottoms[i] = y + hpx;
+            }
+            if (fits) {
+                for (int i = 0; i < count && fits; i++) {
+                    for (int j = i + 1; j < count; j++) {
+                        if (lefts[i] < rights[j] + gap && rights[i] + gap > lefts[j]
+                                && tops[i] < bottoms[j] + gap && bottoms[i] + gap > tops[j]) {
+                            fits = false;
+                            break;
+                        }
+                    }
+                }
+            }
+            if (fits) return scale;
+            scale *= 0.88f;
+            if (scale <= 0.22f) return 0.22f;
+        }
+        return scale;
     }
 
     @Override protected void onSizeChanged(int w, int h, int oldw, int oldh) {
@@ -198,12 +285,11 @@ final class FloatingKeymapOverlay extends FrameLayout {
 
     @SuppressLint("ClickableViewAccessibility")
     private WidgetControl createControl(FloatingKeymapStore.Widget widget) {
-        float scale = store.globalScale();
-        int baseDp = Math.max(FloatingKeymapStore.MIN_SIZE_DP,
-                Math.min(FloatingKeymapStore.MAX_SIZE_DP, Math.round(widget.sizeDp * scale)));
+        float density = getResources().getDisplayMetrics().density;
         boolean isWheel = widget.type == FloatingKeymapStore.WidgetType.SCROLL_WHEEL;
-        int widthPx = ui.dp(isWheel ? Math.max(36, Math.round(baseDp * 0.84f)) : baseDp);
-        int heightPx = ui.dp(isWheel ? Math.round(baseDp * 1.95f) : baseDp);
+        int baseDp = effectiveBaseDp(widget, store.globalScale());
+        int widthPx = widgetWidthPx(widget, baseDp, density);
+        int heightPx = widgetHeightPx(widget, baseDp, density, 0);
 
         View view;
         if (isWheel) {
@@ -428,14 +514,32 @@ final class FloatingKeymapOverlay extends FrameLayout {
     private final class WidgetControl {
         final FloatingKeymapStore.Widget widget;
         final View view;
-        final int widthPx;
-        final int heightPx;
+        int widthPx;
+        int heightPx;
 
         WidgetControl(FloatingKeymapStore.Widget widget, View view, int widthPx, int heightPx) {
             this.widget = widget;
             this.view = view;
             this.widthPx = widthPx;
             this.heightPx = heightPx;
+        }
+
+        void resize(int baseDp, int nextWidthPx, int nextHeightPx) {
+            if (nextWidthPx == widthPx && nextHeightPx == heightPx) return;
+            widthPx = nextWidthPx;
+            heightPx = nextHeightPx;
+            LayoutParams lp = (LayoutParams) view.getLayoutParams();
+            if (lp != null && (lp.width != nextWidthPx || lp.height != nextHeightPx)) {
+                lp.width = nextWidthPx;
+                lp.height = nextHeightPx;
+                view.setLayoutParams(lp);
+            }
+            if (view instanceof TextView tv) {
+                int maxSp = Math.max(7, Math.min(13, Math.round(baseDp * 0.30f)));
+                int minSp = Math.max(5, Math.min(maxSp, Math.round(baseDp * 0.16f)));
+                tv.setAutoSizeTextTypeUniformWithConfiguration(minSp, maxSp, 1, TypedValue.COMPLEX_UNIT_SP);
+            }
+            applyHighlight(false);
         }
 
         boolean isMouseWidget() {

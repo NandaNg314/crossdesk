@@ -112,7 +112,7 @@ final class FloatingKeymapEditor extends FrameLayout {
         topScroll.setHorizontalScrollBarEnabled(false);
         topBar = ui.row();
         topScroll.addView(topBar, new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT));
-        topShell.addView(topScroll, new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+        topShell.addView(topScroll, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.CENTER));
 
         LinearLayout namePill = ui.row();
         namePill.setBackground(pillBg(0xFF26262C));
@@ -138,7 +138,7 @@ final class FloatingKeymapEditor extends FrameLayout {
         addBarButton(topBar, L10n.tr("取消"), 0xFF26262C, 0xFFD1D1D6, listener::onCancelled);
         addBarButton(topBar, L10n.tr("保存"), ui.primaryFill, Color.WHITE, this::commitSave);
 
-        LayoutParams topParams = new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT,
+        LayoutParams topParams = new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT,
                 Gravity.TOP | Gravity.CENTER_HORIZONTAL);
         topParams.setMargins(ui.dp(8), ui.dp(8), ui.dp(8), 0);
         addView(topShell, topParams);
@@ -229,7 +229,7 @@ final class FloatingKeymapEditor extends FrameLayout {
     }
 
     @Override protected void onMeasure(int widthSpec, int heightSpec) {
-        int maxW = Math.max(ui.dp(260), MeasureSpec.getSize(widthSpec) - ui.dp(20));
+        int maxW = Math.max(ui.dp(180), MeasureSpec.getSize(widthSpec) - ui.dp(20));
         LayoutParams lp = (LayoutParams) propertyCard.getLayoutParams();
         lp.width = Math.min(ui.dp(460), maxW);
         super.onMeasure(widthSpec, heightSpec);
@@ -317,12 +317,16 @@ final class FloatingKeymapEditor extends FrameLayout {
         int sh = stage.getHeight();
         if (sw <= 0 || sh <= 0) return;
         int margin = ui.dp(6);
+        float density = getResources().getDisplayMetrics().density;
+        float fitScale = FloatingKeymapOverlay.computeFitScale(
+                workingWidgets, sw, sh, density, store.globalScale(), margin);
 
         for (FloatingKeymapStore.Widget widget : workingWidgets) {
             boolean selected = widget.id.equals(selectedWidgetId);
             boolean isWheel = widget.type == FloatingKeymapStore.WidgetType.SCROLL_WHEEL;
-            int wPx = ui.dp(isWheel ? Math.max(36, Math.round(widget.sizeDp * 0.84f)) : widget.sizeDp);
-            int hPx = ui.dp(isWheel ? Math.round(widget.sizeDp * 1.95f) : widget.sizeDp);
+            int baseDp = FloatingKeymapOverlay.effectiveBaseDp(widget, fitScale);
+            int wPx = FloatingKeymapOverlay.widgetWidthPx(widget, baseDp, density);
+            int hPx = FloatingKeymapOverlay.widgetHeightPx(widget, baseDp, density, sh);
 
             View node;
             if (isWheel) {
@@ -337,7 +341,9 @@ final class FloatingKeymapEditor extends FrameLayout {
                 tv.setEllipsize(TextUtils.TruncateAt.END);
                 tv.setPadding(ui.dp(4), ui.dp(3), ui.dp(4), ui.dp(3));
                 tv.setText(widget.displayLabel(platform));
-                tv.setAutoSizeTextTypeUniformWithConfiguration(8, 13, 1, TypedValue.COMPLEX_UNIT_SP);
+                int maxSp = Math.max(7, Math.min(13, Math.round(baseDp * 0.30f)));
+                int minSp = Math.max(5, Math.min(maxSp, Math.round(baseDp * 0.16f)));
+                tv.setAutoSizeTextTypeUniformWithConfiguration(minSp, maxSp, 1, TypedValue.COMPLEX_UNIT_SP);
                 node = tv;
             }
             int radiusDp = Math.round(Math.min(wPx, hPx) / (2f * getResources().getDisplayMetrics().density));

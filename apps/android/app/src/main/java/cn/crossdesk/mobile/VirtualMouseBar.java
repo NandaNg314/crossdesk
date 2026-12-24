@@ -127,19 +127,22 @@ final class VirtualMouseBar extends FrameLayout {
         pointer.close();
         DisplayMetrics dm = ui.context.getResources().getDisplayMetrics();
         this.density = dm.density;
-        float shortSideDp = Math.min(dm.widthPixels, dm.heightPixels) / Math.max(1f, density);
+        android.content.res.Configuration config = ui.context.getResources().getConfiguration();
+        float shortSideDp = config.screenWidthDp > 0 && config.screenHeightDp > 0
+                ? Math.min(config.screenWidthDp, config.screenHeightDp)
+                : Math.min(dm.widthPixels, dm.heightPixels) / Math.max(1f, density);
         boolean compactPhone = shortSideDp < 540f;
         float tinyScale = compactPhone && shortSideDp < 350f
-                ? Math.max(0.85f, shortSideDp / 360f)
+                ? Math.max(0.55f, shortSideDp / 360f)
                 : 1f;
-        this.collapsedSizeDp = compactPhone ? 34 : COLLAPSED_SIZE_DP;
+        this.collapsedSizeDp = Math.max(24, Math.round((compactPhone ? 34 : COLLAPSED_SIZE_DP) * tinyScale));
         this.bodyWidthDp = Math.round((compactPhone ? 58 : BODY_WIDTH_DP) * tinyScale);
         this.bodyHeightDp = Math.round((compactPhone ? 68 : BODY_HEIGHT_DP) * tinyScale);
-        this.closeBadgeDp = compactPhone ? 18 : CLOSE_BADGE_DP;
+        this.closeBadgeDp = Math.max(14, Math.round((compactPhone ? 18 : CLOSE_BADGE_DP) * tinyScale));
         this.closeGapDp = compactPhone ? 3 : 4;
         this.expandedWidthDp = bodyWidthDp + closeGapDp + closeBadgeDp;
         this.expandedHeightDp = bodyHeightDp + TOP_OVERHANG_DP;
-        this.coupledOffsetXDp = compactPhone ? 10f : 12f;
+        this.coupledOffsetXDp = (compactPhone ? 10f : 12f) * tinyScale;
         setMotionEventSplittingEnabled(true);
         setClipChildren(false);
         setClipToPadding(false);

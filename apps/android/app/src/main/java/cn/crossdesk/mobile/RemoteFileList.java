@@ -108,6 +108,11 @@ final class RemoteFileList extends BaseAdapter {
         selected.clear();
         updateSelection();
         message(L10n.tr("加载中…"), false);
+        if (lastRequest == null) {
+            lastRequest = new JSONObject();
+            try { lastRequest.put("path", session.remoteDirectory).put("folder", JSONObject.NULL); }
+            catch (org.json.JSONException impossible) { return; }
+        }
         session.browseFiles(lastRequest);
     }
 
@@ -130,7 +135,10 @@ final class RemoteFileList extends BaseAdapter {
                     list.setSelection(0);
                 }
                 JSONArray page = event.optJSONArray("entries");
-                for (int i = 0; page != null && i < page.length(); i++) entries.add(page.optJSONObject(i));
+                for (int i = 0; page != null && i < page.length(); i++) {
+                    JSONObject entry = page.optJSONObject(i);
+                    if (entry != null) entries.add(entry);
+                }
                 message(event.optBoolean("more") ? L10n.tr("加载中…") : entries.isEmpty() ? L10n.tr("空文件夹") : "", false);
                 updateSelection();
             }
@@ -150,7 +158,7 @@ final class RemoteFileList extends BaseAdapter {
     }
 
     private void select(JSONObject entry) {
-        if (session.downloadPending) return;
+        if (session.downloadPending || entry == null) return;
         String name = entry.optString("name");
         if (entry.optBoolean("directory")) { open(session.remoteDirectory, name); return; }
         if (selected.remove(name) == null && selected.size() < 256) selected.put(name, entry.optLong("size"));
@@ -178,7 +186,9 @@ final class RemoteFileList extends BaseAdapter {
     }
 
     @Override public int getCount() { return entries.size(); }
-    @Override public JSONObject getItem(int position) { return entries.get(position); }
+    @Override public JSONObject getItem(int position) {
+        return position >= 0 && position < entries.size() ? entries.get(position) : new JSONObject();
+    }
     @Override public long getItemId(int position) { return position; }
     @Override public View getView(int position, View recycled, ViewGroup parent) {
         Row row = recycled == null ? new Row() : (Row) recycled.getTag();

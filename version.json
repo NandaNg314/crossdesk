@@ -1,7 +1,7 @@
 {
-  "version": "1.7.13-5",
+  "version": "1.7.13-6",
   "releaseDate": "2026-12-24",
-  "patch": "1. Windows 解锁组件 (crossdesk_unlock.dll) 补齐 PE 版本资源 (FileVersion=1.7.13-5)，并修正 CredProtectW 密文长度（去除末尾 NUL，与微软 SampleCredentialProvider 一致）\n2. 修复 Windows 安装器 NSIS InstallUnlockComponent 在 error 5 (ACCESS_DENIED) 等情况下跳过重启延迟替换并删除 .pending 的隐患：覆盖已注册版本时统一排入 MOVEFILE_DELAY_UNTIL_REBOOT 并返回 3010 提示重启\n3. 修复 Android 端在被控端不支持高帧率采集 (>60 fps) 时无反馈吞点击的问题：仅显示 30/60 fps、自定义帧率上限改为 60，并补充提示文案与 Toast 兜底\n4. 修复桌面端「画面设置」非高帧率模式下 standard-frame-rates 与 kFrameRates 索引越界及 \" fps\" 后缀不一致问题\n5. 为 minirtc 历史重写前的老提交 47fe7f8 推送远端保护 tag (archive/pre-rewrite-47fe7f8)，并完成 tyvps desk.enking.org 证书自动续期与权限加固",
+  "patch": "1. Android 修复原生小窗/自由窗口下悬浮按键不隐藏导致重叠的问题，并在小窗下自适应缩放悬浮按键、虚拟鼠标与面板尺寸\n2. Android 修复多指触摸越界、手柄布局解析失败、按键映射配置损坏、远端文件列表空项、光标位图异常等闪退问题\n3. Android 保留 v1.7.13-5 全部功能与个人定制（Windows 解锁组件、高帧率提示、画面设置越界修复等）",
   "downloads": {
     "windows-x64": {
       "version": "1.7.13-5",
@@ -16,12 +16,12 @@
       "url": "https://github.com/NandaNg314/crossdesk/releases/tag/v1.7.13-5"
     },
     "android-arm64": {
-      "version": "1.7.13-5",
+      "version": "1.7.13-6",
       "releaseDate": "2026-12-24",
-      "filename": "CrossDesk-Android-v1.7.13-5-release-signed.apk",
-      "url": "https://github.com/NandaNg314/crossdesk/releases/download/v1.7.13-5/CrossDesk-Android-v1.7.13-5-release-signed.apk",
-      "size": 29262100,
-      "sha256": "463fd9d1d3ddd9e52d81e3760e026dabb9b41fcd7c5d31218c484fe9726b02c8"
+      "filename": "CrossDesk-Android-v1.7.13-6-release-signed.apk",
+      "url": "https://github.com/NandaNg314/crossdesk/releases/download/v1.7.13-6/CrossDesk-Android-v1.7.13-6-release-signed.apk",
+      "size": 29278484,
+      "sha256": "9be8065a61473f5ad0e47cd1cf146027e991fcb6f2aaa81912987ea6a8f905f5"
     }
   }
 }

@@ -48,10 +48,14 @@ final class KeyboardMappingDialog {
 
     static JSONObject model(String profile, boolean mac, boolean swap, String op, int row, int index) {
         try {
-            JSONObject request = new JSONObject().put("profile", profile).put("mac", mac)
-                    .put("swap", swap).put("op", op).put("row", row).put("index", index);
-            return new JSONObject(NativeSession.keyboardMapping(request.toString()));
-        } catch (JSONException e) { throw new IllegalStateException(e); }
+            JSONObject request = new JSONObject().put("profile", profile == null ? "" : profile).put("mac", mac)
+                    .put("swap", swap).put("op", op == null ? "" : op).put("row", row).put("index", index);
+            String response = NativeSession.keyboardMapping(request.toString());
+            if (response == null || response.isEmpty()) return new JSONObject();
+            return new JSONObject(response);
+        } catch (JSONException | RuntimeException error) {
+            return new JSONObject();
+        }
     }
 
     static int modifiers(KeyEvent event) {
@@ -78,6 +82,12 @@ final class KeyboardMappingDialog {
         String profile = restore ? (device ? platform : "@plain") : prefs.getString(deviceKey, platform);
         reset = restore && device;
         draft = model(profile, mac, swap, "", -1, -1);
+        if (!draft.has("selected") && !profile.isEmpty()) {
+            // A stale/corrupt saved profile must not leave the dialog permanently unusable.
+            profile = "";
+            reset = device;
+            draft = model("", mac, swap, "", -1, -1);
+        }
         render();
     }
 
@@ -123,20 +133,21 @@ final class KeyboardMappingDialog {
     private void render() {
         content.removeAllViews();
         JSONArray selected = draft.optJSONArray("selected");
+        JSONArray sources = draft.optJSONArray("sources");
+        JSONArray targets = draft.optJSONArray("targets");
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(selected != null);
-        if (selected == null) {
+        if (selected == null || sources == null || targets == null) {
             content.addView(text(tr("保存失败，请重试")));
             return;
         }
         if (mac) picker(tr("映射方案"), "preset", -1, draft.optInt("preset"),
                 tr("原始按键"), tr("快捷键习惯"), tr("物理位置"), tr("自定义"));
-        JSONArray targets = draft.optJSONArray("targets");
         for (int row = 0; row < 3; row++) {
             int current = selected.optInt(row);
             String[] options = new String[current == 3 ? 4 : 3];
             for (int i = 0; i < 3; i++) options[i] = targets.optString(i);
             if (current == 3) options[3] = tr("自定义");
-            picker(draft.optJSONArray("sources").optString(row), "key", row, current, options);
+            picker(sources.optString(row), "key", row, current, options);
         }
         content.addView(text(device && !reset ? tr("仅此设备") : tr("部分快捷键可能只在本机生效，远端不会响应。")));
     }

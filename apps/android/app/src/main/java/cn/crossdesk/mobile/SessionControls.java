@@ -563,12 +563,12 @@ final class SessionControls extends FrameLayout implements RemoteVideoView.Deskt
 
     private int filePanelWidth(int w) {
         if (w <= 0) return ui.dp(340);
-        return Math.max(ui.dp(280), Math.min(ui.dp(520), w - ui.dp(28)));
+        return Math.min(ui.dp(520), Math.max(ui.dp(160), w - ui.dp(12)));
     }
 
     private int filePanelHeight(int h) {
         if (h <= 0) return ui.dp(420);
-        return Math.max(ui.dp(260), Math.min(ui.dp(620), h - ui.dp(28)));
+        return Math.min(ui.dp(620), Math.max(ui.dp(160), h - ui.dp(12)));
     }
 
     private void closeFilePanel() {
@@ -598,7 +598,7 @@ final class SessionControls extends FrameLayout implements RemoteVideoView.Deskt
 
     boolean isOverlayBlockingKeymap() {
         return pictureInPicture || viewOnly || drawerOpen || keymapEditor != null
-                || filePanel != null || waiting.getVisibility() == VISIBLE;
+                || filePanel != null || waiting.getVisibility() == VISIBLE || gameActive;
     }
 
     /** Returns true if Back dismissed a panel, keyboard or released mouse capture. */
@@ -733,7 +733,7 @@ final class SessionControls extends FrameLayout implements RemoteVideoView.Deskt
         inputDefaults = defaults != null ? defaults : settingsPrefs;
         gameMouseVisible = inputDefaults.getBoolean(VirtualMousePreference.GAME_KEY, false);
         updateAutoKeyboard();
-        if (!session.isViewOnly() && inputDefaults.getBoolean("gameMode", false)) setGameActive(true);
+        if (session != null && !session.isViewOnly() && inputDefaults.getBoolean("gameMode", false)) setGameActive(true);
         refreshTouchCapability();
         video.setStreamFrameRate(settings.applied.frameRate);
     }
@@ -757,7 +757,7 @@ final class SessionControls extends FrameLayout implements RemoteVideoView.Deskt
                 gameVideo.setFixedMousePointer(settingsPrefs.getBoolean(VirtualMousePreference.FIXED_POINTER_KEY, false));
             }
         }
-        if (gamePad == null && active && gameVideo != null && gameVideo.getParent() instanceof ViewGroup) {
+        if (gamePad == null && active && gameSession != null && gameVideo != null && gameVideo.getParent() instanceof ViewGroup) {
             ViewGroup parent = (ViewGroup) gameVideo.getParent();
             gamePad = new GamePadView(getContext(), gameSession, gameVideo, this::acceptsGameInput, this::positionMouse);
             gamePad.setOnGenericMotionListener(CONSUME_MOUSE_BUTTONS);
@@ -802,7 +802,7 @@ final class SessionControls extends FrameLayout implements RemoteVideoView.Deskt
         if (keymapEditor != null) return true;
         if (edgeDock.getVisibility() == VISIBLE && insideView(edgeDock, px, py)) {
             if (isPrimaryPress(event)) {
-                gameVideo.releaseMouseCapture();
+                if (gameVideo != null) gameVideo.releaseMouseCapture();
                 openDrawer();
             }
             return true;
@@ -1170,7 +1170,7 @@ final class SessionControls extends FrameLayout implements RemoteVideoView.Deskt
 
     private int drawerWidth(int viewportWidth) {
         if (viewportWidth <= 0) return ui.dp(320);
-        return Math.max(ui.dp(260), Math.min(ui.dp(344), viewportWidth - ui.dp(36)));
+        return Math.min(viewportWidth, Math.min(ui.dp(344), Math.max(ui.dp(160), viewportWidth - ui.dp(12))));
     }
 
     void constrainPanels() {

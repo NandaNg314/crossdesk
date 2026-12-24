@@ -289,10 +289,11 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         state.putString("themeServer",serverKey());
         state.putString("themeRecentFilter",recentFilter);
         if ("device-settings".equals(page)) state.putString("themeDevice",settingsDeviceId);
-        if ("settings".equals(page)) {
-            state.putBoolean("serverExpanded",root.findViewById(R.id.server_fields).getVisibility()==View.VISIBLE);
+        if ("settings".equals(page) && root != null) {
+            View serverFields = root.findViewById(R.id.server_fields);
+            state.putBoolean("serverExpanded", serverFields != null && serverFields.getVisibility() == View.VISIBLE);
         }
-        if ("announcement-detail".equals(page)) {
+        if ("announcement-detail".equals(page) && announcementView != null) {
             state.putLong("themeAnnouncement",announcementView.id);
             state.putLong("themeRevision",announcementView.revision);
         }
@@ -1036,7 +1037,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         video.setViewOnly(initialViewOnly);
         if (session != null) session.setViewOnly(initialViewOnly);
         keymapOverlay = new FloatingKeymapOverlay(this, ui, keymapStore, video.mouseInput, new FloatingKeymapOverlay.Host() {
-            public void key(int code, boolean down) { if (ready && session != null && !video.isViewOnly()) session.key(code, down); }
+            public void key(int code, boolean down) { if (ready && session != null && video != null && !video.isViewOnly()) session.key(code, down); }
             public void pasteClipboardOneTap() { MainActivity.this.pasteClipboardOneTap(); }
             public void openClipboardDialog() { MainActivity.this.clipboard(); }
             public void openDrawer() { if (controls != null) controls.openDrawer(); }
@@ -1046,12 +1047,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         keymapOverlay.attachVideo(video);
         // Video spans the full physical display (centered without notch bias), while controls stay inside safeArea.
         canvas.addView(keymapOverlay, 0, new FrameLayout.LayoutParams(-1, -1));
-        Runnable syncKeymap = () -> {
-            if (keymapOverlay != null) {
-                keymapOverlay.setSuppressed(controls != null && controls.isOverlayBlockingKeymap());
-                keymapOverlay.refresh();
-            }
-        };
+        Runnable syncKeymap = this::syncKeymapOverlay;
         controls = new SessionControls(this, ui, keymapStore, video::setKeyboardInset, syncKeymap, new SessionControls.Actions() {
             public void disconnect() { confirmDisconnect(); }
             public void display() { selectDisplay(); }
@@ -1978,7 +1974,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         installRoot(route,false);navigation(title,back);
         // Bound each selectable accessibility node while keeping every character of long notices.
         java.util.List<String> chunks=new java.util.ArrayList<>();
-        for(int start=0;start<value.length();){int end=Math.min(start+4000,value.length());if(end<value.length()){int newline=value.lastIndexOf('\n',end-1);if(newline>start)end=newline+1;else if(Character.isHighSurrogate(value.charAt(end-1)))end--;}chunks.add(value.substring(start,end));start=end;}
+        for(int start=0;start<value.length();){int end=Math.min(start+4000,value.length());if(end<value.length()){int newline=value.lastIndexOf('\n',end-1);if(newline>start)end=newline+1;else if(end-1>start&&Character.isHighSurrogate(value.charAt(end-1)))end--;}if(end<=start)end=Math.min(start+1,value.length());chunks.add(value.substring(start,end));start=end;}
         ListView paragraphs=new ListView(this);paragraphs.setId(R.id.page_scroll);paragraphs.setBackgroundColor(ui.surface);paragraphs.setDivider(null);paragraphs.setClipToPadding(false);paragraphs.setPadding(0,dp(8),0,dp(8));
         paragraphs.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_list_item_1,chunks){
             @Override public View getView(int position,View reuse,ViewGroup parent){
@@ -2490,8 +2486,24 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     }
     @Override public void onMultiWindowModeChanged(boolean multiWindow, Configuration config) {
         super.onMultiWindowModeChanged(multiWindow, config);
+        if (multiWindow) releaseKeys();
         applySystemBars();
         updateWindowOrientation();
+        syncKeymapOverlay();
+    }
+    private boolean isKeymapOverlaySuppressedByWindow() {
+        if (isInMultiWindowMode() || isInPictureInPictureMode() || pictureInPictureUi) return true;
+        // Some vendor "small window" implementations do not report multi-window mode;
+        // fall back to the compact window size so floating buttons never overlap.
+        Configuration config = getResources().getConfiguration();
+        return Math.min(config.screenWidthDp, config.screenHeightDp) < 300;
+    }
+    private void syncKeymapOverlay() {
+        if (keymapOverlay == null) return;
+        boolean suppressed = isKeymapOverlaySuppressedByWindow()
+                || (controls != null && controls.isOverlayBlockingKeymap());
+        keymapOverlay.setSuppressed(suppressed);
+        keymapOverlay.refresh();
     }
     private void updateWindowOrientation() {
         if (!page.equals("session")) updateHomeOrientation();
@@ -2510,6 +2522,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         if(privacyDialog instanceof PrivacyConsentDialog)((PrivacyConsentDialog)privacyDialog).updateSize();
         if(controls!=null&&!pictureInPictureUi)controls.post(controls::constrainPanels);
         if(video!=null)video.post(this::updatePictureInPicture);
+        mainHandler.post(this::syncKeymapOverlay);
     }
     private boolean supportsPictureInPicture(){return getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE);}
     private boolean canUsePictureInPicture(){
