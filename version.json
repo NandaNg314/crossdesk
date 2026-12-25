@@ -1,27 +1,27 @@
 {
-  "version": "1.7.13-7",
+  "version": "1.7.13-8",
   "releaseDate": "2026-12-25",
-  "patch": "1. 同步上游 crossdesk dev (b0d09c57，11 commits) 与 minirtc dev (8f9e9651)：Windows 跨焦点保持远程 Caps Lock (#1263)、远程笔刷光标按显示视频缩放 (#1266)、Windows 最大化保持标题栏高度、调整分辨率提示保持至画面恢复、设备卡片电源子菜单、macOS 全屏与 Linux EVDI/VA-API 增强\n2. 完整保留全部个人定制：8 Mbps 直连起步码率、AMF AV1/HEVC 调色板与低 QP 锐化、NVENC 低 MinQP、高画质取消 720p 冷启动缩屏、15–240 fps 阶梯与码率上限调节、crossdesk_unlock.dll 版本资源与 CredProtectW 长度修正、Android 高帧率提示与小窗自适应\n3. 合入本地 31 文件安全加固并通过 3 路 DeepSeek 红队审查，闭环修复 5 项 High 与多项 Medium/Low：Android 输入法 rejectedText/enterPending 滞留、sendLiteralText 失败回退、NativeSession 物理键抬起参数一致与防孤立抬起；Windows 便携版跨目录捕获鉴权与 supervisor 镜像/属主核验、中文标点剪贴板旁路格式兼容与 sent==4 判定；MiniRTC VA-API avc_parser 越界保护、关键帧复位 failed_delta_ 与未初始化 VADisplay 防误关",
+  "patch": "1. 根治手机粘贴纯 ASCII URL 在 Windows 中文输入法（WeType/微软拼音）下变 Atbash 乱码问题：普通用户桌面全部非纯控制文本改走宿主本地原子剪贴板注入（Windows Terminal/WezTerm/mintty 走 6 事件 Ctrl+Shift+V，普通窗口走 4 事件 Ctrl+V，传统控制台回退 Unicode；锁内采样 written_seq、Sleep(80)、检测宿主物理修饰键防卡键，安全桌面/锁屏分支严格隔离）\n2. 对标 UU 远程重写 Android 端键盘粘贴体验：「输入法」栏新增紧凑「粘贴」按钮（适配 390px 竖屏与横屏），打通上下文菜单粘贴，拦截 IME commitText/全量 replaceText 粘贴并在失败时回退，满 32 字符或中文句末标点后 resetContext() 同步 IME；≤16 KiB 直走 text_input，>16 KiB 走剪贴板同步并预检长度防 OOM\n3. 全量加固 Android 端崩溃与死锁风险：拆分 Api33RemoteInputConnection 消除 Android 8–12 VerifyError；修复 AudioPlayer/RemoteCursorBitmap/RemoteVideoView/NativeSession/MainActivity.privacyChanged/GamePadView 异常路径；rtc_bridge.cpp 引入句柄表与 shared_ptr/weak_ptr、peer_mutex 保护指针摘除、全量 try/catch(...) 与 UTF-8→UTF-16 NewJavaStringFromUtf8；MiniRTC 解锁后停止销毁 codec/placeholder、DrainLoop 单轮异常不死线程、~AndroidSurface 异常态仍释放 GlobalRef\n4. 经 3 路 DeepSeek 红队审查并闭环全部 Critical / High 与高价值 Medium 风险",
   "downloads": {
     "windows-x64": {
-      "version": "1.7.13-7",
-      "filename": "crossdesk-win-x64-v1.7.13-7.exe",
-      "url": "https://github.com/NandaNg314/crossdesk/releases/download/v1.7.13-7/crossdesk-win-x64-v1.7.13-7.exe",
-      "size": 23516024,
-      "sha256": "7fac249a49e347e8d9fa8e28875ef7052f741fb75b8adbc4ff5ff81211d3b5e8"
+      "version": "1.7.13-8",
+      "filename": "crossdesk-win-x64-v1.7.13-8.exe",
+      "url": "https://github.com/NandaNg314/crossdesk/releases/download/v1.7.13-8/crossdesk-win-x64-v1.7.13-8.exe",
+      "size": 23512431,
+      "sha256": "d146673580e908645795a56f2e29c135e904866a62880595e816e5c9f47d769f"
     },
     "windows-x64-portable": {
-      "version": "1.7.13-7",
-      "filename": "crossdesk-win-x64-portable-v1.7.13-7.zip",
-      "url": "https://github.com/NandaNg314/crossdesk/releases/tag/v1.7.13-7"
+      "version": "1.7.13-8",
+      "filename": "crossdesk-win-x64-portable-v1.7.13-8.zip",
+      "url": "https://github.com/NandaNg314/crossdesk/releases/tag/v1.7.13-8"
     },
     "android-arm64": {
-      "version": "1.7.13-7",
+      "version": "1.7.13-8",
       "releaseDate": "2026-12-25",
-      "filename": "CrossDesk-Android-v1.7.13-7-release-signed.apk",
-      "url": "https://github.com/NandaNg314/crossdesk/releases/download/v1.7.13-7/CrossDesk-Android-v1.7.13-7-release-signed.apk",
-      "size": 29278484,
-      "sha256": "de706efa8c9b3c6ed5d87cbcc221ebfa1bfc3620f6c0d5fa3b078e90165f6be8"
+      "filename": "CrossDesk-Android-v1.7.13-8-release-signed.apk",
+      "url": "https://github.com/NandaNg314/crossdesk/releases/download/v1.7.13-8/CrossDesk-Android-v1.7.13-8-release-signed.apk",
+      "size": 29298964,
+      "sha256": "d2d2fc280c85ff215b022d6def4bdc53cea4161f4de2a98ebbfbfac541249996"
     }
   }
 }
