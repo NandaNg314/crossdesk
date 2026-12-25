@@ -1,27 +1,27 @@
 {
-  "version": "1.7.13-6",
-  "releaseDate": "2026-12-24",
-  "patch": "1. Android 修复原生小窗/自由窗口下悬浮按键不隐藏导致重叠的问题，并在小窗下自适应缩放悬浮按键、虚拟鼠标与面板尺寸\n2. Android 修复多指触摸越界、手柄布局解析失败、按键映射配置损坏、远端文件列表空项、光标位图异常等闪退问题\n3. Android 保留 v1.7.13-5 全部功能与个人定制（Windows 解锁组件、高帧率提示、画面设置越界修复等）",
+  "version": "1.7.13-7",
+  "releaseDate": "2026-12-25",
+  "patch": "1. 同步上游 crossdesk dev (b0d09c57，11 commits) 与 minirtc dev (8f9e9651)：Windows 跨焦点保持远程 Caps Lock (#1263)、远程笔刷光标按显示视频缩放 (#1266)、Windows 最大化保持标题栏高度、调整分辨率提示保持至画面恢复、设备卡片电源子菜单、macOS 全屏与 Linux EVDI/VA-API 增强\n2. 完整保留全部个人定制：8 Mbps 直连起步码率、AMF AV1/HEVC 调色板与低 QP 锐化、NVENC 低 MinQP、高画质取消 720p 冷启动缩屏、15–240 fps 阶梯与码率上限调节、crossdesk_unlock.dll 版本资源与 CredProtectW 长度修正、Android 高帧率提示与小窗自适应\n3. 合入本地 31 文件安全加固并通过 3 路 DeepSeek 红队审查，闭环修复 5 项 High 与多项 Medium/Low：Android 输入法 rejectedText/enterPending 滞留、sendLiteralText 失败回退、NativeSession 物理键抬起参数一致与防孤立抬起；Windows 便携版跨目录捕获鉴权与 supervisor 镜像/属主核验、中文标点剪贴板旁路格式兼容与 sent==4 判定；MiniRTC VA-API avc_parser 越界保护、关键帧复位 failed_delta_ 与未初始化 VADisplay 防误关",
   "downloads": {
     "windows-x64": {
-      "version": "1.7.13-5",
-      "filename": "crossdesk-win-x64-v1.7.13-5.exe",
-      "url": "https://github.com/NandaNg314/crossdesk/releases/download/v1.7.13-5/crossdesk-win-x64-v1.7.13-5.exe",
-      "size": 23499167,
-      "sha256": "fe83d693bd802435a52de983e3582aee804a623aa23e209f61c39abaef7ac466"
+      "version": "1.7.13-7",
+      "filename": "crossdesk-win-x64-v1.7.13-7.exe",
+      "url": "https://github.com/NandaNg314/crossdesk/releases/download/v1.7.13-7/crossdesk-win-x64-v1.7.13-7.exe",
+      "size": 23516024,
+      "sha256": "7fac249a49e347e8d9fa8e28875ef7052f741fb75b8adbc4ff5ff81211d3b5e8"
     },
     "windows-x64-portable": {
-      "version": "1.7.13-5",
-      "filename": "crossdesk-win-x64-portable-v1.7.13-5.zip",
-      "url": "https://github.com/NandaNg314/crossdesk/releases/tag/v1.7.13-5"
+      "version": "1.7.13-7",
+      "filename": "crossdesk-win-x64-portable-v1.7.13-7.zip",
+      "url": "https://github.com/NandaNg314/crossdesk/releases/tag/v1.7.13-7"
     },
     "android-arm64": {
-      "version": "1.7.13-6",
-      "releaseDate": "2026-12-24",
-      "filename": "CrossDesk-Android-v1.7.13-6-release-signed.apk",
-      "url": "https://github.com/NandaNg314/crossdesk/releases/download/v1.7.13-6/CrossDesk-Android-v1.7.13-6-release-signed.apk",
+      "version": "1.7.13-7",
+      "releaseDate": "2026-12-25",
+      "filename": "CrossDesk-Android-v1.7.13-7-release-signed.apk",
+      "url": "https://github.com/NandaNg314/crossdesk/releases/download/v1.7.13-7/CrossDesk-Android-v1.7.13-7-release-signed.apk",
       "size": 29278484,
-      "sha256": "9be8065a61473f5ad0e47cd1cf146027e991fcb6f2aaa81912987ea6a8f905f5"
+      "sha256": "de706efa8c9b3c6ed5d87cbcc221ebfa1bfc3620f6c0d5fa3b078e90165f6be8"
     }
   }
 }
