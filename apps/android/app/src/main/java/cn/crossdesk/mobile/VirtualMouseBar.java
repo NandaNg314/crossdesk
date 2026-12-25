@@ -323,6 +323,7 @@ final class VirtualMouseBar extends FrameLayout {
         float slop = ui.dp(4f);
         handle.setOnTouchListener(new OnTouchListener() {
             int pointer = -1;
+            int startedGen;
             float downRawX, downRawY, lastRawX, lastRawY;
             boolean moved;
 
@@ -330,11 +331,22 @@ final class VirtualMouseBar extends FrameLayout {
                 int action = event.getActionMasked();
                 if (action == MotionEvent.ACTION_DOWN) {
                     pointer = event.getPointerId(0);
+                    startedGen = generation;
                     downRawX = lastRawX = rawX(v, event, 0);
                     downRawY = lastRawY = rawY(v, event, 0);
                     moved = false;
                     v.setScaleX(0.94f);
                     v.setScaleY(0.94f);
+                    return true;
+                }
+                if (startedGen != generation) {
+                    if (pointer != -1) {
+                        v.setScaleX(1f);
+                        v.setScaleY(1f);
+                        if (moved && positionHost != null) positionHost.onCollapsedDragEnd();
+                        pointer = -1;
+                        moved = false;
+                    }
                     return true;
                 }
                 if (pointer == -1) return true;

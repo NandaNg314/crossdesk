@@ -1134,6 +1134,7 @@ final class RemoteVideoView extends FrameLayout implements SurfaceHolder.Callbac
     }
 
     static boolean isMouse(MotionEvent event) {
+        if (event == null || event.getPointerCount() <= 0) return false;
         return event.getToolType(0) == MotionEvent.TOOL_TYPE_MOUSE ||
             event.isFromSource(InputDevice.SOURCE_MOUSE);
     }
@@ -1681,6 +1682,7 @@ final class RemoteVideoView extends FrameLayout implements SurfaceHolder.Callbac
     }
 
     private static boolean isPen(MotionEvent event, int index) {
+        if (event == null || index < 0 || index >= event.getPointerCount()) return false;
         int tool = event.getToolType(index);
         return tool == MotionEvent.TOOL_TYPE_STYLUS || tool == MotionEvent.TOOL_TYPE_ERASER;
     }
@@ -1820,6 +1822,7 @@ final class RemoteVideoView extends FrameLayout implements SurfaceHolder.Callbac
     }
 
     private boolean touch(MotionEvent e) {
+        if (e == null || e.getPointerCount() <= 0) return false;
         // 手写笔事件由上层 dispatchTouchEvent 的 handlePen 统一处理，避免重复发送鼠标按键
         if (isPen(e, 0) && !synthesizedWheel.isReplayingTouch()) return true;
         if (isMouse(e)) return hardwareMouse(e);
@@ -1916,12 +1919,15 @@ final class RemoteVideoView extends FrameLayout implements SurfaceHolder.Callbac
             twoFingerTap.cancel();
             return;
         }
+        int addedIndex = action == MotionEvent.ACTION_POINTER_DOWN ? event.getActionIndex() : -1;
         for (int i = 0; i < event.getPointerCount(); i++) {
             if (event.getToolType(i) != MotionEvent.TOOL_TYPE_FINGER ||
                     (!relativeTouch() && !viewport.contains(event.getX(i), event.getY(i)))) {
                 twoFingerTap.cancel();
                 return;
             }
+            // 新落下的第二指尚未通过 add() 登记，仅跳过其历史采样，保留上面的 toolType 与视口校验
+            if (i == addedIndex) continue;
             for (int h = 0; h < event.getHistorySize(); h++) {
                 float px = event.getHistoricalX(i, h), py = event.getHistoricalY(i, h);
                 if (!relativeTouch() && !viewport.contains(px, py)) {
@@ -1976,7 +1982,7 @@ final class RemoteVideoView extends FrameLayout implements SurfaceHolder.Callbac
         if (fingerDown == null || multiFinger || fingerMoved || suppressPointerGesture() ||
                 pictureInPicture || isViewOnly() || !containsWithEdgeTolerance(fingerDownX, fingerDownY)) return;
         twoFingerTap.cancel();
-        updateAbsoluteCursor(fingerDownX, fingerDownY, false);
+        if (!relativeTouch()) updateAbsoluteCursor(fingerDownX, fingerDownY, false);
         mouseInput.gestureLeft(true);
         dragging = true;
         lastTapTime = -1;
@@ -2003,9 +2009,10 @@ final class RemoteVideoView extends FrameLayout implements SurfaceHolder.Callbac
         if (fingerDown == null || action == MotionEvent.ACTION_CANCEL ||
                 (Build.VERSION.SDK_INT >= 33 && (event.getFlags() & MotionEvent.FLAG_CANCELED) != 0)) return;
         for (int h = 0; h < event.getHistorySize(); h++) {
-            fingerSample(event, MotionEvent.ACTION_MOVE, event.getHistoricalX(h), event.getHistoricalY(h));
+            fingerSample(event, MotionEvent.ACTION_MOVE, event.getHistoricalX(h), event.getHistoricalY(h),
+                    event.getHistoricalEventTime(h));
         }
-        fingerSample(event, action, event.getX(), event.getY());
+        fingerSample(event, action, event.getX(), event.getY(), event.getEventTime());
         if (!dragging && !fingerMoved && !mouseInput.hasVirtualButton() &&
                 action == MotionEvent.ACTION_UP && !suppressPointerGesture() &&
                 containsWithEdgeTolerance(fingerDownX, fingerDownY)) {
@@ -2017,9 +2024,7 @@ final class RemoteVideoView extends FrameLayout implements SurfaceHolder.Callbac
         }
     }
 
-    private void fingerSample(MotionEvent event, int action, float px, float py) {
-        long nowMs = event.getEventTime();
-        float dtMs = Math.max(1f, nowMs - (event.getHistoricalEventTime(0) > 0 ? event.getHistoricalEventTime(0) : nowMs - 16));
+    private void fingerSample(MotionEvent event, int action, float px, float py, long sampleTimeMs) {
         if (!fingerMoved && Math.hypot(px - fingerDownX, py - fingerDownY) > fingerTapRadius) {
             fingerMoved = true;
             gestureHandler.removeCallbacks(holdFinger);
@@ -2034,11 +2039,13 @@ final class RemoteVideoView extends FrameLayout implements SurfaceHolder.Callbac
         }
         if ((dragging || fingerMoved || mouseInput.hasVirtualButton()) && (px != lastX || py != lastY)) {
             float stepDx = px - lastX, stepDy = py - lastY;
-            long sampleDt = Math.max(1L, nowMs - lastFingerMoveMs);
-            lastFingerMoveMs = nowMs;
+            long sampleDt = Math.max(1L, sampleTimeMs - lastFingerMoveMs);
+            lastFingerMoveMs = sampleTimeMs;
             if (relativeTouch()) {
-                // 个人定制：相对触控带阻尼与加速曲线移动光标，保留边缘自动平移与边缘滑动
+                // 个人定制：相对触控带阻尼与加速曲线移动光标，保留边缘自动平移与边缘滑动，并更新基准坐标
                 moveDirectBallistic(stepDx, stepDy, sampleDt, true);
+                lastX = px;
+                lastY = py;
             } else {
                 if (dragging || mouseInput.hasVirtualButton()) {
                     updateAbsoluteCursor(px, py, true);
@@ -2050,7 +2057,7 @@ final class RemoteVideoView extends FrameLayout implements SurfaceHolder.Callbac
         } else if (px != lastX || py != lastY) {
             lastX = px;
             lastY = py;
-            lastFingerMoveMs = nowMs;
+            lastFingerMoveMs = sampleTimeMs;
         }
     }
     private long lastFingerMoveMs;
@@ -2138,7 +2145,7 @@ final class RemoteVideoView extends FrameLayout implements SurfaceHolder.Callbac
                 else if (hTicks != 0) scrollAccumulator.reset();
                 int vSteps = applyWheelInversion(vTicks);
                 int hSteps = applyWheelInversion(hTicks);
-                boolean useBar = virtualMouse != null && !Float.isNaN(virtualX);
+                boolean useBar = virtualMouse != null && !Float.isNaN(virtualX) && !Float.isNaN(virtualY);
                 float wx = useBar ? virtualX : (relativeTouch() ? x : viewport.normalizedX(fingerDownX));
                 float wy = useBar ? virtualY : (relativeTouch() ? y : viewport.normalizedY(fingerDownY));
                 if (vSteps != 0) mouseInput.wheelAt(wx, wy, 0, vSteps, session.wheelBackend());
@@ -2272,6 +2279,9 @@ final class RemoteVideoView extends FrameLayout implements SurfaceHolder.Callbac
         }
 
         @Override public PointerIcon onResolvePointerIcon(MotionEvent event, int index) {
+            if (event == null || index < 0 || index >= event.getPointerCount()) {
+                return PointerIcon.getSystemIcon(getContext(), PointerIcon.TYPE_ARROW);
+            }
             boolean mouse = isMouse(event);
             if (!viewport.contains(event.getX(index), event.getY(index)) || (mouse && !acceptsHardwareMouse())) {
                 return PointerIcon.getSystemIcon(getContext(), PointerIcon.TYPE_ARROW);

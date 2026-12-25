@@ -120,6 +120,7 @@ final class RemoteMouseInput {
         notifyButtonStateChanged();
     }
     void setPosition(float x, float y) {
+        if (!Float.isFinite(x) || !Float.isFinite(y)) return;
         this.x = Math.max(0, Math.min(1, x));
         this.y = Math.max(0, Math.min(1, y));
     }
@@ -153,6 +154,8 @@ final class RemoteMouseInput {
         if (!Float.isFinite(dx) || !Float.isFinite(dy) || (dx == 0f && dy == 0f)) return;
         if (directPixelMotion != null) {
             directPixelMotion.movePixels(dx, dy, dtMs);
+        } else if (relativeMotion != null) {
+            relativeMotion.move(dx, dy, dtMs);
         } else {
             move(x + dx / viewportWidth, y + dy / viewportHeight);
         }
@@ -234,6 +237,7 @@ final class RemoteMouseInput {
 
     void wheelAt(float x, float y, int dx, int dy, WheelBackend backend) {
         if (dx == 0 && dy == 0) return;
+        if (!Float.isFinite(x) || !Float.isFinite(y)) return;
         if (backend == WheelBackend.DEFAULT) {
             this.x = x;
             this.y = y;

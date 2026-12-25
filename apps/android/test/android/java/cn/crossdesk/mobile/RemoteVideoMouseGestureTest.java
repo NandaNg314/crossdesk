@@ -467,6 +467,95 @@ public class RemoteVideoMouseGestureTest {
         });
     }
 
+    @Test public void singleFingerTapAndMoveWithZeroHistoryDoesNotCrashAndIsIncremental() throws Exception {
+        withFocusedFixture(f -> {
+            f.view.videoSize(f.view.getWidth(), f.view.getHeight());
+            float wDp = f.view.getWidth() / f.density;
+            float hDp = f.view.getHeight() / f.density;
+            float cx = wDp * 0.5f, cy = hDp * 0.5f;
+            // 回归：无历史样本（historySize==0）的 ACTION_DOWN/ACTION_MOVE/ACTION_UP 不得抛 historyPos 越界
+            for (boolean relative : new boolean[]{false, true}) {
+                f.view.setRelative(relative);
+                f.packets.clear();
+                f.send(ACTION_DOWN, cx, cy);
+                f.send(ACTION_UP, cx, cy);
+                List<float[]> tapActions = f.actions();
+                assertEquals(2, tapActions.size());
+                assertEquals(1, tapActions.get(0)[2], EPS);
+                assertEquals(2, tapActions.get(1)[2], EPS);
+            }
+
+            // 相对模式下连续两次等距 MOVE 必须使用增量位移（而非相对落点累计平方级漂移）
+            f.view.setRelative(true);
+            f.packets.clear();
+            float startX = wDp * 0.3f;
+            f.send(ACTION_DOWN, startX, cy);
+            f.send(ACTION_MOVE, startX + 20f, cy);
+            f.send(ACTION_MOVE, startX + 40f, cy);
+            int afterFirst = f.packets.size();
+            assertTrue(afterFirst >= 1);
+            float firstDx = f.packets.get(afterFirst - 1)[0] - (afterFirst >= 2 ? f.packets.get(afterFirst - 2)[0] : 0.5f);
+            f.send(ACTION_MOVE, startX + 60f, cy);
+            float secondDx = f.packets.get(f.packets.size() - 1)[0] - f.packets.get(afterFirst - 1)[0];
+            f.send(ACTION_UP, startX + 60f, cy);
+            assertTrue("first move delta should be positive", firstDx > 0f);
+            assertTrue("second move delta should be positive", secondDx > 0f);
+            assertTrue("expected incremental delta, first=" + firstDx + " second=" + secondDx,
+                    secondDx < firstDx * 1.9f);
+        });
+    }
+
+    @Test public void relativeLongPressDragDoesNotTeleportCursor() throws Exception {
+        withFocusedFixture(f -> {
+            f.view.videoSize(f.view.getWidth(), f.view.getHeight());
+            float wDp = f.view.getWidth() / f.density;
+            float hDp = f.view.getHeight() / f.density;
+            f.view.setRelative(true);
+            f.view.mouseInput.move(0.75f, 0.25f);
+            f.packets.clear();
+            float downX = wDp * 0.2f, downY = hDp * 0.8f;
+            f.send(ACTION_DOWN, downX, downY);
+            try {
+                java.lang.reflect.Method begin = RemoteVideoView.class.getDeclaredMethod("beginHeldDrag");
+                begin.setAccessible(true);
+                begin.invoke(f.view);
+            } catch (Exception e) {
+                throw new RuntimeException(e);
+            }
+            f.send(ACTION_MOVE, downX + 18f, downY);
+            f.send(ACTION_UP, downX + 18f, downY);
+            // 相对模式下长按拖拽不得把光标瞬移至手指落点 (0.2, 0.8)，按键起点应保持在 (0.75, 0.25)
+            List<float[]> actions = f.actions();
+            assertEquals(2, actions.size());
+            assertEquals(1, actions.get(0)[2], EPS);
+            assertEquals(0.75f, actions.get(0)[0], EPS);
+            assertEquals(0.25f, actions.get(0)[1], EPS);
+            assertEquals(2, actions.get(1)[2], EPS);
+            assertTrue("drag move should advance cursor from 0.75", actions.get(1)[0] > 0.75f);
+        });
+    }
+
+    @Test public void twoFingerTapWithHistoricalPointerDownStillRightClicks() throws Exception {
+        withFocusedFixture(f -> {
+            f.view.videoSize(f.view.getWidth(), f.view.getHeight());
+            float wDp = f.view.getWidth() / f.density;
+            float hDp = f.view.getHeight() / f.density;
+            float x0 = wDp * 0.4f, x1 = wDp * 0.6f, cy = hDp * 0.5f;
+            f.view.setRelative(false);
+            f.packets.clear();
+            long t0 = SystemClock.uptimeMillis();
+            // 合成形状：仅用于覆盖 ACTION_POINTER_DOWN 附带历史采样时新指尚未 add() 的边界分支
+            f.sendWithIdsAt(ACTION_DOWN, t0, t0, new int[]{0}, false, x0, cy);
+            f.sendWithIdsAt(SECOND_DOWN, t0, t0 + 20, new int[]{0, 1}, true, x0, cy, x1, cy);
+            f.sendWithIdsAt(SECOND_UP, t0, t0 + 40, new int[]{0, 1}, false, x0, cy, x1, cy);
+            f.sendWithIdsAt(ACTION_UP, t0, t0 + 50, new int[]{0}, false, x0, cy);
+            List<float[]> actions = f.actions();
+            assertEquals(2, actions.size());
+            assertEquals(3, actions.get(0)[2], EPS);
+            assertEquals(4, actions.get(1)[2], EPS);
+        });
+    }
+
     private static boolean dispatchSynthesized(SynthesizedMouseWheel wheel, long downTime, long eventTime,
                                                int action, float x, float y) {
         MotionEvent event = MotionEvent.obtain(downTime, eventTime, action, x, y, 0);
@@ -563,6 +652,11 @@ public class RemoteVideoMouseGestureTest {
 
         void sendWithIds(int action, int[] ids, float... xy) {
             if (action == ACTION_DOWN) { down = SystemClock.uptimeMillis(); elapsed = 0; }
+            sendWithIdsAt(action, down, down + elapsed, ids, false, xy);
+            elapsed += 10;
+        }
+
+        void sendWithIdsAt(int action, long downTime, long eventTime, int[] ids, boolean withHistory, float... xy) {
             int count = xy.length / 2;
             PointerProperties[] props = new PointerProperties[count];
             PointerCoords[] points = new PointerCoords[count];
@@ -575,9 +669,12 @@ public class RemoteVideoMouseGestureTest {
                 points[i].y = density * xy[2 * i + 1];
                 points[i].pressure = 1;
             }
-            MotionEvent event = MotionEvent.obtain(down, down + elapsed, action, count, props, points,
+            MotionEvent event = MotionEvent.obtain(downTime, withHistory ? eventTime - 5 : eventTime,
+                    action, count, props, points,
                     0, 0, 1, 1, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0);
-            elapsed += 10;
+            if (withHistory) {
+                event.addBatch(eventTime, points, 0);
+            }
             try { assertTrue(cursor.onTouchEvent(event)); }
             finally { event.recycle(); }
         }
