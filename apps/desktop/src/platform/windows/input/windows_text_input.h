@@ -382,6 +382,16 @@ inline void RestoreClipboardLocked(
 // falls back to KEYEVENTF_UNICODE.
 template <typename Sender>
 bool TryInjectWindowsTextViaClipboard(const std::string& text, Sender send) {
+  // Never synthesize a paste chord while the user physically holds a modifier;
+  // otherwise the injected V/Ctrl events mix with the physical chord and our
+  // synthetic key-up could release a key the user is still holding.
+  if ((GetAsyncKeyState(VK_CONTROL) & 0x8000) ||
+      (GetAsyncKeyState(VK_SHIFT) & 0x8000) ||
+      (GetAsyncKeyState(VK_MENU) & 0x8000) ||
+      (GetAsyncKeyState(VK_LWIN) & 0x8000) ||
+      (GetAsyncKeyState(VK_RWIN) & 0x8000)) {
+    return false;
+  }
   if (IsWindowsLegacyConsoleWindow()) return false;
   const bool ctrl_shift_v_terminal = IsWindowsCtrlShiftVTerminalWindow();
   std::wstring characters;
@@ -419,8 +429,8 @@ bool TryInjectWindowsTextViaClipboard(const std::string& text, Sender send) {
     return false;
   }
   windows_text_detail::MarkClipboardTransientSilent();
-  CloseClipboard();
   written_seq = GetClipboardSequenceNumber();
+  CloseClipboard();
 
   // Send atomic paste shortcut with both VK and hardware scan codes:
   // Ctrl+Shift+V in Windows Terminal/WezTerm/mintty, Ctrl+V elsewhere.
@@ -497,7 +507,7 @@ bool TryInjectWindowsTextViaClipboard(const std::string& text, Sender send) {
   if (injected) {
     // Give Electron/Chromium/WeChat/terminal time to consume CF_UNICODETEXT
     // before restore.
-    Sleep(60);
+    Sleep(80);
   }
 
   // Check the sequence only after acquiring the clipboard lock so a concurrent

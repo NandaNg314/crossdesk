@@ -2246,7 +2246,10 @@ final class RemoteVideoView extends FrameLayout implements SurfaceHolder.Callbac
         }
 
         private PointerIcon remotePointerIcon() {
-            if (bitmap != null && shape != 1) {
+            if (shape == 1) {
+                return PointerIcon.getSystemIcon(getContext(), PointerIcon.TYPE_NULL);
+            }
+            if (bitmap != null) {
                 try {
                     PointerIcon custom = bitmap.pointerIcon(density);
                     if (custom != null) return custom;
@@ -2256,14 +2259,10 @@ final class RemoteVideoView extends FrameLayout implements SurfaceHolder.Callbac
             PointerIcon icon = icons.get(shape);
             if (icon != null) return icon;
             try {
-                if (shape == 1) {
-                    icon = PointerIcon.getSystemIcon(getContext(), PointerIcon.TYPE_NULL);
-                } else {
-                    Bitmap pixels = Bitmap.createBitmap(glyphSize, glyphSize, Bitmap.Config.ARGB_8888);
-                    glyph.setBounds(0, 0, glyphSize, glyphSize);
-                    glyph.draw(new Canvas(pixels));
-                    icon = PointerIcon.create(pixels, glyphSize / 2f, glyphSize / 2f);
-                }
+                Bitmap pixels = Bitmap.createBitmap(glyphSize, glyphSize, Bitmap.Config.ARGB_8888);
+                glyph.setBounds(0, 0, glyphSize, glyphSize);
+                glyph.draw(new Canvas(pixels));
+                icon = PointerIcon.create(pixels, glyphSize / 2f, glyphSize / 2f);
             } catch (RuntimeException ignored) {
                 icon = null;
             }

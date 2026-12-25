@@ -471,11 +471,13 @@ final class NativeSession implements AutoCloseable {
     static void pairingInfo(Context context, String deviceId, java.util.function.Consumer<JSONObject> completed) {
         Context app = context.getApplicationContext();
         safeRtc(() -> {
-            JSONObject info = null;
-            try { info = new JSONObject(nTrustInfo(trustKey(app), deviceId.split("@", 2)[0])); }
+            JSONObject result = null;
+            try { result = new JSONObject(nTrustInfo(trustKey(app), deviceId.split("@", 2)[0])); }
             catch (Exception ignored) { }
-            JSONObject result = info;
-            new Handler(Looper.getMainLooper()).post(() -> completed.accept(result));
+            finally {
+                JSONObject delivered = result;
+                new Handler(Looper.getMainLooper()).post(() -> completed.accept(delivered));
+            }
         });
     }
     // UI callbacks run on the main thread. A service-owned state can replace
@@ -763,16 +765,21 @@ final class NativeSession implements AutoCloseable {
         String input = command.toString();
         boolean relay = !command.optString("proxy").isEmpty();
         safeRtc(() -> {
-            boolean active = signal != null && !signal.closed;
-            String result = nWake(active && relay ? signal.handle : 0,
-                    active ? signal.identity.split("@", 2)[0] : "", input);
-            JSONObject response = null;
-            if (result != null && !result.isEmpty()) {
-                try { response = new JSONObject(result); }
-                catch (org.json.JSONException ignored) { }
+            JSONObject finalResponse = new JSONObject();
+            try {
+                boolean active = signal != null && !signal.closed;
+                String result = nWake(active && relay ? signal.handle : 0,
+                        active ? signal.identity.split("@", 2)[0] : "", input);
+                if (result != null && !result.isEmpty()) {
+                    try { finalResponse = new JSONObject(result); }
+                    catch (org.json.JSONException ignored) { }
+                }
+            } catch (Throwable ignored) {
+                finalResponse = new JSONObject();
+            } finally {
+                JSONObject delivered = finalResponse;
+                main.post(() -> completion.accept(delivered));
             }
-            JSONObject finalResponse = response == null ? new JSONObject() : response;
-            main.post(() -> completion.accept(finalResponse));
         });
     }
     void presenceRequest(JSONArray ids){
@@ -1002,23 +1009,27 @@ final class NativeSession implements AutoCloseable {
             ui(() -> completion.accept(sent ? "" : L10n.tr("指令发送失败，请重试")));
         });
     }
-    void pasteClipboardText(String text, String platform) {
-        pasteClipboardText(text, platform, false);
+    boolean pasteClipboardText(String text, String platform) {
+        return pasteClipboardText(text, platform, false);
     }
-    void pasteClipboardText(String text, String platform, boolean terminalShiftInsert) {
-        if (viewOnly || closed || !connected) return;
+    boolean pasteClipboardText(String text, String platform, boolean terminalShiftInsert) {
+        if (viewOnly || closed || !connected) return false;
         if (text == null || text.isEmpty()) {
             ui(() -> listener.controlFeedback(L10n.tr("剪贴板中没有文本")));
-            return;
+            return false;
+        }
+        if (text.length() > MAX_CLIPBOARD_BYTES) {
+            ui(() -> listener.controlFeedback(L10n.tr("文本超过 128 KB")));
+            return false;
         }
         byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
         if (bytes.length > MAX_CLIPBOARD_BYTES) {
             ui(() -> listener.controlFeedback(L10n.tr("文本超过 128 KB")));
-            return;
+            return false;
         }
         if (text.indexOf('\0') >= 0) {
             ui(() -> listener.controlFeedback(L10n.tr("指令发送失败，请重试")));
-            return;
+            return false;
         }
         boolean mac = "macos".equals(platform);
         execute(() -> {
@@ -1040,6 +1051,7 @@ final class NativeSession implements AutoCloseable {
             }
             ui(() -> listener.controlFeedback(sent ? L10n.tr("已同步剪贴板并粘贴") : L10n.tr("指令发送失败，请重试")));
         });
+        return true;
     }
     void secureAttention() {
         if (viewOnly) return;
@@ -1106,11 +1118,13 @@ final class NativeSession implements AutoCloseable {
             main.removeCallbacks(timeout);
             if (fileTick != null) fileTick.cancel(false);
             if (firstFrameRetry != null) firstFrameRetry.cancel(false);
-            if (audio != null) { audio.close(); audio = null; }
+            try { if (audio != null) audio.close(); } catch (Throwable ignored) { }
+            audio = null;
             password = "";
-            if (handle != 0) { nDestroy(handle); handle = 0; }
-            documents.close();
-            surface = null;
+            try { if (handle != 0) nDestroy(handle); } catch (Throwable ignored) { }
+            handle = 0;
+            try { documents.close(); } catch (Throwable ignored) { }
+            try { surface = null; } catch (Throwable ignored) { }
         });
     }
     static native boolean nValidAppVersion(String version);

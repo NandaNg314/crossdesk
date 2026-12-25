@@ -373,7 +373,10 @@ final class RemoteKeyboard extends LinearLayout {
             actions.pasteText("");
             return;
         }
-        if (!computer && editor.isAccepting()) editor.flushForDirectSend();
+        if (!computer && editor.isAccepting()) {
+            editor.sendPasteFromButton(clip);
+            return;
+        }
         actions.pasteText(clip);
     }
 

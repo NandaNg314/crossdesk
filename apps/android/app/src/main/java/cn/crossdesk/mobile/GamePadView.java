@@ -390,6 +390,7 @@ final class GamePadView extends FrameLayout {
         private void stick(float x, float y) {
             Control c = stickControl();
             if (c == null) return;
+            if (c.size <= 0) return;
             float travel = 46 * c.size / 100f;
             float dx = (x - c.x) / travel, dy = (y - c.y) / travel, len = Math.max(1, (float) Math.hypot(dx, dy));
             if (stickX == dx / len && stickY == dy / len)

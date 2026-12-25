@@ -130,7 +130,7 @@ jstring NewJavaStringFromUtf8(JNIEnv* env, const char* data, size_t len) {
   if (utf16.size() > static_cast<size_t>(std::numeric_limits<jsize>::max()))
     return nullptr;
   jstring result = utf16.empty()
-      ? env->NewString(nullptr, 0)
+      ? env->NewStringUTF("")
       : env->NewString(utf16.data(), static_cast<jsize>(utf16.size()));
   if (env->ExceptionCheck()) {
     env->ExceptionClear();
@@ -171,7 +171,7 @@ struct Session : std::enable_shared_from_this<Session> {
   std::atomic<int> display{0};
   std::atomic<bool> surface_ready{false};
   std::atomic<uint64_t> video_generation{0};
-  std::mutex render_mutex, cursor_mutex;
+  std::mutex render_mutex, cursor_mutex, peer_mutex;
   mobile_controller::MobileCursorPresentation cursor;
   RemoteCursorShape published_shape = RemoteCursorShape::default_cursor;
   std::shared_ptr<const CapturedCursorImage> published_bitmap;
@@ -183,18 +183,30 @@ struct Session : std::enable_shared_from_this<Session> {
 
   // Keep event submission ordered across RTC callbacks and local input.
   void PublishCursor(bool position_update = false) {
-    const auto shape = cursor.Shape();
-    const auto bitmap = cursor.Bitmap(shape);
-    const bool appearance_changed = shape != published_shape || bitmap != published_bitmap;
-    // A heartbeat can confirm a position ignored during a local drag. A late
-    // bitmap or shape-only packet must never replay that position as input.
-    if (!appearance_changed && !position_update) return;
+    RemoteCursorShape shape = RemoteCursorShape::default_cursor;
+    std::shared_ptr<const CapturedCursorImage> bitmap;
+    CursorState state{};
+    RemoteCursorPosition position{};
+    float display_scale = 1.f;
+    bool appearance_changed = false;
+    bool valid_bitmap = false;
+    {
+      std::lock_guard<std::mutex> lock(cursor_mutex);
+      shape = cursor.Shape();
+      bitmap = cursor.Bitmap(shape);
+      appearance_changed = shape != published_shape || bitmap != published_bitmap;
+      // A heartbeat can confirm a position ignored during a local drag. A late
+      // bitmap or shape-only packet must never replay that position as input.
+      if (!appearance_changed && !position_update) return;
+      state = cursor.State();
+      position = HostCursorPositionFor(state, bool(bitmap));
+      valid_bitmap = bitmap && bitmap->width > 0 && bitmap->height > 0 &&
+          bitmap->width <= 512 && bitmap->height <= 512 &&
+          bitmap->rgba.size() >= size_t(bitmap->width) * size_t(bitmap->height) * 4;
+      if (appearance_changed && valid_bitmap)
+        display_scale = mobile_controller::MobileCursorPresentation::DisplayScale(*bitmap);
+    }
     if (stopping || !owner || !cursor_method) return;
-    const auto& state = cursor.State();
-    const auto position = HostCursorPositionFor(state, bool(bitmap));
-    const bool valid_bitmap = bitmap && bitmap->width > 0 && bitmap->height > 0 &&
-        bitmap->width <= 512 && bitmap->height <= 512 &&
-        bitmap->rgba.size() >= size_t(bitmap->width) * size_t(bitmap->height) * 4;
     const CapturedCursorImage* bmp = valid_bitmap ? bitmap.get() : nullptr;
     Environment scope;
     auto* env = scope.env;
@@ -224,18 +236,25 @@ struct Session : std::enable_shared_from_this<Session> {
       env->CallVoidMethod(owner, cursor_method, static_cast<jint>(shape), colors,
           bmp ? static_cast<jint>(bmp->width) : 0, bmp ? static_cast<jint>(bmp->height) : 0,
           bmp ? bmp->hotspot_x : 0, bmp ? bmp->hotspot_y : 0,
-          appearance_changed && bmp ? cursor.DisplayScale(*bmp) : 1.f,
+          appearance_changed && bmp ? display_scale : 1.f,
           static_cast<jboolean>(appearance_changed), static_cast<jboolean>(position_update),
           position.display_id, state.x, state.y, position.x, position.y);
     }
     if (colors) env->DeleteLocalRef(colors);
     if (env->ExceptionCheck()) { env->ExceptionClear(); return; }
-    published_shape = shape;
-    published_bitmap = bitmap;
+    std::lock_guard<std::mutex> lock(cursor_mutex);
+    const auto current_shape = cursor.Shape();
+    const auto current_bitmap = cursor.Bitmap(current_shape);
+    if (current_shape == shape && current_bitmap == bitmap) {
+      published_shape = shape;
+      published_bitmap = bitmap;
+    }
   }
   void NotePointerInput() {
-    std::lock_guard lock(cursor_mutex);
-    cursor.NoteInput();
+    {
+      std::lock_guard lock(cursor_mutex);
+      cursor.NoteInput();
+    }
     PublishCursor();
   }
   ANativeWindow* window = nullptr;
@@ -335,6 +354,7 @@ struct Session : std::enable_shared_from_this<Session> {
   }
   void Surface(JNIEnv* env, jobject surface) {
     std::lock_guard<std::mutex> lock(render_mutex);
+    if (stopping && surface != nullptr) return;
     ++video_generation;
     renderer.Clear();
     DetachDecoderSurface();
@@ -383,15 +403,24 @@ struct Session : std::enable_shared_from_this<Session> {
       } catch (...) {}
     }
     stopping = true;
+    MiniRtcPeerPtr* old_controller = nullptr;
+    MiniRtcPeerPtr* old_identity = nullptr;
+    {
+      std::lock_guard<std::mutex> lock(peer_mutex);
+      old_controller = controller;
+      controller = nullptr;
+      old_identity = identity;
+      identity = nullptr;
+    }
     try { renderer.Stop(); } catch (...) {}
-    if (controller) {
+    if (old_controller) {
       try {
         if (remote.find(':') != std::string::npos) direct.Stop();
-        else MiniRtcLeaveConnection(controller, remote.c_str());
+        else MiniRtcLeaveConnection(old_controller, remote.c_str());
       } catch (...) {}
-      MiniRtcDestroyPeer(&controller);
+      MiniRtcDestroyPeer(&old_controller);
     }
-    if (identity) MiniRtcDestroyPeer(&identity);
+    if (old_identity) MiniRtcDestroyPeer(&old_identity);
     try {
       std::lock_guard<std::mutex> lock(render_mutex);
       ++video_generation;
@@ -406,6 +435,13 @@ struct Session : std::enable_shared_from_this<Session> {
   }
   ~Session() {
     Shutdown();
+    try {
+      std::lock_guard<std::mutex> lock(render_mutex);
+      if (window != nullptr) {
+        ANativeWindow_release(window);
+        window = nullptr;
+      }
+    } catch (...) {}
     Environment scope;
     if (scope.env && owner) {
       scope.env->DeleteGlobalRef(owner);
@@ -504,13 +540,18 @@ void Data(const char* data, size_t size, const char* sender, size_t sender_size,
           ~ActionClean() { FreeRemoteAction(action); }
         } clean{action};
         if (action.type == ControlType::cursor_image) {
-          std::lock_guard lock(s->cursor_mutex);
-          s->cursor.Store(action.cursor_bitmap);
+          {
+            std::lock_guard lock(s->cursor_mutex);
+            s->cursor.Store(action.cursor_bitmap);
+          }
           s->PublishCursor();
         } else if (name == kMouseStream && action.type == ControlType::cursor_state) {
-          std::lock_guard lock(s->cursor_mutex);
-          if (s->cursor.Observe(action.cs))
-            s->PublishCursor(action.cs.position_update);
+          bool observed = false;
+          {
+            std::lock_guard lock(s->cursor_mutex);
+            observed = s->cursor.Observe(action.cs);
+          }
+          if (observed) s->PublishCursor(action.cs.position_update);
         }
       }
       return;
@@ -537,8 +578,10 @@ void Data(const char* data, size_t size, const char* sender, size_t sender_size,
           ~ActionClean() { FreeRemoteAction(action); }
         } clean{action};
         if (action.type == ControlType::host_infomation) {
-          std::lock_guard lock(s->cursor_mutex);
-          s->cursor.platform = action.i.platform;
+          {
+            std::lock_guard lock(s->cursor_mutex);
+            s->cursor.platform = action.i.platform;
+          }
           s->PublishCursor();
         }
         if (action.type == microphone_status) {
@@ -960,18 +1003,31 @@ extern "C" JNIEXPORT jboolean JNICALL JNI_METHOD(nConnect)(
     s->windows_unlock.Start(unlock, s->host, s->port, s->remote);
     auto params = Parameters(s.get(), true);
     if (force_relay && s->remote.find(':') == std::string::npos) params.turn_mode = MiniRtcTurnForceUdpTcp;
-    s->controller = mobile_controller::CreateIdPeer(params, s->proxy, s->proxy_remote_session,
-                                                    s->cache_directory.c_str());
-    if (!s->controller) return false;
-    MiniRtcSetDiagnosticDirectory(s->controller, (std::filesystem::path(s->log_path).parent_path() / "diagnostics").c_str());
-    system_audio::Register(s->controller, kAudioStream);
-    MiniRtcAddAudioStream(s->controller, kMicrophoneStream);
-    MiniRtcAddDataStream(s->controller, kDataStream, false);
+    MiniRtcPeerPtr* new_peer = mobile_controller::CreateIdPeer(params, s->proxy, s->proxy_remote_session,
+                                                               s->cache_directory.c_str());
+    if (!new_peer) return false;
+    bool rejected = false;
+    {
+      std::lock_guard<std::mutex> lock(s->peer_mutex);
+      if (s->stopping || s->controller) {
+        rejected = true;
+      } else {
+        s->controller = new_peer;
+      }
+    }
+    if (rejected) {
+      MiniRtcDestroyPeer(&new_peer);
+      return false;
+    }
+    MiniRtcSetDiagnosticDirectory(new_peer, (std::filesystem::path(s->log_path).parent_path() / "diagnostics").c_str());
+    system_audio::Register(new_peer, kAudioStream);
+    MiniRtcAddAudioStream(new_peer, kMicrophoneStream);
+    MiniRtcAddDataStream(new_peer, kDataStream, false);
     for (const char* name : {kMouseStream, kKeyboardStream, kControlStream,
-                            kCursorImageStream, kClipboardStream, kFileStream, kFileFeedbackStream}) MiniRtcAddDataStream(s->controller, name, true);
+                            kCursorImageStream, kClipboardStream, kFileStream, kFileFeedbackStream}) MiniRtcAddDataStream(new_peer, name, true);
     if (s->remote.find(':') != std::string::npos) {
       std::weak_ptr<Session> weak = s->weak_from_this();
-      return s->direct.Start(s->controller, s->remote, String(env, password),
+      return s->direct.Start(new_peer, s->remote, String(env, password),
           String(env, expectedKey), saved, [weak](MiniRtcConnectionStatus status, const std::string& detail) {
             try {
               if (auto locked = weak.lock(); locked && !locked->stopping) {
@@ -980,9 +1036,9 @@ extern "C" JNIEXPORT jboolean JNICALL JNI_METHOD(nConnect)(
             } catch (...) {}
           });
     }
-    if (MiniRtcInit(s->controller) != 0) return false;
+    if (MiniRtcInit(new_peer) != 0) return false;
     const auto join = s->remote + "@" + String(env, password);
-    return MiniRtcJoinConnection(s->controller, join.c_str()) == 0;
+    return MiniRtcJoinConnection(new_peer, join.c_str()) == 0;
   } catch (...) { return false; }
 }
 extern "C" JNIEXPORT jboolean JNICALL JNI_METHOD(nWindowsUnlock)(

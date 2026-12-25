@@ -65,9 +65,7 @@ final class RemoteKeyboardInput extends EditText {
         } else if (!composing() && batches == 0 && !sent.isEmpty()) {
             char tail = sent.charAt(sent.length() - 1);
             if (sent.length() >= 32 || tail == '。' || tail == '！' || tail == '？' || tail == '；') {
-                clearBufferSilently();
-                InputMethodManager imm = getContext().getSystemService(InputMethodManager.class);
-                if (imm != null) imm.updateSelection(this, 0, 0, -1, -1);
+                resetContext();
             }
         }
         return true;
@@ -130,6 +128,10 @@ final class RemoteKeyboardInput extends EditText {
             }
         } catch (RuntimeException ignored) { }
         return "";
+    }
+
+    boolean sendPasteFromButton(String text) {
+        return performPaste(text);
     }
 
     private boolean performPaste(String text) {
@@ -477,8 +479,7 @@ final class RemoteKeyboardInput extends EditText {
         if (complete) {
             committed = value.toString();
         } else if (batches == 0 && markedStart > committed.length()) {
-            markedStart = Math.min(markedStart, len);
-            if (markedStart <= len && markedStart > committed.length()) {
+            if (markedStart <= len) {
                 String prefix = value.subSequence(0, markedStart).toString();
                 if (prefix.startsWith(committed)) committed = prefix;
             }
@@ -667,7 +668,7 @@ final class RemoteKeyboardInput extends EditText {
 
         @Override public boolean commitText(CharSequence text, int cursor) {
             if (!active()) return false;
-            if (looksLikePaste(text)) return owner.performPaste(text.toString());
+            if (looksLikePaste(text) && owner.performPaste(text.toString())) return true;
             return owner.afterImeEdit(super.commitText(text, cursor));
         }
 
@@ -732,7 +733,7 @@ final class RemoteKeyboardInput extends EditText {
 
         @Override public boolean commitText(CharSequence text, int cursor, android.view.inputmethod.TextAttribute attributes) {
             if (!active()) return false;
-            if (looksLikePaste(text)) return owner.performPaste(text.toString());
+            if (looksLikePaste(text) && owner.performPaste(text.toString())) return true;
             return owner.afterImeEdit(super.commitText(text, cursor, attributes));
         }
 
@@ -746,7 +747,8 @@ final class RemoteKeyboardInput extends EditText {
 
         @Override public boolean replaceText(int start, int end, CharSequence text, int cursor, android.view.inputmethod.TextAttribute attributes) {
             if (!active()) return false;
-            if (!owner.composing() && looksLikePaste(text)) return owner.performPaste(text.toString());
+            if (start == 0 && end == owner.length() && !owner.composing() && looksLikePaste(text)
+                    && owner.performPaste(text.toString())) return true;
             return owner.afterImeEdit(super.replaceText(start, end, text, cursor, attributes));
         }
     }

@@ -88,6 +88,7 @@ final class AudioPlayer implements AutoCloseable {
             }
             long current = 0;
             boolean playing = false;
+            outer:
             while (true) {
                 byte[] data = take(current, playing);
                 if (closed || current != generation) {
@@ -110,7 +111,7 @@ final class AudioPlayer implements AutoCloseable {
                 int offset = 0;
                 while (offset < data.length && current == generation) {
                     int written = track.write(data, offset, data.length - offset, AudioTrack.WRITE_NON_BLOCKING);
-                    if (written < 0) break;
+                    if (written < 0) break outer;
                     if (written == 0) {
                         synchronized (this) {
                             if (current == generation) wait(5);

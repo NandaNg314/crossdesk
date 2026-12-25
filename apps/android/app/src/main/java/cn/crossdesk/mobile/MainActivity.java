@@ -1747,14 +1747,17 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             toast(L10n.tr("指令发送失败，请重试"));
             return false;
         }
+        if (text.length() > NativeSession.MAX_CLIPBOARD_BYTES) {
+            toast(L10n.tr("文本超过 128 KB"));
+            return false;
+        }
         byte[] utf8 = text.getBytes(java.nio.charset.StandardCharsets.UTF_8);
         if (utf8.length <= 16 * 1024) {
             if (session.textEdit(0, text, hostPlatform)) return true;
             toast(L10n.tr("当前远端不支持直接输入此文本，请使用支持文本输入的被控端版本，或通过剪贴板发送"));
             return false;
         }
-        session.pasteClipboardText(text, hostPlatform);
-        return true;
+        return session.pasteClipboardText(text, hostPlatform);
     }
     private void sendKeyChord(int code, int... modifiers) {
         if (!ready || session == null) return;
