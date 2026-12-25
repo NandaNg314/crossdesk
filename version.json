@@ -16,13 +16,13 @@
       "url": "https://github.com/NandaNg314/crossdesk/releases/tag/v1.7.13-8"
     },
     "android-arm64": {
-      "version": "1.7.13-9",
+      "version": "1.7.13-10",
       "releaseDate": "2026-12-25",
-      "patch": "1. 1:1 还原 UU 远程极简键盘形态：移除「输入法」栏下多余输入框与快捷条，横竖屏统一 40dp 对称三栏 Tab（输入法 / 快捷键 / 电脑键盘，蓝字 + 44dp×2.5dp 底部蓝条指示器 + 右上角 22dp 浅灰白圆底 × 关闭按钮），释放 32dp–72dp 远端可视空间\n2. 全新隐形 1dp IME 直通代理（Pass-Through）：彻底消除本地缓冲与远端错位，支持拼音 composing、commitText/finishComposingText/replaceText 直发、空框退格与回车显式拦截，普通 ≤16 KiB 直走 text_input 不覆盖远端剪贴板/不弹提示\n3. 系统 IME 手动收起联动（600ms 防抖 + 旋转/同 Tab 重按保护）；快捷键/电脑键盘统一深色风格（#23262E 顶栏 / #1B1E25 键区 / #272B35 卡片），修复编辑弹窗深色对比度与横屏大字体裁切；通过 2 路 DeepSeek 红队审查闭环",
-      "filename": "CrossDesk-Android-v1.7.13-9-release-signed.apk",
-      "url": "https://github.com/NandaNg314/crossdesk/releases/download/v1.7.13-9/CrossDesk-Android-v1.7.13-9-release-signed.apk",
+      "patch": "1. 根治「不碰虚拟鼠标/按键、直接触碰屏幕即闪退」的 P0 必现崩溃：移除 RemoteVideoView.fingerSample() 在 historySize==0 时无条件调用 event.getHistoricalEventTime(0) 导致的 IllegalArgumentException (historyPos out of range)\n2. 修复相对触控（relativeTouch）光标基准坐标漏更新导致的平方级漂移，以及长按拖拽误调 updateAbsoluteCursor 瞬移光标的问题\n3. 修复带历史采样的双指轻点右键失效问题并保留新落指的 toolType/视口校验；补齐 VirtualMouseBar 折叠态把手 generation 失焦恢复与位置落盘、RemoteMouseInput NaN 防护\n4. 补充 3 条触屏/相对长按/双指轻点回归测试，通过 DeepSeek 红队审查并在 HA2E4G21 真机覆盖安装启动验证",
+      "filename": "CrossDesk-Android-v1.7.13-10-release-signed.apk",
+      "url": "https://github.com/NandaNg314/crossdesk/releases/download/v1.7.13-10/CrossDesk-Android-v1.7.13-10-release-signed.apk",
       "size": 29298964,
-      "sha256": "ca38995d6a046cb29bb3907c17c4b041efd3bc5cc4af70abbf6258b9acbcc519"
+      "sha256": "9a037f6e697f51e97c2690ce3f168f62ebd2faf6b1c8a15eb63028c1183733cb"
     }
   }
 }
