@@ -4,11 +4,12 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.graphics.Color;
-import android.icu.text.BreakIterator;
+import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.TextWatcher;
-import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.inputmethod.BaseInputConnection;
@@ -17,12 +18,11 @@ import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputConnectionWrapper;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
-import java.util.ArrayList;
-import java.util.List;
 
 /**
- * Live visible IME input bar that keeps Chinese Pinyin/9-key/voice candidates, paired punctuation,
- * and auto-corrections local until committed, then streams UTF-8 text deltas to the remote host.
+ * Invisible 1dp IME proxy with a pass-through commit engine: the local Editable only keeps the
+ * current uncommitted composing pinyin, while any confirmed text is sent to the remote host
+ * immediately and the local buffer is cleared (zero hidden-buffer drift, no IME flicker).
  */
 @android.annotation.SuppressLint("ViewConstructor")
 final class RemoteKeyboardInput extends EditText {
@@ -35,12 +35,12 @@ final class RemoteKeyboardInput extends EditText {
     private static final long STUCK_BATCH_TIMEOUT_MS = 65L;
 
     private final Sender sender;
-    private final android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Handler main = new Handler(Looper.getMainLooper());
     private String sent = "";
     private String committed = "";
     private String rejectedText = "";
     private boolean accepting, resetting, enterPending, imeRestartPosted;
-    private int batches, generation;
+    private int batches, generation, inputCallDepth;
     private int suppressedUnicodeUpKey = KeyEvent.KEYCODE_UNKNOWN;
     private boolean suppressUnknownUnicodeUp;
     private final Runnable synchronize = this::flush;
@@ -53,22 +53,7 @@ final class RemoteKeyboardInput extends EditText {
     };
 
     private void flush() {
-        flushInternal();
-    }
-
-    private boolean flushInternal() {
-        if (!accepting || batches > 0) return false;
-        final boolean hadEnter = enterPending;
-        if (!finishEdit()) return false;
-        if (hadEnter || sent.length() > 128 || sent.indexOf('\n') >= 0) {
-            resetContext();
-        } else if (!composing() && batches == 0 && !sent.isEmpty()) {
-            char tail = sent.charAt(sent.length() - 1);
-            if (sent.length() >= 32 || tail == '。' || tail == '！' || tail == '？' || tail == '；') {
-                resetContext();
-            }
-        }
-        return true;
+        synchronize();
     }
 
     RemoteKeyboardInput(Context context, Sender sender) {
@@ -80,11 +65,18 @@ final class RemoteKeyboardInput extends EditText {
                 | EditorInfo.IME_ACTION_NONE);
         setMaxLines(1);
         setHorizontallyScrolling(true);
-        setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
-        setTextSize(13.5f);
-        setCursorVisible(true);
+        // Invisible 1dp proxy: keep alpha slightly above 0 so OEM ROMs still grant focus + show IME.
+        setAlpha(0.01f);
+        setBackground(null);
+        setCursorVisible(false);
+        setTextColor(Color.TRANSPARENT);
+        setHighlightColor(Color.TRANSPARENT);
+        setHint(null);
+        setPadding(0, 0, 0, 0);
+        setClickable(false);
         setLongClickable(false);
         setTextIsSelectable(false);
+        setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         android.view.ActionMode.Callback blockActionMode = new android.view.ActionMode.Callback() {
             @Override public boolean onCreateActionMode(android.view.ActionMode mode, android.view.Menu menu) { return false; }
             @Override public boolean onPrepareActionMode(android.view.ActionMode mode, android.view.Menu menu) { return false; }
@@ -92,15 +84,20 @@ final class RemoteKeyboardInput extends EditText {
             @Override public void onDestroyActionMode(android.view.ActionMode mode) { }
         };
         setCustomSelectionActionModeCallback(blockActionMode);
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             setCustomInsertionActionModeCallback(blockActionMode);
         }
-        setHint(L10n.tr("点击此处唤起输入法，支持中文词组、标点与语音直接上屏…"));
         setImportantForAutofill(IMPORTANT_FOR_AUTOFILL_NO);
         addTextChangedListener(new TextWatcher() {
             public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
             public void onTextChanged(CharSequence s, int start, int before, int count) { }
-            public void afterTextChanged(Editable value) { schedule(); }
+            public void afterTextChanged(Editable value) {
+                if (resetting || !accepting || inputCallDepth > 0) return;
+                Editable current = getText();
+                if (batches == 0 && !composing() && current != null && current.length() > 0) {
+                    drainEditableAsCommitted();
+                }
+            }
         });
     }
 
@@ -142,8 +139,7 @@ final class RemoteKeyboardInput extends EditText {
         if (!finishEdit()) return false;
         if (!sender.paste(text)) return false;
         clearBufferSilently();
-        InputMethodManager imm = getContext().getSystemService(InputMethodManager.class);
-        if (imm != null) imm.updateSelection(this, 0, 0, -1, -1);
+        syncEmptySelection();
         return true;
     }
 
@@ -161,12 +157,13 @@ final class RemoteKeyboardInput extends EditText {
     }
 
     void applyTheme(boolean dark, MobileUi ui) {
-        setTextColor(dark ? 0xFFF5F5F7 : 0xFF1D1D1F);
-        setHintTextColor(dark ? 0xFF8E939E : 0xFF7A7F89);
-        android.graphics.drawable.GradientDrawable bg = ui.background(dark ? 0xFF23262F : 0xFFFFFFFF, 8);
-        bg.setStroke(Math.max(1, ui.dp(1f)), dark ? 0x2AFFFFFF : 0x1F000000);
-        setBackground(bg);
-        setPadding(ui.dp(10), 0, ui.dp(10), 0);
+        // The 1dp proxy stays completely invisible; never draw a visible field background or hint.
+        setTextColor(Color.TRANSPARENT);
+        setHintTextColor(Color.TRANSPARENT);
+        setHighlightColor(Color.TRANSPARENT);
+        setHint(null);
+        setBackground(null);
+        setPadding(0, 0, 0, 0);
     }
 
     void start() {
@@ -190,11 +187,19 @@ final class RemoteKeyboardInput extends EditText {
         main.removeCallbacks(batchWatchdog);
         setFocusable(true);
         setFocusableInTouchMode(true);
-        requestFocus();
+        boolean focused = hasFocus() || requestFocus();
         InputMethodManager imm = getContext().getSystemService(InputMethodManager.class);
-        if (imm != null) {
+        if (focused && imm != null) {
             if (!wasAccepting) imm.restartInput(this);
-            imm.showSoftInput(this, 0);
+            boolean shown = imm.showSoftInput(this, 0);
+            if (!shown || !hasWindowFocus()) {
+                post(() -> {
+                    if (accepting && hasFocus()) {
+                        InputMethodManager m = getContext().getSystemService(InputMethodManager.class);
+                        if (m != null) m.showSoftInput(this, 0);
+                    }
+                });
+            }
         }
     }
 
@@ -261,7 +266,7 @@ final class RemoteKeyboardInput extends EditText {
 
     /**
      * Flush committed text without clearing the local buffer or restarting the active
-     * InputConnection, so IME caches stay in sync with the visible input bar.
+     * InputConnection, so IME caches stay in sync.
      */
     void flushForDirectSend() {
         batches = 0;
@@ -271,7 +276,7 @@ final class RemoteKeyboardInput extends EditText {
         finishEdit();
     }
 
-    /** Commits literal quick-bar text through the same ordered diff path as normal typing. */
+    /** Commits literal quick-bar text straight through to the remote host. */
     boolean sendLiteralText(String text) {
         if (text == null || text.isEmpty()) return true;
         if (!accepting) return false;
@@ -279,9 +284,10 @@ final class RemoteKeyboardInput extends EditText {
         main.removeCallbacks(batchWatchdog);
         if (composing()) dropComposition();
         if (!finishEdit()) return false;
-        return appendCommittedText(text);
+        boolean ok = commitDirectText(text);
+        syncEmptySelection();
+        return ok;
     }
-
 
     /** Removes an unfinished composition without sending its raw pinyin letters. */
     private void dropComposition() {
@@ -289,18 +295,21 @@ final class RemoteKeyboardInput extends EditText {
         if (value == null) return;
         boolean wasComposing = composing();
         BaseInputConnection.removeComposingSpans(value);
-        boolean changed = !value.toString().equals(committed);
+        boolean changed = value.length() > 0;
         if (changed) {
             resetting = true;
             try {
                 value.clear();
-                if (!committed.isEmpty()) value.append(committed);
-                setSelection(value.length());
+                setSelection(0);
             } finally {
                 resetting = false;
             }
         }
-        if (wasComposing || changed) scheduleImeRestart();
+        if (wasComposing || changed) {
+            generation++;
+            main.removeCallbacks(batchWatchdog);
+            scheduleImeRestart();
+        }
     }
 
     /** Re-binds the system IME after we dropped/replaced local composing text out-of-band. */
@@ -315,24 +324,41 @@ final class RemoteKeyboardInput extends EditText {
         });
     }
 
-    /** Appends committed text to the local buffer and flushes it through synchronize(). */
-    private boolean appendCommittedText(String text) {
-        if (text == null || text.isEmpty()) return true;
-        Editable value = getText();
-        if (value == null) return false;
-        resetting = true;
-        try {
-            if (value.length() < committed.length() || !value.toString().startsWith(committed)) {
-                value.clear();
-                if (!committed.isEmpty()) value.append(committed);
-            }
-            value.append(text);
-            setSelection(value.length());
-            committed = value.toString();
-        } finally {
-            resetting = false;
+    private void syncEmptySelection() {
+        InputMethodManager imm = getContext().getSystemService(InputMethodManager.class);
+        if (imm != null && hasFocus()) imm.updateSelection(this, 0, 0, -1, -1);
+    }
+
+    private boolean commitDirectText(String text) {
+        if (!accepting || text == null || text.isEmpty()) return false;
+        if (text.equals("\n") || text.equals("\r\n")) {
+            sender.key(13);
+            return true;
         }
-        return flushInternal();
+        if (text.length() > 16 * 1024
+                || text.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 16 * 1024) {
+            return sender.paste(text);
+        }
+        if (text.indexOf('\n') >= 0 || text.indexOf('\r') >= 0) {
+            String normalized = text.replace("\r\n", "\n").replace('\r', '\n');
+            String[] parts = normalized.split("\n", -1);
+            for (int i = 0; i < parts.length; i++) {
+                if (i > 0) sender.key(13);
+                String part = parts[i];
+                if (!part.isEmpty() && !sender.edit(0, part)) return false;
+            }
+            return true;
+        }
+        return sender.edit(0, text);
+    }
+
+    private void drainEditableAsCommitted() {
+        Editable value = getText();
+        if (value == null || value.length() == 0) return;
+        String text = value.toString();
+        clearBufferSilently();
+        commitDirectText(text);
+        syncEmptySelection();
     }
 
     void clearPendingInput() {
@@ -356,24 +382,9 @@ final class RemoteKeyboardInput extends EditText {
         if (flushed) sender.key(13);
     }
 
-    @android.annotation.SuppressLint("ClickableViewAccessibility")
     @Override public boolean onTouchEvent(MotionEvent event) {
-        // Bypass EditText's selection/insertion handle and floating Paste bubble;
-        // always keep the caret at the end so tapping the bar never triggers mid-text diff deletes.
-        int action = event.getActionMasked();
-        if (action == MotionEvent.ACTION_DOWN) {
-            return true;
-        }
-        if (action == MotionEvent.ACTION_UP) {
-            focusAndShowIme();
-            int len = length();
-            if (!composing() && (getSelectionStart() != len || getSelectionEnd() != len)) {
-                setSelection(len);
-            }
-            performClick();
-            return true;
-        }
-        return true;
+        // 1dp proxy must never intercept touches; the tab bar handles all interaction.
+        return false;
     }
 
     @Override public boolean performClick() {
@@ -381,7 +392,7 @@ final class RemoteKeyboardInput extends EditText {
     }
 
     private boolean hasBufferedState() {
-        return length() > 0 || !sent.isEmpty() || !committed.isEmpty() || enterPending || composing();
+        return length() > 0 || composing() || batches > 0;
     }
 
     private void clearBufferSilently() {
@@ -405,17 +416,27 @@ final class RemoteKeyboardInput extends EditText {
         resetting = false;
     }
 
+    /** Clears only the local Editable/composing span while preserving batch state and its watchdog. */
+    private void clearEditableOnly() {
+        resetting = true;
+        try {
+            Editable value = getText();
+            if (value != null) {
+                BaseInputConnection.removeComposingSpans(value);
+                if (value.length() > 0) {
+                    value.clear();
+                    setSelection(0);
+                }
+            }
+        } finally {
+            resetting = false;
+        }
+    }
+
     private void resetContext() {
         if (!accepting) {
             generation++;
             clearBufferSilently();
-            return;
-        }
-        if (!rejectedText.isEmpty() && rejectedText.equals(committed)) {
-            // Never discard visible text that has not reached the remote yet.
-            batches = 0;
-            main.removeCallbacks(synchronize);
-            main.removeCallbacks(batchWatchdog);
             return;
         }
         if (!hasBufferedState()) {
@@ -436,8 +457,6 @@ final class RemoteKeyboardInput extends EditText {
     private void schedule() {
         if (!resetting && accepting) {
             main.removeCallbacks(synchronize);
-            // Flush committed text/punctuation on the next UI frame so it never reorders behind
-            // immediate punctuation key events or Enter.
             main.post(synchronize);
         }
     }
@@ -447,75 +466,15 @@ final class RemoteKeyboardInput extends EditText {
         return value != null && BaseInputConnection.getComposingSpanStart(value) >= 0;
     }
 
-    private boolean afterImeEdit(boolean applied) {
-        if (applied) {
-            if (!composing()) {
-                Editable value = getText();
-                committed = value == null ? "" : value.toString();
-            }
-            schedule();
-        }
-        return applied;
-    }
-
-    private static List<String> characters(String text) {
-        BreakIterator iterator = BreakIterator.getCharacterInstance();
-        iterator.setText(text);
-        List<String> result = new ArrayList<>();
-        int start = iterator.first();
-        for (int end = iterator.next(); end != BreakIterator.DONE; start = end, end = iterator.next()) {
-            result.add(text.substring(start, end));
-        }
-        return result;
-    }
-
     private boolean synchronize() {
-        if (resetting) return false;
+        if (resetting || !accepting) return false;
         Editable value = getText();
         if (value == null) return false;
-        int len = value.length();
-        int markedStart = BaseInputConnection.getComposingSpanStart(value);
-        boolean complete = batches == 0 && markedStart < 0;
-        if (complete) {
-            committed = value.toString();
-        } else if (batches == 0 && markedStart > committed.length()) {
-            if (markedStart <= len) {
-                String prefix = value.subSequence(0, markedStart).toString();
-                if (prefix.startsWith(committed)) committed = prefix;
-            }
+        boolean complete = batches == 0 && !composing();
+        if (complete && value.length() > 0) {
+            drainEditableAsCommitted();
         }
-        String current = committed;
-        if (current.equals(sent)) {
-            rejectedText = "";
-            return complete;
-        }
-        if (current.equals(rejectedText)) return false;
-        List<String> old = characters(sent), next = characters(current);
-        int prefix = 0, offset = 0;
-        while (prefix < old.size() && prefix < next.size() && old.get(prefix).equals(next.get(prefix))) {
-            offset += next.get(prefix).length();
-            prefix++;
-        }
-        offset = Math.min(offset, current.length());
-        if (!sender.edit(old.size() - prefix, current.substring(offset))) {
-            // Keep the user's visible text; only retry after it changes or the connection resets.
-            // A rejected edit must not leave a queued Enter to fire later out of order.
-            rejectedText = current;
-            enterPending = false;
-            return false;
-        }
-        rejectedText = "";
-        sent = current;
         return complete;
-    }
-
-    private void enter() {
-        if (!accepting) return;
-        batches = 0;
-        main.removeCallbacks(batchWatchdog);
-        if (composing()) dropComposition();
-        enterPending = true;
-        schedule();
     }
 
     @Override public boolean onKeyPreIme(int keyCode, KeyEvent event) {
@@ -562,10 +521,10 @@ final class RemoteKeyboardInput extends EditText {
         batches = 0;
         main.removeCallbacks(batchWatchdog);
         if (composing()) dropComposition();
-        // Flush already committed text first so punctuation keeps exact IME order.
-        final boolean flushed = finishEdit();
-        if (flushed) appendCommittedText(text);
-        // Suppress the matching key-up even when the flush was rejected so the IME
+        else drainEditableAsCommitted();
+        commitDirectText(text);
+        syncEmptySelection();
+        // Suppress the matching key-up even when the commit was rejected so the IME
         // cannot replay the same character through ACTION_UP.
         if (sourceEvent != null && sourceEvent.getAction() == KeyEvent.ACTION_DOWN) {
             int code = sourceEvent.getKeyCode();
@@ -579,7 +538,7 @@ final class RemoteKeyboardInput extends EditText {
 
     @Override public boolean onKeyDown(int code, KeyEvent event) {
         if (accepting && (code == KeyEvent.KEYCODE_ENTER || code == KeyEvent.KEYCODE_NUMPAD_ENTER)) {
-            enter();
+            triggerEnter();
             return true;
         }
         if (accepting && code == KeyEvent.KEYCODE_DEL && length() == 0) {
@@ -623,7 +582,7 @@ final class RemoteKeyboardInput extends EditText {
         int revision = ++generation;
         batches = 0;
         main.removeCallbacks(batchWatchdog);
-        if (android.os.Build.VERSION.SDK_INT >= 33) {
+        if (Build.VERSION.SDK_INT >= 33) {
             return new Api33RemoteInputConnection(base, this, revision);
         }
         return new BaseRemoteInputConnection(base, this, revision);
@@ -659,44 +618,64 @@ final class RemoteKeyboardInput extends EditText {
         }
 
         @Override public boolean setComposingText(CharSequence text, int cursor) {
-            return active() && owner.afterImeEdit(super.setComposingText(text, cursor));
+            if (!active()) return false;
+            owner.inputCallDepth++;
+            try {
+                return super.setComposingText(text, cursor);
+            } finally {
+                owner.inputCallDepth = Math.max(0, owner.inputCallDepth - 1);
+            }
         }
 
         @Override public boolean setComposingRegion(int start, int end) {
-            return active() && owner.afterImeEdit(super.setComposingRegion(start, end));
+            if (!active()) return false;
+            owner.inputCallDepth++;
+            try {
+                return super.setComposingRegion(start, end);
+            } finally {
+                owner.inputCallDepth = Math.max(0, owner.inputCallDepth - 1);
+            }
         }
 
         @Override public boolean commitText(CharSequence text, int cursor) {
             if (!active()) return false;
-            if (looksLikePaste(text) && owner.performPaste(text.toString())) return true;
-            return owner.afterImeEdit(super.commitText(text, cursor));
+            owner.clearEditableOnly();
+            boolean ok = true;
+            if (text != null && text.length() > 0) {
+                ok = owner.commitDirectText(text.toString());
+            }
+            owner.syncEmptySelection();
+            return ok;
         }
 
         @Override public boolean finishComposingText() {
-            return active() && owner.afterImeEdit(super.finishComposingText());
+            if (!active()) return false;
+            boolean res = super.finishComposingText();
+            owner.drainEditableAsCommitted();
+            return res;
         }
 
         @Override public boolean deleteSurroundingText(int before, int after) {
             if (!active()) return false;
-            if (owner.length() == 0 && before > 0 && after == 0) {
+            if (!owner.composing() && owner.length() == 0 && before > 0 && after == 0) {
                 for (int i = 0; i < Math.min(before, 2048); i++) owner.sender.key(8);
                 return true;
             }
-            return owner.afterImeEdit(super.deleteSurroundingText(before, after));
+            return super.deleteSurroundingText(before, after);
         }
 
         @Override public boolean deleteSurroundingTextInCodePoints(int before, int after) {
             if (!active()) return false;
-            if (owner.length() == 0 && before > 0 && after == 0) {
+            if (!owner.composing() && owner.length() == 0 && before > 0 && after == 0) {
                 for (int i = 0; i < Math.min(before, 2048); i++) owner.sender.key(8);
                 return true;
             }
-            return owner.afterImeEdit(super.deleteSurroundingTextInCodePoints(before, after));
+            return super.deleteSurroundingTextInCodePoints(before, after);
         }
 
         @Override public boolean performEditorAction(int action) {
             if (!active()) return false;
-            owner.enter();
+            owner.triggerEnter();
             return true;
         }
 
@@ -710,6 +689,24 @@ final class RemoteKeyboardInput extends EditText {
                 owner.sendDirectUnicodeText(direct, event);
                 return true;
             }
+            if (event != null) {
+                int code = event.getKeyCode();
+                int action = event.getAction();
+                if (code == KeyEvent.KEYCODE_DEL && !owner.composing() && owner.length() == 0) {
+                    if (action == KeyEvent.ACTION_DOWN) owner.sender.key(8);
+                    return true;
+                }
+                if (code == KeyEvent.KEYCODE_ENTER || code == KeyEvent.KEYCODE_NUMPAD_ENTER) {
+                    if (action == KeyEvent.ACTION_DOWN) {
+                        owner.batches = 0;
+                        owner.main.removeCallbacks(owner.batchWatchdog);
+                        if (owner.composing()) owner.dropComposition();
+                        else owner.drainEditableAsCommitted();
+                        owner.sender.key(13);
+                    }
+                    return true;
+                }
+            }
             return super.sendKeyEvent(event);
         }
 
@@ -720,7 +717,10 @@ final class RemoteKeyboardInput extends EditText {
         @Override public void closeConnection() {
             owner.main.removeCallbacks(owner.batchWatchdog);
             owner.batches = 0;
-            if (active()) super.closeConnection();
+            if (active()) {
+                owner.clearBufferSilently();
+                super.closeConnection();
+            }
         }
     }
 
@@ -732,24 +732,51 @@ final class RemoteKeyboardInput extends EditText {
         }
 
         @Override public boolean commitText(CharSequence text, int cursor, android.view.inputmethod.TextAttribute attributes) {
-            if (!active()) return false;
-            if (looksLikePaste(text) && owner.performPaste(text.toString())) return true;
-            return owner.afterImeEdit(super.commitText(text, cursor, attributes));
+            return commitText(text, cursor);
         }
 
         @Override public boolean setComposingText(CharSequence text, int cursor, android.view.inputmethod.TextAttribute attributes) {
-            return active() && owner.afterImeEdit(super.setComposingText(text, cursor, attributes));
+            if (!active()) return false;
+            owner.inputCallDepth++;
+            try {
+                return super.setComposingText(text, cursor, attributes);
+            } finally {
+                owner.inputCallDepth = Math.max(0, owner.inputCallDepth - 1);
+            }
         }
 
         @Override public boolean setComposingRegion(int start, int end, android.view.inputmethod.TextAttribute attributes) {
-            return active() && owner.afterImeEdit(super.setComposingRegion(start, end, attributes));
+            if (!active()) return false;
+            owner.inputCallDepth++;
+            try {
+                return super.setComposingRegion(start, end, attributes);
+            } finally {
+                owner.inputCallDepth = Math.max(0, owner.inputCallDepth - 1);
+            }
         }
 
         @Override public boolean replaceText(int start, int end, CharSequence text, int cursor, android.view.inputmethod.TextAttribute attributes) {
             if (!active()) return false;
-            if (start == 0 && end == owner.length() && !owner.composing() && looksLikePaste(text)
-                    && owner.performPaste(text.toString())) return true;
-            return owner.afterImeEdit(super.replaceText(start, end, text, cursor, attributes));
+            if (start == 0 && end == owner.length() && !owner.composing()) {
+                owner.clearEditableOnly();
+                boolean ok = true;
+                if (text != null && text.length() > 0) {
+                    ok = owner.commitDirectText(text.toString());
+                }
+                owner.syncEmptySelection();
+                return ok;
+            }
+            boolean res;
+            owner.inputCallDepth++;
+            try {
+                res = super.replaceText(start, end, text, cursor, attributes);
+            } finally {
+                owner.inputCallDepth = Math.max(0, owner.inputCallDepth - 1);
+            }
+            if (res && !owner.composing() && owner.length() > 0) {
+                owner.drainEditableAsCommitted();
+            }
+            return res;
         }
     }
 }

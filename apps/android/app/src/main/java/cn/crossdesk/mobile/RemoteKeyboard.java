@@ -1,8 +1,6 @@
 package cn.crossdesk.mobile;
 
 import android.annotation.SuppressLint;
-import android.content.ClipData;
-import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.res.Configuration;
 import android.graphics.Color;
@@ -12,6 +10,7 @@ import android.graphics.drawable.StateListDrawable;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.util.SparseIntArray;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -20,17 +19,16 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.FrameLayout;
-import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import java.util.LinkedHashSet;
 import java.util.Set;
 
 /**
- * Unified 3-tab bottom keyboard with visible live Chinese IME input bar & zero-deadlock switching:
- * Tab 0: 输入法 (Visible live Chinese/text input bar + explicit IME summon + quick shortcuts & Chinese punctuation)
- * Tab 1: 快捷键 (Responsive multi-column shortcut grid with +Add / Edit / Reorder / Reset)
- * Tab 2: 电脑键盘 (Sticky 组合键模式 + 中/英 + Ctrl/Shift/Alt/Win + 主键盘 | 功能符号 | 中文标点 | 小键盘)
+ * Unified 3-tab bottom keyboard modeled after UU Remote's minimal top tab bar:
+ * Tab 0: 输入法 (single 40dp symmetric tab bar with an invisible 1dp IME proxy for pass-through input)
+ * Tab 1: 快捷键 (dark shortcut grid with top action strip for +Add / Edit / Reset / Done)
+ * Tab 2: 电脑键盘 (sub-page bar + sticky modifiers + dark keycaps)
  */
 @SuppressLint("ViewConstructor")
 final class RemoteKeyboard extends LinearLayout {
@@ -44,7 +42,14 @@ final class RemoteKeyboard extends LinearLayout {
     static final int SUBPAGE_NUMPAD = 3;
 
     private static final String[] SUBPAGE_TITLES = {"主键盘", "功能符号", "中文标点", "小键盘"};
-    private static final String[] QUICK_CN_PUNCT = {"，", "。", "？", "！", "、", "：", "；", "“”", "（）", "【】"};
+
+    private static final int COLOR_HEADER_BG = 0xFF23262E;
+    private static final int COLOR_KEYS_BG = 0xFF1B1E25;
+    private static final int COLOR_KEY_NORMAL = 0xFF30343E;
+    private static final int COLOR_KEY_FUNCTION = 0xFF262A33;
+    private static final int COLOR_ACCENT_BLUE = 0xFF3B82F6;
+    private static final int COLOR_TAB_TEXT = 0xFFD8DCE4;
+    private static final long AUTO_CLOSE_IME_DELAY_MS = 600L;
 
     private final MobileUi ui;
     private final SessionControls.Actions actions;
@@ -56,21 +61,10 @@ final class RemoteKeyboard extends LinearLayout {
     private final LinearLayout toolbar;
     private final FrameLayout header;
     private final TextView[] mainTabs = new TextView[3];
+    private final View[] mainTabIndicators = new View[3];
     private final LinearLayout shortcutActionsBox;
     private final TextView addShortcutBtn, editShortcutBtn, resetShortcutBtn, doneShortcutBtn;
-    private final LinearLayout inlineSubPagesBox;
-    private final TextView[] inlineSubPageBtns = new TextView[4];
-    private final TextView quickToggleBtn;
-    private final MobileUi.Icon hideIcon;
 
-    private final LinearLayout imeInputRow;
-    private final TextView imeToggleLangBtn;
-    private final TextView imePasteBtn;
-    private final TextView imeBackspaceBtn;
-    private final TextView imeEnterBtn;
-
-    private final HorizontalScrollView quickScroll;
-    private final LinearLayout quickKeys;
     private final LinearLayout keys;
     private final RemoteShortcutPanel shortcutPanel;
 
@@ -78,14 +72,18 @@ final class RemoteKeyboard extends LinearLayout {
     private int activeTab = TAB_IME;
     private int pcSubPage = SUBPAGE_MAIN;
     private boolean stickyComboMode;
-    private boolean quickBarExpandedInCompact;
     private final Set<Integer> oneShotModifiers = new LinkedHashSet<>();
     private final Set<Integer> lockedModifiers = new LinkedHashSet<>();
 
     private final SparseIntArray heights = new SparseIntArray();
     private boolean opened, computer, imeVisible;
+    private boolean imeSeenVisibleInOpenSession;
+    private long imeOpenUptimeMs;
     private int imeHeight, navigationBottom, layoutWidth, layoutHeight, lastInsetsHeight = -1, lastInsetsKey;
     private int safeLeftPx, safeRightPx;
+    private final Runnable autoCloseOnImeHide = () -> {
+        if (opened && !computer && !imeVisible) close();
+    };
 
     RemoteKeyboard(Context context, MobileUi ui, SessionControls.Actions actions, Runnable changed) {
         super(context);
@@ -111,140 +109,103 @@ final class RemoteKeyboard extends LinearLayout {
             changed.run();
         });
 
-        // 1. Header row (34dp in compact IME mode, 42dp otherwise)
+        // 1. Single 40dp UU-style symmetric top tab bar (#23262E with 1px hairline top divider)
         header = new FrameLayout(context);
-        addView(header, new LayoutParams(LayoutParams.MATCH_PARENT, ui.dp(42)));
+        header.setBackgroundColor(COLOR_HEADER_BG);
+        addView(header, new LayoutParams(LayoutParams.MATCH_PARENT, ui.dp(40)));
+
+        // Invisible 1dp IME proxy lives at the bottom layer of the header and never leaves VISIBLE.
+        header.addView(editor, 0, new FrameLayout.LayoutParams(ui.dp(1), ui.dp(1), Gravity.TOP | Gravity.START));
+
+        View topLine = new View(context);
+        topLine.setBackgroundColor(0x1AFFFFFF);
+        header.addView(topLine, new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, 1, Gravity.TOP));
 
         toolbar = ui.row();
         toolbar.setGravity(Gravity.CENTER_VERTICAL);
-        toolbar.setPadding(ui.dp(8), 0, ui.dp(6), 0);
         header.addView(toolbar, new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
-        // 3-tab segmented switch
-        LinearLayout tabStrip = ui.row();
-        tabStrip.setPadding(ui.dp(2), ui.dp(2), ui.dp(2), ui.dp(2));
+        // Left 44dp spacer matches the right close button width so the 3 tabs (and 快捷键) are perfectly centered.
+        toolbar.addView(new View(context), new LayoutParams(ui.dp(44), ui.dp(1)));
+
         String[] tabTitles = {L10n.tr("输入法"), L10n.tr("快捷键"), L10n.tr("电脑键盘")};
         for (int i = 0; i < 3; i++) {
             final int tabIdx = i;
-            TextView tab = smallButton(tabTitles[i], () -> selectTab(tabIdx));
-            tab.setPadding(ui.dp(9), 0, ui.dp(9), 0);
-            mainTabs[i] = tab;
-            tabStrip.addView(tab, new LayoutParams(LayoutParams.WRAP_CONTENT, ui.dp(26)));
+            FrameLayout tab = new FrameLayout(context);
+            tab.setClickable(true);
+            tab.setFocusable(false);
+
+            TextView label = new TextView(context);
+            label.setText(tabTitles[i]);
+            label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+            label.setMaxLines(1);
+            label.setSingleLine(true);
+            label.setIncludeFontPadding(false);
+            label.setAutoSizeTextTypeUniformWithConfiguration(9, 14, 1, TypedValue.COMPLEX_UNIT_SP);
+            label.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            label.setGravity(Gravity.CENTER);
+            label.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            label.setBackground(null);
+            tab.addView(label, new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT, Gravity.CENTER));
+
+            View indicator = new View(context);
+            GradientDrawable indicatorBg = new GradientDrawable();
+            indicatorBg.setColor(COLOR_ACCENT_BLUE);
+            indicatorBg.setCornerRadius(ui.dp(1.25f));
+            indicator.setBackground(indicatorBg);
+            indicator.setVisibility(INVISIBLE);
+            tab.addView(indicator, new FrameLayout.LayoutParams(
+                    ui.dp(44), ui.dp(2.5f), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL));
+
+            mainTabs[i] = label;
+            mainTabIndicators[i] = indicator;
+            tab.setOnClickListener(v -> {
+                feedback(v);
+                selectTab(tabIdx);
+            });
+            toolbar.addView(tab, new LayoutParams(0, LayoutParams.MATCH_PARENT, 1f));
         }
-        toolbar.addView(tabStrip, new LayoutParams(LayoutParams.WRAP_CONTENT, ui.dp(30)));
 
-        toolbar.addView(new View(context), new LayoutParams(0, 1, 1f));
-
-        // Quick-keys toggle pill shown in compact landscape IME mode so user still has 1-tap access
-        quickToggleBtn = smallButton(L10n.tr("常用键"), () -> {
-            quickBarExpandedInCompact = !quickBarExpandedInCompact;
-            render();
-            changed.run();
+        // Right circular close button (22dp light circle + 11dp dark close icon inside a 44x40dp hit area)
+        FrameLayout hide = new FrameLayout(context);
+        hide.setContentDescription(L10n.tr("收起键盘"));
+        hide.setClickable(true);
+        hide.setFocusable(false);
+        FrameLayout circle = new FrameLayout(context);
+        circle.setBackground(ui.background(0xFFE2E5EC, 11));
+        circle.addView(ui.icon("close", COLOR_HEADER_BG),
+                new FrameLayout.LayoutParams(ui.dp(11), ui.dp(11), Gravity.CENTER));
+        hide.addView(circle, new FrameLayout.LayoutParams(ui.dp(22), ui.dp(22), Gravity.CENTER));
+        hide.setOnClickListener(v -> {
+            feedback(v);
+            close();
         });
-        quickToggleBtn.setPadding(ui.dp(9), 0, ui.dp(9), 0);
-        LayoutParams qtLp = new LayoutParams(LayoutParams.WRAP_CONTENT, ui.dp(26));
-        qtLp.rightMargin = ui.dp(4);
-        toolbar.addView(quickToggleBtn, qtLp);
+        toolbar.addView(hide, new LayoutParams(ui.dp(44), ui.dp(40)));
 
-        // Contextual actions for 快捷键 tab
+        // 2. Contextual action strip for 快捷键 tab (lives at the top of the keys area, not in the header)
         shortcutActionsBox = ui.row();
+        shortcutActionsBox.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        shortcutActionsBox.setPadding(0, 0, ui.dp(3), 0);
         addShortcutBtn = smallButton("+ " + L10n.tr("添加"), shortcutPanel::openAddDialog);
         editShortcutBtn = smallButton(L10n.tr("编辑"), () -> shortcutPanel.setEditing(true));
         resetShortcutBtn = smallButton(L10n.tr("还原"), shortcutPanel::promptResetDefaults);
         doneShortcutBtn = smallButton(L10n.tr("完成"), () -> shortcutPanel.setEditing(false));
         for (TextView btn : new TextView[]{addShortcutBtn, editShortcutBtn, resetShortcutBtn, doneShortcutBtn}) {
-            LayoutParams lp = new LayoutParams(LayoutParams.WRAP_CONTENT, ui.dp(30));
+            btn.setTextSize(11);
+            LayoutParams lp = new LayoutParams(LayoutParams.WRAP_CONTENT, ui.dp(26));
             lp.leftMargin = ui.dp(4);
             shortcutActionsBox.addView(btn, lp);
         }
-        toolbar.addView(shortcutActionsBox, new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT));
 
-        // Inline sub-page selector for 电脑键盘 tab on wide viewports
-        inlineSubPagesBox = ui.row();
-        for (int i = 0; i < 4; i++) {
-            final int subIdx = i;
-            TextView subBtn = smallButton(L10n.tr(SUBPAGE_TITLES[i]), () -> selectSubPage(subIdx));
-            subBtn.setPadding(ui.dp(7), 0, ui.dp(7), 0);
-            inlineSubPageBtns[i] = subBtn;
-            LayoutParams lp = new LayoutParams(LayoutParams.WRAP_CONTENT, ui.dp(28));
-            if (i > 0) lp.leftMargin = ui.dp(3);
-            inlineSubPagesBox.addView(subBtn, lp);
-        }
-        toolbar.addView(inlineSubPagesBox, new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT));
-
-        // Collapse button
-        FrameLayout hide = new FrameLayout(context);
-        hide.setContentDescription(L10n.tr("收起键盘"));
-        hide.setClickable(true);
-        hide.setFocusable(false);
-        hideIcon = ui.icon("keyboard_hide", foreground());
-        hide.addView(hideIcon, new FrameLayout.LayoutParams(ui.dp(22), ui.dp(22), Gravity.CENTER));
-        hide.setOnClickListener(v -> {
-            feedback(v);
-            close();
-        });
-        LayoutParams hideLp = new LayoutParams(ui.dp(38), ui.dp(38));
-        hideLp.leftMargin = ui.dp(2);
-        toolbar.addView(hide, hideLp);
-
-        // 2. Visible Live Chinese / Text Input Row for 输入法 tab (38 dp)
-        imeInputRow = ui.row();
-        imeInputRow.setGravity(Gravity.CENTER_VERTICAL);
-        imeInputRow.setPadding(ui.dp(8), ui.dp(1), ui.dp(8), ui.dp(4));
-
-        imeToggleLangBtn = smallButton(L10n.tr("中/英"), this::toggleRemoteIme);
-        imeToggleLangBtn.setPadding(ui.dp(6), 0, ui.dp(6), 0);
-        LayoutParams langLp = new LayoutParams(LayoutParams.WRAP_CONTENT, ui.dp(32));
-        langLp.rightMargin = ui.dp(4);
-        imeInputRow.addView(imeToggleLangBtn, langLp);
-
-        LayoutParams editorLp = new LayoutParams(0, ui.dp(32), 1f);
-        imeInputRow.addView(editor, editorLp);
-
-        imePasteBtn = smallButton(L10n.tr("粘贴"), this::pasteFromLocalClipboard);
-        imePasteBtn.setPadding(ui.dp(7), 0, ui.dp(7), 0);
-        LayoutParams pasteLp = new LayoutParams(LayoutParams.WRAP_CONTENT, ui.dp(32));
-        pasteLp.leftMargin = ui.dp(4);
-        imeInputRow.addView(imePasteBtn, pasteLp);
-
-        imeBackspaceBtn = repeatableButton("⌫", L10n.tr("退格"), () -> {
-            if (editor.length() > 0) {
-                editor.dispatchKeyEvent(new android.view.KeyEvent(
-                        android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_DEL));
-                editor.dispatchKeyEvent(new android.view.KeyEvent(
-                        android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_DEL));
-            } else {
-                actions.key(KeyCatalog.VK_BACK);
-            }
-        });
-        imeBackspaceBtn.setPadding(ui.dp(8), 0, ui.dp(8), 0);
-        LayoutParams bsLp = new LayoutParams(LayoutParams.WRAP_CONTENT, ui.dp(32));
-        bsLp.leftMargin = ui.dp(4);
-        imeInputRow.addView(imeBackspaceBtn, bsLp);
-
-        imeEnterBtn = smallButton(L10n.tr("回车"), editor::triggerEnter);
-        imeEnterBtn.setPadding(ui.dp(8), 0, ui.dp(8), 0);
-        LayoutParams enterLp = new LayoutParams(LayoutParams.WRAP_CONTENT, ui.dp(32));
-        enterLp.leftMargin = ui.dp(4);
-        imeInputRow.addView(imeEnterBtn, enterLp);
-
-        addView(imeInputRow, new LayoutParams(LayoutParams.MATCH_PARENT, ui.dp(38)));
-
-        // 3. Pinned quick strip + Chinese punctuation pills for 输入法 tab (34 dp)
-        quickScroll = new HorizontalScrollView(context);
-        quickScroll.setHorizontalScrollBarEnabled(false);
-        quickScroll.setFocusable(false);
-        quickKeys = ui.row();
-        quickKeys.setPadding(ui.dp(8), ui.dp(1), ui.dp(8), ui.dp(4));
-        quickScroll.addView(quickKeys);
-        addView(quickScroll, new LayoutParams(LayoutParams.MATCH_PARENT, ui.dp(34)));
-
-        // 4. Custom bottom keybed for 快捷键 / 电脑键盘 tabs
+        // 3. Custom bottom keybed for 快捷键 / 电脑键盘 tabs
         keys = ui.column();
+        keys.setBackgroundColor(COLOR_KEYS_BG);
         keys.setPadding(ui.dp(3), ui.dp(3), ui.dp(3), ui.dp(4));
         keys.setMotionEventSplittingEnabled(true);
         addView(keys, new LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f));
 
+        setBackgroundColor(COLOR_KEYS_BG);
         render();
     }
     private boolean dark() {
@@ -253,15 +214,6 @@ final class RemoteKeyboard extends LinearLayout {
     }
     boolean isComputer() { return computer; }
 
-    private boolean isCompactLandscapeIme() {
-        Configuration c = getResources().getConfiguration();
-        return !computer && c.screenWidthDp > c.screenHeightDp && c.screenHeightDp < 520;
-    }
-
-    private boolean shouldShowQuickStrip() {
-        if (computer) return false;
-        return !isCompactLandscapeIme() || quickBarExpandedInCompact;
-    }
     private int foreground() { return dark() ? Color.WHITE : 0xFF202124; }
 
     private TextView smallButton(String label, Runnable action) {
@@ -272,6 +224,8 @@ final class RemoteKeyboard extends LinearLayout {
         view.setTextSize(12);
         view.setMinHeight(0);
         view.setSingleLine(true);
+        view.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        view.setAutoSizeTextTypeUniformWithConfiguration(8, 12, 1, TypedValue.COMPLEX_UNIT_SP);
         view.setPadding(ui.dp(8), 0, ui.dp(8), 0);
         view.setOnClickListener(v -> {
             feedback(v);
@@ -341,43 +295,10 @@ final class RemoteKeyboard extends LinearLayout {
     private void sendLiteralText(String value) {
         if (value == null || value.isEmpty()) return;
         if (!computer && editor.isAccepting()) {
-            boolean ok = editor.sendLiteralText(value);
-            if (!ok) {
-                editor.resetRejectedText();
-                editor.clearPendingInput();
-                actions.textEdit(0, value);
-            }
+            editor.sendLiteralText(value);
             return;
         }
         actions.textEdit(0, value);
-    }
-
-    private void pasteFromLocalClipboard() {
-        String clip = "";
-        try {
-            ClipboardManager clipboard = getContext().getSystemService(ClipboardManager.class);
-            ClipData data = clipboard != null ? clipboard.getPrimaryClip() : null;
-            if (data != null) {
-                for (int i = 0; i < data.getItemCount(); i++) {
-                    CharSequence item = data.getItemAt(i).coerceToText(getContext());
-                    if (item != null && item.length() > 0) {
-                        clip = item.toString();
-                        break;
-                    }
-                }
-            }
-        } catch (RuntimeException ignored) {
-            clip = "";
-        }
-        if (clip.isEmpty()) {
-            actions.pasteText("");
-            return;
-        }
-        if (!computer && editor.isAccepting()) {
-            editor.sendPasteFromButton(clip);
-            return;
-        }
-        actions.pasteText(clip);
     }
 
     boolean isOpen() { return opened; }
@@ -413,18 +334,22 @@ final class RemoteKeyboard extends LinearLayout {
         int height = heights.get(sizeKey(), 0);
         if (height == 0) {
             Configuration c = getResources().getConfiguration();
-            height = ui.dp(c.screenWidthDp > c.screenHeightDp ? 216 : 292);
+            height = ui.dp(c.screenWidthDp > c.screenHeightDp ? 240 : 292);
         }
-        int available = getParent() instanceof View ? ((View) getParent()).getMeasuredHeight() - ui.dp(44) : height;
+        int available = getParent() instanceof View ? ((View) getParent()).getMeasuredHeight() - ui.dp(40) : height;
         return available > 0 ? Math.min(height, available) : height;
     }
 
     int preferredHeight() {
-        if (!opened) return ui.dp(42);
-        if (computer) return ui.dp(42) + keyAreaHeight();
-        int headerH = isCompactLandscapeIme() ? 34 : 40;
-        int quickH = shouldShowQuickStrip() ? 34 : 0;
-        return ui.dp(headerH + 38 + quickH);
+        if (!opened) return ui.dp(40);
+        if (!computer) return ui.dp(40);
+        return ui.dp(40) + keyAreaHeight();
+    }
+
+    private void resetImeTracking() {
+        repeatHandler.removeCallbacks(autoCloseOnImeHide);
+        imeSeenVisibleInOpenSession = false;
+        imeOpenUptimeMs = SystemClock.uptimeMillis();
     }
 
     void toggle() {
@@ -439,6 +364,7 @@ final class RemoteKeyboard extends LinearLayout {
         computer = false;
         shortcutPanel.setEditing(false);
         clearAllModifiers();
+        resetImeTracking();
         setVisibility(VISIBLE);
         layoutWidth = layoutHeight = 0;
         render();
@@ -453,6 +379,8 @@ final class RemoteKeyboard extends LinearLayout {
     }
     boolean close() {
         stopRepeat();
+        repeatHandler.removeCallbacks(autoCloseOnImeHide);
+        imeSeenVisibleInOpenSession = false;
         shortcutPanel.close();
         clearAllModifiers();
         if (!opened) return false;
@@ -470,6 +398,7 @@ final class RemoteKeyboard extends LinearLayout {
 
     void releaseLockedModifiers() {
         stopRepeat();
+        repeatHandler.removeCallbacks(autoCloseOnImeHide);
         clearAllModifiers();
         if (opened) {
             layoutWidth = layoutHeight = 0;
@@ -505,6 +434,8 @@ final class RemoteKeyboard extends LinearLayout {
             if (nextTab == TAB_IME) {
                 // Re-tapping 输入法 always re-focuses and pops up the system IME (fixes floating/dismissed IME!)
                 computer = false;
+                resetImeTracking();
+                imeSeenVisibleInOpenSession = imeVisible;
                 render();
                 changed.run();
                 editor.focusAndShowIme();
@@ -525,11 +456,13 @@ final class RemoteKeyboard extends LinearLayout {
 
         InputMethodManager imm = getContext().getSystemService(InputMethodManager.class);
         if (computer) {
+            repeatHandler.removeCallbacks(autoCloseOnImeHide);
             editor.pause();
             if (imm != null) imm.hideSoftInputFromWindow(getWindowToken(), 0);
             render();
             changed.run();
         } else {
+            resetImeTracking();
             render();
             changed.run();
             editor.focusAndShowIme();
@@ -562,6 +495,11 @@ final class RemoteKeyboard extends LinearLayout {
             navigationBottom = navigation;
             return;
         }
+        if (visible) {
+            imeSeenVisibleInOpenSession = true;
+            imeOpenUptimeMs = android.os.SystemClock.uptimeMillis();
+            repeatHandler.removeCallbacks(autoCloseOnImeHide);
+        }
         int key = sizeKey();
         if (lastInsetsHeight == height && lastInsetsKey == key && imeVisible == visible && navigationBottom == navigation) {
             return;
@@ -574,53 +512,31 @@ final class RemoteKeyboard extends LinearLayout {
         if (visible && height > ui.dp(80)) {
             heights.put(sizeKey(), height);
         }
-        // Keep the custom keyboard panel open when the system IME hides transiently
-        // (OEM rebinds, hide animations, physical keyboard settings). The user closes
-        // it explicitly with the hide button or Back.
+        if (!visible && !computer && imeSeenVisibleInOpenSession
+                && (SystemClock.uptimeMillis() - imeOpenUptimeMs) > 350L) {
+            // System IME hide arrow tapped: confirm !imeVisible once more before closing the whole panel.
+            repeatHandler.removeCallbacks(autoCloseOnImeHide);
+            repeatHandler.postDelayed(autoCloseOnImeHide, AUTO_CLOSE_IME_DELAY_MS);
+        }
         renderKeysIfNeeded(getMeasuredWidth());
         changed.run();
     }
 
-    private boolean wideHeader() {
-        int w = getMeasuredWidth();
-        if (w <= 0) w = ui.dp(getResources().getConfiguration().screenWidthDp);
-        return w >= ui.dp(620);
-    }
-
     private void render() {
         boolean isDark = dark();
-        boolean compactIme = isCompactLandscapeIme();
-        boolean showQuick = shouldShowQuickStrip();
 
-        GradientDrawable panelBg = new GradientDrawable();
-        panelBg.setColor(0xEA181A20);
-        panelBg.setStroke(Math.max(1, ui.dp(0.8f)), 0x22FFFFFF);
-        setBackground(panelBg);
-
-        LayoutParams headerLp = (LayoutParams) header.getLayoutParams();
-        headerLp.height = ui.dp(compactIme ? 34 : 40);
-        header.setLayoutParams(headerLp);
-
-        hideIcon.setColor(0xFFE5E5EA);
         editor.applyTheme(isDark, ui);
 
-        View tabStrip = (View) mainTabs[0].getParent();
-        tabStrip.setBackground(ui.background(0xFF252830, 8));
         for (int i = 0; i < 3; i++) {
             boolean active = activeTab == i;
             mainTabs[i].setSelected(active);
             mainTabs[i].setTypeface(Typeface.create("sans-serif-medium", active ? Typeface.BOLD : Typeface.NORMAL));
-            mainTabs[i].setTextColor(active ? Color.WHITE : 0xFFC8CCD6);
-            mainTabs[i].setBackground(ui.background(active ? ui.primaryFill : Color.TRANSPARENT, 6));
+            mainTabs[i].setTextColor(active ? COLOR_ACCENT_BLUE : COLOR_TAB_TEXT);
+            mainTabs[i].setBackground(null);
+            mainTabIndicators[i].setVisibility(active ? VISIBLE : INVISIBLE);
         }
 
-        quickToggleBtn.setVisibility(compactIme ? VISIBLE : GONE);
-        if (compactIme) {
-            quickToggleBtn.setTextColor(quickBarExpandedInCompact ? Color.WHITE : 0xFFC8CCD6);
-            quickToggleBtn.setBackground(ui.background(quickBarExpandedInCompact ? ui.primaryFill : 0xFF252830, 6));
-        }
-
-        // Shortcut tab header actions
+        // Shortcut tab toolbar actions (rendered at the top of the keys area)
         boolean onShortcuts = computer && activeTab == TAB_SHORTCUTS;
         shortcutActionsBox.setVisibility(onShortcuts ? VISIBLE : GONE);
         if (onShortcuts) {
@@ -630,61 +546,15 @@ final class RemoteKeyboard extends LinearLayout {
             resetShortcutBtn.setVisibility(ed ? VISIBLE : GONE);
             doneShortcutBtn.setVisibility(ed ? VISIBLE : GONE);
 
-            int chipBg = isDark ? 0xFF2B2E36 : 0xFFD9DCE2;
+            int chipBg = 0xFF2B2E36;
             addShortcutBtn.setBackground(ui.background(chipBg, 7));
             addShortcutBtn.setTextColor(foreground());
             editShortcutBtn.setBackground(ui.background(chipBg, 7));
             editShortcutBtn.setTextColor(foreground());
             resetShortcutBtn.setBackground(ui.background(chipBg, 7));
             resetShortcutBtn.setTextColor(foreground());
-            doneShortcutBtn.setBackground(ui.background(ui.primaryFill, 7));
+            doneShortcutBtn.setBackground(ui.background(COLOR_ACCENT_BLUE, 7));
             doneShortcutBtn.setTextColor(Color.WHITE);
-        }
-
-        // PC Keyboard inline sub-pages on wide screens
-        boolean onPc = computer && activeTab == TAB_PC_KEYBOARD;
-        boolean showInlineSub = onPc && wideHeader();
-        inlineSubPagesBox.setVisibility(showInlineSub ? VISIBLE : GONE);
-        if (showInlineSub) {
-            styleSubPageButtons(inlineSubPageBtns, isDark);
-        }
-
-        // Live IME input row + quick strip
-        imeInputRow.setVisibility(!computer ? VISIBLE : GONE);
-        quickScroll.setVisibility(showQuick ? VISIBLE : GONE);
-        if (!computer) {
-            int actionChipBg = isDark ? 0xFF282C35 : 0xFFD5D9E0;
-            imeToggleLangBtn.setBackground(ui.background(actionChipBg, 7));
-            imeToggleLangBtn.setTextColor(foreground());
-            imePasteBtn.setBackground(ui.background(actionChipBg, 7));
-            imePasteBtn.setTextColor(foreground());
-            imeBackspaceBtn.setBackground(ui.background(actionChipBg, 7));
-            imeBackspaceBtn.setTextColor(foreground());
-            imeEnterBtn.setBackground(ui.background(ui.primaryFill, 7));
-            imeEnterBtn.setTextColor(Color.WHITE);
-
-            if (showQuick) {
-                quickKeys.removeAllViews();
-                int pillBg = isDark ? 0xFF282C35 : Color.WHITE;
-                for (RemoteShortcuts.Item item : shortcutPanel.store.pinnedQuickBar(hostPlatform)) {
-                    TextView pill = smallButton(item.title(), () -> sendShortcut(item));
-                    pill.setBackground(ui.background(pillBg, 6));
-                    pill.setPadding(ui.dp(9), 0, ui.dp(9), 0);
-                    LayoutParams lp = new LayoutParams(LayoutParams.WRAP_CONTENT, ui.dp(27));
-                    lp.rightMargin = ui.dp(5);
-                    quickKeys.addView(pill, lp);
-                }
-                // Append one-tap Chinese punctuation pills right in the quick strip
-                int punctBg = isDark ? 0xFF21242C : 0xFFF3F5F8;
-                for (String punct : QUICK_CN_PUNCT) {
-                    TextView pill = smallButton(punct, () -> sendLiteralText(punct));
-                    pill.setBackground(ui.background(punctBg, 6));
-                    pill.setPadding(ui.dp(8), 0, ui.dp(8), 0);
-                    LayoutParams lp = new LayoutParams(LayoutParams.WRAP_CONTENT, ui.dp(27));
-                    lp.rightMargin = ui.dp(4);
-                    quickKeys.addView(pill, lp);
-                }
-            }
         }
 
         keys.setVisibility(computer ? VISIBLE : GONE);
@@ -693,11 +563,11 @@ final class RemoteKeyboard extends LinearLayout {
         requestLayout();
     }
 
-    private void styleSubPageButtons(TextView[] btns, boolean isDark) {
+    private void styleSubPageButtons(TextView[] btns) {
         for (int i = 0; i < btns.length; i++) {
             boolean active = pcSubPage == i;
-            btns[i].setTextColor(active ? Color.WHITE : foreground());
-            btns[i].setBackground(ui.background(active ? ui.primaryFill : (isDark ? 0xFF2B2E36 : 0xFFD9DCE2), 7));
+            btns[i].setTextColor(active ? Color.WHITE : COLOR_TAB_TEXT);
+            btns[i].setBackground(ui.background(active ? COLOR_ACCENT_BLUE : COLOR_KEY_FUNCTION, 7));
         }
     }
 
@@ -711,35 +581,29 @@ final class RemoteKeyboard extends LinearLayout {
         stopRepeat();
         keys.removeAllViews();
 
-        boolean showInline = activeTab == TAB_PC_KEYBOARD && width >= ui.dp(620);
-        if ((inlineSubPagesBox.getVisibility() == VISIBLE) != showInline) {
-            inlineSubPagesBox.setVisibility(showInline ? VISIBLE : GONE);
-            if (showInline) styleSubPageButtons(inlineSubPageBtns, dark());
-        }
-
         if (activeTab == TAB_SHORTCUTS) {
-            keys.addView(shortcutPanel.create(width), new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+            keys.addView(shortcutActionsBox, new LayoutParams(LayoutParams.MATCH_PARENT, ui.dp(32)));
+            keys.addView(shortcutPanel.create(width), new LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f));
             return;
         }
 
         boolean isDark = dark();
-        if (width < ui.dp(620)) {
-            LinearLayout subBar = ui.row();
-            subBar.setPadding(ui.dp(3), 0, ui.dp(3), ui.dp(3));
-            TextView[] localBtns = new TextView[4];
-            for (int i = 0; i < 4; i++) {
-                final int subIdx = i;
-                TextView btn = smallButton(L10n.tr(SUBPAGE_TITLES[i]), () -> selectSubPage(subIdx));
-                localBtns[i] = btn;
-                LayoutParams lp = new LayoutParams(0, ui.dp(28), 1f);
-                if (i > 0) lp.leftMargin = ui.dp(4);
-                subBar.addView(btn, lp);
-            }
-            styleSubPageButtons(localBtns, isDark);
-            keys.addView(subBar, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+        // Symmetric 30dp sub-page strip always on the first row of the key area.
+        LinearLayout subBar = ui.row();
+        subBar.setPadding(ui.dp(3), ui.dp(2), ui.dp(3), ui.dp(2));
+        TextView[] localBtns = new TextView[4];
+        for (int i = 0; i < 4; i++) {
+            final int subIdx = i;
+            TextView btn = smallButton(L10n.tr(SUBPAGE_TITLES[i]), () -> selectSubPage(subIdx));
+            localBtns[i] = btn;
+            LayoutParams lp = new LayoutParams(0, ui.dp(26), 1f);
+            if (i > 0) lp.leftMargin = ui.dp(3);
+            subBar.addView(btn, lp);
         }
+        styleSubPageButtons(localBtns);
+        keys.addView(subBar, new LayoutParams(LayoutParams.MATCH_PARENT, ui.dp(30)));
 
-        // Persistent Modifier Row: [组合键模式] | [中/英] | [Ctrl] | [Shift] | [Alt] | [Win]
+        // Persistent Modifier Row: [组合键] | [中/英] | [Ctrl] | [Shift] | [Alt] | [Win]
         keys.addView(buildPersistentModifierRow(isDark),
                 new LayoutParams(LayoutParams.MATCH_PARENT, ui.dp(34)));
 
@@ -778,8 +642,7 @@ final class RemoteKeyboard extends LinearLayout {
         });
         stickyBtn.setTextSize(11);
         stickyBtn.setPadding(ui.dp(7), 0, ui.dp(7), 0);
-        stickyBtn.setBackground(ui.background(
-                stickyComboMode ? ui.primaryFill : (isDark ? 0xFF2B2E36 : 0xFFD2D6DE), 7));
+        stickyBtn.setBackground(ui.background(stickyComboMode ? COLOR_ACCENT_BLUE : COLOR_KEY_FUNCTION, 7));
         stickyBtn.setTextColor(stickyComboMode ? Color.WHITE : foreground());
         LayoutParams stickyLp = new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT);
         stickyLp.setMargins(ui.dp(2), ui.dp(1), ui.dp(2), ui.dp(1));
@@ -788,7 +651,7 @@ final class RemoteKeyboard extends LinearLayout {
         TextView langBtn = smallButton(L10n.tr("中/英"), this::toggleRemoteIme);
         langBtn.setTextSize(11);
         langBtn.setPadding(ui.dp(7), 0, ui.dp(7), 0);
-        langBtn.setBackground(ui.background(isDark ? 0xFF2B2E36 : 0xFFD2D6DE, 7));
+        langBtn.setBackground(ui.background(COLOR_KEY_FUNCTION, 7));
         langBtn.setTextColor(foreground());
         LayoutParams langLp = new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT);
         langLp.setMargins(ui.dp(2), ui.dp(1), ui.dp(2), ui.dp(1));
@@ -804,7 +667,7 @@ final class RemoteKeyboard extends LinearLayout {
             boolean active = isModifierActive(modCode);
             TextView modBtn = smallButton(KeyCatalog.modifierName(modCode, hostPlatform), () -> toggleModifier(modCode));
             modBtn.setTextSize(12);
-            modBtn.setBackground(ui.background(active ? ui.primaryFill : (isDark ? 0xFF30343D : 0xFFD5D9E0), 7));
+            modBtn.setBackground(ui.background(active ? COLOR_ACCENT_BLUE : COLOR_KEY_NORMAL, 7));
             modBtn.setTextColor(active ? Color.WHITE : foreground());
             LayoutParams lp = new LayoutParams(0, LayoutParams.MATCH_PARENT, 1f);
             lp.setMargins(ui.dp(2), ui.dp(1), ui.dp(2), ui.dp(1));
@@ -1085,7 +948,6 @@ final class RemoteKeyboard extends LinearLayout {
     private LinearLayout buildSpecRow(KeySpec[] specs) {
         LinearLayout line = ui.row();
         line.setGravity(Gravity.CENTER);
-        boolean isDark = dark();
         boolean shiftActive = isModifierActive(KeyCatalog.VK_LSHIFT);
 
         for (KeySpec spec : specs) {
@@ -1110,14 +972,15 @@ final class RemoteKeyboard extends LinearLayout {
                 key.setAutoSizeTextTypeUniformWithConfiguration(8, 12, 1, TypedValue.COMPLEX_UNIT_SP);
             } else {
                 key.setTextSize(16);
+                key.setAutoSizeTextTypeUniformWithConfiguration(10, 16, 1, TypedValue.COMPLEX_UNIT_SP);
             }
             if ("⌫".equals(shown)) key.setContentDescription(L10n.tr("退格"));
 
-            int normalColor = spec.vk == -99 ? ui.primaryFill
-                    : spec.special ? (isDark ? 0xFF2D313A : 0xFFD2D7DF)
-                    : (isDark ? 0xFF3A3F48 : Color.WHITE);
+            int normalColor = spec.vk == -99 ? COLOR_ACCENT_BLUE
+                    : spec.special ? COLOR_KEY_FUNCTION
+                    : COLOR_KEY_NORMAL;
             if (spec.vk == -99) key.setTextColor(Color.WHITE);
-            int pressedColor = isDark ? 0xFF5A6372 : 0xFFB8C4D6;
+            int pressedColor = 0xFF4A5060;
             StateListDrawable bg = new StateListDrawable();
             bg.addState(new int[]{android.R.attr.state_pressed}, ui.background(pressedColor, 7));
             bg.addState(new int[]{}, ui.background(normalColor, 7));
@@ -1133,6 +996,13 @@ final class RemoteKeyboard extends LinearLayout {
         renderKeysIfNeeded(MeasureSpec.getSize(widthSpec));
         super.onMeasure(widthSpec, heightSpec);
     }
+    @Override protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+        super.onSizeChanged(w, h, oldw, oldh);
+        if (w != oldw || h != oldh) {
+            // Rotation/re-layout can briefly report the IME hidden; cancel any pending auto-close.
+            repeatHandler.removeCallbacks(autoCloseOnImeHide);
+        }
+    }
     @Override public void onWindowFocusChanged(boolean hasWindowFocus) {
         super.onWindowFocusChanged(hasWindowFocus);
         if (!hasWindowFocus) {
@@ -1142,6 +1012,7 @@ final class RemoteKeyboard extends LinearLayout {
     }
 
     @Override protected void onDetachedFromWindow() {
+        repeatHandler.removeCallbacks(autoCloseOnImeHide);
         close();
         super.onDetachedFromWindow();
     }

@@ -2,7 +2,6 @@ package cn.crossdesk.mobile;
 
 import android.app.AlertDialog;
 import android.content.Context;
-import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -71,8 +70,8 @@ final class RemoteShortcutPanel {
     }
 
     private boolean dark() {
-        return (context.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
-                == Configuration.UI_MODE_NIGHT_YES;
+        // Remote desktop canvas is always dark; keep shortcut cards dark even under a light system theme.
+        return true;
     }
 
     private int columnsForWidth(int widthPx) {
@@ -105,8 +104,8 @@ final class RemoteShortcutPanel {
         }
 
         boolean isDark = dark();
-        int cardBgColor = isDark ? 0xFF2B2E36 : Color.WHITE;
-        int cardStrokeColor = isDark ? 0x22FFFFFF : 0xFFE2E4E9;
+        int cardBgColor = 0xFF272B35;
+        int cardStrokeColor = 0x1FFFFFFF;
         int comboColor = isDark ? 0xFFF5F5F7 : ui.ink;
         int labelColor = isDark ? 0xFF9EA3AE : ui.secondary;
 
@@ -288,7 +287,7 @@ final class RemoteShortcutPanel {
         TextView keyPickerBtn = ui.action("", ui.ink, null);
         keyPickerBtn.setTextSize(13);
         keyPickerBtn.setMinHeight(ui.dp(40));
-        keyPickerBtn.setBackground(ui.background(0xFFF2F2F7, 10));
+        keyPickerBtn.setBackground(ui.background(ui.control, 10));
 
         Runnable updatePreview = () -> {
             List<Integer> mods = new ArrayList<>();
