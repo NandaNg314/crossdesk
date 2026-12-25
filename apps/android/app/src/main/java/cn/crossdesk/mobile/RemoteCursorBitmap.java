@@ -21,8 +21,8 @@ final class RemoteCursorBitmap {
             throw new IllegalArgumentException("Invalid cursor bitmap");
         }
         pixels = Bitmap.createBitmap(colors, width, height, Bitmap.Config.ARGB_8888);
-        this.hotX = hotX;
-        this.hotY = hotY;
+        this.hotX = Math.max(0, Math.min(width - 1, hotX));
+        this.hotY = Math.max(0, Math.min(height - 1, hotY));
         this.scale = Float.isFinite(scale) && scale > 0f ? scale : 1f;
     }
 
@@ -44,8 +44,15 @@ final class RemoteCursorBitmap {
         Bitmap bitmap = Bitmap.createScaledBitmap(pixels, w, h, true);
         // The wire permits a hotspot on the trailing edge. Android requires
         // the native pointer hotspot to be strictly inside its bitmap.
-        icon = PointerIcon.create(bitmap, Math.min(Math.nextDown((float) w), (float) hotX * w / pixels.getWidth()),
-                Math.min(Math.nextDown((float) h), (float) hotY * h / pixels.getHeight()));
+        float hotX = Math.max(0f, Math.min(Math.nextDown((float) w), (float) this.hotX * w / pixels.getWidth()));
+        float hotY = Math.max(0f, Math.min(Math.nextDown((float) h), (float) this.hotY * h / pixels.getHeight()));
+        PointerIcon created;
+        try {
+            created = PointerIcon.create(bitmap, hotX, hotY);
+        } catch (RuntimeException ignored) {
+            return null;
+        }
+        icon = created;
         iconWidth = w;
         iconHeight = h;
         return icon;

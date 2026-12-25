@@ -202,7 +202,7 @@ final class NativeSession implements AutoCloseable {
         if (remember) unlockToSave = target + ":" + (blank ? "B" : "P" + password);
         main.removeCallbacks(unlockTimeout);
         main.postDelayed(unlockTimeout, 35000);
-        RTC.execute(() -> {
+        safeRtc(() -> {
             try {
                 if (closed || !connected || viewOnly || !unlockForeground || !target.equals(unlockTarget) ||
                         !nWindowsUnlock(handle, target, bytes, blank))
@@ -470,7 +470,7 @@ final class NativeSession implements AutoCloseable {
     }
     static void pairingInfo(Context context, String deviceId, java.util.function.Consumer<JSONObject> completed) {
         Context app = context.getApplicationContext();
-        RTC.execute(() -> {
+        safeRtc(() -> {
             JSONObject info = null;
             try { info = new JSONObject(nTrustInfo(trustKey(app), deviceId.split("@", 2)[0])); }
             catch (Exception ignored) { }
@@ -505,7 +505,13 @@ final class NativeSession implements AutoCloseable {
         Files.write(output.toPath(), pem.toString().getBytes(StandardCharsets.US_ASCII));
         return output;
     }
-    private void execute(Runnable task) { RTC.execute(() -> { if (!closed) task.run(); }); }
+    private static void safeRtc(Runnable task) {
+        RTC.execute(() -> {
+            try { task.run(); }
+            catch (Throwable ignored) { }
+        });
+    }
+    private void execute(Runnable task) { safeRtc(() -> { if (!closed) task.run(); }); }
     private void ui(Runnable task) { main.post(() -> { if (!closed) task.run(); }); }
     private void fail(String reason) {
         ui(() -> {
@@ -522,13 +528,14 @@ final class NativeSession implements AutoCloseable {
     }
     // Called on arbitrary native callback threads; borrowed payloads were copied by JNI.
     @SuppressWarnings("unused") private void onNativeEvent(int type, byte[] bytes) {
+        if (bytes == null) return;
         execute(() -> {
             if (type == 14) {
                 if (connected) nFileBrowser(handle, bytes, true, supportsFileBrowser && !viewOnly);
                 return;
             }
-            String value = new String(bytes, StandardCharsets.UTF_8);
             try {
+                String value = new String(bytes, StandardCharsets.UTF_8);
                 if (type == 3) {
                     if (value.contains("@")) {
                         identity = value;
@@ -755,7 +762,7 @@ final class NativeSession implements AutoCloseable {
                      java.util.function.Consumer<JSONObject> completion) {
         String input = command.toString();
         boolean relay = !command.optString("proxy").isEmpty();
-        RTC.execute(() -> {
+        safeRtc(() -> {
             boolean active = signal != null && !signal.closed;
             String result = nWake(active && relay ? signal.handle : 0,
                     active ? signal.identity.split("@", 2)[0] : "", input);
@@ -830,7 +837,7 @@ final class NativeSession implements AutoCloseable {
         if (down) {
             execute(() -> { if (connected) nKey(handle, normalized, true); });
         } else {
-            RTC.execute(() -> { if (handle != 0) nKey(handle, normalized, false); });
+            safeRtc(() -> { if (handle != 0) nKey(handle, normalized, false); });
         }
     }
     private static final class PhysicalKeyDown {
@@ -862,7 +869,7 @@ final class NativeSession implements AutoCloseable {
             // Key-up bypasses the connected gate so releaseKeys() before close()
             // still clears native pressed state, using the profile/swap from the
             // matching key-down. Orphan key-ups without a press record are ignored.
-            RTC.execute(() -> {
+            safeRtc(() -> {
                 if (handle != 0)
                     nPhysicalKey(handle, code, false, pressed.profile, pressed.swap);
             });
@@ -894,6 +901,7 @@ final class NativeSession implements AutoCloseable {
     }
 
     boolean textEdit(int deletions, String text, String platform) {
+        if (text == null) return false;
         byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
         boolean unicode = supportsTextInput;
         if (viewOnly || closed || !connected || deletions < 0 || deletions > 4096
@@ -1094,7 +1102,7 @@ final class NativeSession implements AutoCloseable {
         cancelWindowsUnlock();
         closed = true; files.close(); main.removeCallbacks(lockTimeout); main.removeCallbacks(timeout);main.removeCallbacks(statisticsTick);
         synchronized (physicalKeysDown) { physicalKeysDown.clear(); }
-        RTC.execute(() -> {
+        safeRtc(() -> {
             main.removeCallbacks(timeout);
             if (fileTick != null) fileTick.cancel(false);
             if (firstFrameRetry != null) firstFrameRetry.cancel(false);

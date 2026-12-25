@@ -65,6 +65,7 @@ final class SessionControls extends FrameLayout implements RemoteVideoView.Deskt
         default void setAutoRotate(boolean enabled) { }
         default boolean layoutTextEnabled() { return false; }
         default boolean textEdit(int deletions, String value) { return false; }
+        default boolean pasteText(String text) { return textEdit(0, text); }
         void videoSettings(int field, int value);
         default void retryVideoSettings() { }
         default void setVideoFillScreen(boolean fill) { }

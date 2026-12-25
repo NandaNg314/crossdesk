@@ -1,6 +1,8 @@
 package cn.crossdesk.mobile;
 
 import android.annotation.SuppressLint;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.res.Configuration;
 import android.graphics.Color;
@@ -63,6 +65,7 @@ final class RemoteKeyboard extends LinearLayout {
 
     private final LinearLayout imeInputRow;
     private final TextView imeToggleLangBtn;
+    private final TextView imePasteBtn;
     private final TextView imeBackspaceBtn;
     private final TextView imeEnterBtn;
 
@@ -100,6 +103,7 @@ final class RemoteKeyboard extends LinearLayout {
         editor = new RemoteKeyboardInput(context, new RemoteKeyboardInput.Sender() {
             public boolean edit(int count, String text) { return actions.textEdit(count, text); }
             public void key(int code) { actions.key(code); }
+            public boolean paste(String text) { return actions.pasteText(text); }
         });
         shortcutPanel = new RemoteShortcutPanel(context, ui, this::sendShortcut, () -> {
             layoutWidth = layoutHeight = 0;
@@ -189,13 +193,19 @@ final class RemoteKeyboard extends LinearLayout {
         imeInputRow.setPadding(ui.dp(8), ui.dp(1), ui.dp(8), ui.dp(4));
 
         imeToggleLangBtn = smallButton(L10n.tr("中/英"), this::toggleRemoteIme);
-        imeToggleLangBtn.setPadding(ui.dp(8), 0, ui.dp(8), 0);
+        imeToggleLangBtn.setPadding(ui.dp(6), 0, ui.dp(6), 0);
         LayoutParams langLp = new LayoutParams(LayoutParams.WRAP_CONTENT, ui.dp(32));
-        langLp.rightMargin = ui.dp(5);
+        langLp.rightMargin = ui.dp(4);
         imeInputRow.addView(imeToggleLangBtn, langLp);
 
         LayoutParams editorLp = new LayoutParams(0, ui.dp(32), 1f);
         imeInputRow.addView(editor, editorLp);
+
+        imePasteBtn = smallButton(L10n.tr("粘贴"), this::pasteFromLocalClipboard);
+        imePasteBtn.setPadding(ui.dp(7), 0, ui.dp(7), 0);
+        LayoutParams pasteLp = new LayoutParams(LayoutParams.WRAP_CONTENT, ui.dp(32));
+        pasteLp.leftMargin = ui.dp(4);
+        imeInputRow.addView(imePasteBtn, pasteLp);
 
         imeBackspaceBtn = repeatableButton("⌫", L10n.tr("退格"), () -> {
             if (editor.length() > 0) {
@@ -207,15 +217,15 @@ final class RemoteKeyboard extends LinearLayout {
                 actions.key(KeyCatalog.VK_BACK);
             }
         });
-        imeBackspaceBtn.setPadding(ui.dp(10), 0, ui.dp(10), 0);
+        imeBackspaceBtn.setPadding(ui.dp(8), 0, ui.dp(8), 0);
         LayoutParams bsLp = new LayoutParams(LayoutParams.WRAP_CONTENT, ui.dp(32));
-        bsLp.leftMargin = ui.dp(5);
+        bsLp.leftMargin = ui.dp(4);
         imeInputRow.addView(imeBackspaceBtn, bsLp);
 
         imeEnterBtn = smallButton(L10n.tr("回车"), editor::triggerEnter);
-        imeEnterBtn.setPadding(ui.dp(10), 0, ui.dp(10), 0);
+        imeEnterBtn.setPadding(ui.dp(8), 0, ui.dp(8), 0);
         LayoutParams enterLp = new LayoutParams(LayoutParams.WRAP_CONTENT, ui.dp(32));
-        enterLp.leftMargin = ui.dp(5);
+        enterLp.leftMargin = ui.dp(4);
         imeInputRow.addView(imeEnterBtn, enterLp);
 
         addView(imeInputRow, new LayoutParams(LayoutParams.MATCH_PARENT, ui.dp(38)));
@@ -340,6 +350,31 @@ final class RemoteKeyboard extends LinearLayout {
             return;
         }
         actions.textEdit(0, value);
+    }
+
+    private void pasteFromLocalClipboard() {
+        String clip = "";
+        try {
+            ClipboardManager clipboard = getContext().getSystemService(ClipboardManager.class);
+            ClipData data = clipboard != null ? clipboard.getPrimaryClip() : null;
+            if (data != null) {
+                for (int i = 0; i < data.getItemCount(); i++) {
+                    CharSequence item = data.getItemAt(i).coerceToText(getContext());
+                    if (item != null && item.length() > 0) {
+                        clip = item.toString();
+                        break;
+                    }
+                }
+            }
+        } catch (RuntimeException ignored) {
+            clip = "";
+        }
+        if (clip.isEmpty()) {
+            actions.pasteText("");
+            return;
+        }
+        if (!computer && editor.isAccepting()) editor.flushForDirectSend();
+        actions.pasteText(clip);
     }
 
     boolean isOpen() { return opened; }
@@ -618,6 +653,8 @@ final class RemoteKeyboard extends LinearLayout {
             int actionChipBg = isDark ? 0xFF282C35 : 0xFFD5D9E0;
             imeToggleLangBtn.setBackground(ui.background(actionChipBg, 7));
             imeToggleLangBtn.setTextColor(foreground());
+            imePasteBtn.setBackground(ui.background(actionChipBg, 7));
+            imePasteBtn.setTextColor(foreground());
             imeBackspaceBtn.setBackground(ui.background(actionChipBg, 7));
             imeBackspaceBtn.setTextColor(foreground());
             imeEnterBtn.setBackground(ui.background(ui.primaryFill, 7));

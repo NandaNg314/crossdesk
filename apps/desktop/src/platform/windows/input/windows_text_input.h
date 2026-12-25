@@ -56,7 +56,32 @@ inline bool NeedsWindowsClipboardPunctuationBypass(const std::string& text) {
   return false;
 }
 
-inline bool IsWindowsTerminalForegroundWindow() {
+inline bool ShouldUseWindowsClipboardTextInjection(const std::string& text) {
+  std::wstring characters;
+  if (!DecodeUtf8ToWideText(text, characters)) return false;
+  bool has_non_control = false;
+  for (wchar_t ch : characters) {
+    if (ch != L'\r' && ch != L'\n' && ch != L'\t') {
+      has_non_control = true;
+      break;
+    }
+  }
+  return has_non_control;
+}
+
+inline bool IsWindowsCtrlShiftVTerminalWindow() {
+  const HWND fg = GetForegroundWindow();
+  if (!fg) return false;
+  wchar_t cls[128]{};
+  const int len =
+      GetClassNameW(fg, cls, static_cast<int>(sizeof(cls) / sizeof(cls[0])));
+  if (len <= 0) return false;
+  return _wcsicmp(cls, L"CASCADIA_HOSTING_WINDOW_CLASS") == 0 ||
+         _wcsicmp(cls, L"org.wezfurlong.wezterm") == 0 ||
+         _wcsicmp(cls, L"mintty") == 0;
+}
+
+inline bool IsWindowsLegacyConsoleWindow() {
   const HWND fg = GetForegroundWindow();
   if (!fg) return false;
   wchar_t cls[128]{};
@@ -64,11 +89,12 @@ inline bool IsWindowsTerminalForegroundWindow() {
       GetClassNameW(fg, cls, static_cast<int>(sizeof(cls) / sizeof(cls[0])));
   if (len <= 0) return false;
   return _wcsicmp(cls, L"ConsoleWindowClass") == 0 ||
-         _wcsicmp(cls, L"CASCADIA_HOSTING_WINDOW_CLASS") == 0 ||
-         _wcsicmp(cls, L"mintty") == 0 ||
-         _wcsicmp(cls, L"org.wezfurlong.wezterm") == 0 ||
          _wcsicmp(cls, L"PuTTY") == 0 ||
          _wcsicmp(cls, L"VirtualConsoleClass") == 0;
+}
+
+inline bool IsWindowsTerminalForegroundWindow() {
+  return IsWindowsCtrlShiftVTerminalWindow() || IsWindowsLegacyConsoleWindow();
 }
 
 inline bool BuildWindowsTextInputs(const std::string& text,
@@ -346,14 +372,18 @@ inline void RestoreClipboardLocked(
 
 }  // namespace windows_text_detail
 
-// Host-local synchronous clipboard paste for Chinese/fullwidth punctuation on
-// the ordinary user desktop. Because clipboard write and Ctrl+V happen atomically
-// on the host itself (never across separate network channels), stale clipboard
-// contents can never be pasted; if clipboard access fails, returns false so the
-// caller seamlessly falls back to KEYEVENTF_UNICODE.
+// Host-local synchronous clipboard paste for all non-control text on the
+// ordinary user desktop (plain ASCII included), bypassing Chinese TSF IMEs
+// (WeType, Microsoft Pinyin) that hijack synthetic VK_PACKET / KEYEVENTF_UNICODE
+// keystrokes and emit Atbash-style garbage (e.g. "https://..." -> "刚刚开会：、、...").
+// Because clipboard write and paste happen atomically on the host itself (never
+// across separate network channels), stale clipboard contents can never be
+// pasted; if clipboard access fails, returns false so the caller seamlessly
+// falls back to KEYEVENTF_UNICODE.
 template <typename Sender>
 bool TryInjectWindowsTextViaClipboard(const std::string& text, Sender send) {
-  if (IsWindowsTerminalForegroundWindow()) return false;
+  if (IsWindowsLegacyConsoleWindow()) return false;
+  const bool ctrl_shift_v_terminal = IsWindowsCtrlShiftVTerminalWindow();
   std::wstring characters;
   if (!DecodeUtf8ToWideText(text, characters)) return false;
 
@@ -392,39 +422,82 @@ bool TryInjectWindowsTextViaClipboard(const std::string& text, Sender send) {
   CloseClipboard();
   written_seq = GetClipboardSequenceNumber();
 
-  // Send atomic Ctrl+V with both VK and hardware scan codes.
-  INPUT keys[4]{};
-  keys[0].type = INPUT_KEYBOARD;
-  keys[0].ki.wVk = VK_LCONTROL;
-  keys[0].ki.wScan = 0x1D;
-  keys[0].ki.dwExtraInfo = static_cast<ULONG_PTR>(kInjectedKeyboardInputMarker);
+  // Send atomic paste shortcut with both VK and hardware scan codes:
+  // Ctrl+Shift+V in Windows Terminal/WezTerm/mintty, Ctrl+V elsewhere.
+  INPUT keys[6]{};
+  UINT key_count = 4;
+  if (ctrl_shift_v_terminal) {
+    key_count = 6;
+    keys[0].type = INPUT_KEYBOARD;
+    keys[0].ki.wVk = VK_LCONTROL;
+    keys[0].ki.wScan = 0x1D;
+    keys[0].ki.dwExtraInfo =
+        static_cast<ULONG_PTR>(kInjectedKeyboardInputMarker);
 
-  keys[1].type = INPUT_KEYBOARD;
-  keys[1].ki.wVk = 'V';
-  keys[1].ki.wScan = 0x2F;
-  keys[1].ki.dwExtraInfo = static_cast<ULONG_PTR>(kInjectedKeyboardInputMarker);
+    keys[1].type = INPUT_KEYBOARD;
+    keys[1].ki.wVk = VK_LSHIFT;
+    keys[1].ki.wScan = 0x2A;
+    keys[1].ki.dwExtraInfo =
+        static_cast<ULONG_PTR>(kInjectedKeyboardInputMarker);
 
-  keys[2] = keys[1];
-  keys[2].ki.dwFlags = KEYEVENTF_KEYUP;
+    keys[2].type = INPUT_KEYBOARD;
+    keys[2].ki.wVk = 'V';
+    keys[2].ki.wScan = 0x2F;
+    keys[2].ki.dwExtraInfo =
+        static_cast<ULONG_PTR>(kInjectedKeyboardInputMarker);
 
-  keys[3] = keys[0];
-  keys[3].ki.dwFlags = KEYEVENTF_KEYUP;
+    keys[3] = keys[2];
+    keys[3].ki.dwFlags = KEYEVENTF_KEYUP;
+
+    keys[4] = keys[1];
+    keys[4].ki.dwFlags = KEYEVENTF_KEYUP;
+
+    keys[5] = keys[0];
+    keys[5].ki.dwFlags = KEYEVENTF_KEYUP;
+  } else {
+    keys[0].type = INPUT_KEYBOARD;
+    keys[0].ki.wVk = VK_LCONTROL;
+    keys[0].ki.wScan = 0x1D;
+    keys[0].ki.dwExtraInfo =
+        static_cast<ULONG_PTR>(kInjectedKeyboardInputMarker);
+
+    keys[1].type = INPUT_KEYBOARD;
+    keys[1].ki.wVk = 'V';
+    keys[1].ki.wScan = 0x2F;
+    keys[1].ki.dwExtraInfo =
+        static_cast<ULONG_PTR>(kInjectedKeyboardInputMarker);
+
+    keys[2] = keys[1];
+    keys[2].ki.dwFlags = KEYEVENTF_KEYUP;
+
+    keys[3] = keys[0];
+    keys[3].ki.dwFlags = KEYEVENTF_KEYUP;
+  }
 
   SetLastError(ERROR_SUCCESS);
-  const UINT sent = send(keys, 4);
-  // Require all four key events (Ctrl down, V down, V up, Ctrl up) before treating
-  // the clipboard bypass as successful, so partial sends fall back cleanly.
-  const bool injected = sent == 4;
-  if (sent != 4) {
-    // Release any modifier/key left down by a partial send.
-    if (sent == 1) send(&keys[3], 1);
-    else if (sent == 2) send(&keys[2], 2);
-    else if (sent == 3) send(&keys[3], 1);
+  const UINT sent = send(keys, key_count);
+  // Require all key events before treating the clipboard bypass as successful,
+  // so partial sends fall back cleanly.
+  const bool injected = sent == key_count;
+  if (!injected) {
+    // Release any modifier/key left down by a partial send, in reverse order.
+    if (ctrl_shift_v_terminal) {
+      if (sent == 1) send(&keys[5], 1);
+      else if (sent == 2) send(&keys[4], 2);
+      else if (sent == 3) send(&keys[3], 3);
+      else if (sent == 4) send(&keys[4], 2);
+      else if (sent == 5) send(&keys[5], 1);
+    } else {
+      if (sent == 1) send(&keys[3], 1);
+      else if (sent == 2) send(&keys[2], 2);
+      else if (sent == 3) send(&keys[3], 1);
+    }
   }
 
   if (injected) {
-    // Give Electron/Chromium/WeChat time to consume CF_UNICODETEXT before restore.
-    Sleep(80);
+    // Give Electron/Chromium/WeChat/terminal time to consume CF_UNICODETEXT
+    // before restore.
+    Sleep(60);
   }
 
   // Check the sequence only after acquiring the clipboard lock so a concurrent

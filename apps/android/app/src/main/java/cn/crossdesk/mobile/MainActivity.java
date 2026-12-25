@@ -1075,6 +1075,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             public void key(int code){if(video==null||!video.isViewOnly())sendKeyChord(code);}
             public void keyHold(int code,boolean down){if(ready&&session!=null&&(video==null||!video.isViewOnly()))session.key(code,down);}
             public boolean textEdit(int count,String value){return (video==null||!video.isViewOnly())&&sendTextEdit(count,value);}
+            public boolean pasteText(String text){return !isViewOnly()&&MainActivity.this.pasteText(text);}
             public void chord(int code,int[] modifiers){if(ready&&session!=null&&(video==null||!video.isViewOnly()))sendKeyChord(code,modifiers);}
             public void lockWorkstation(){if(ready&&session!=null)session.lockWorkstation(hostPlatform);}
             public void showDesktop(){
@@ -1736,6 +1737,25 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         if(session.textEdit(count,value,hostPlatform))return true;
         toast(L10n.tr("当前远端不支持直接输入此文本，请使用支持文本输入的被控端版本，或通过剪贴板发送"));return false;
     }
+    private boolean pasteText(String text) {
+        if (!ready || session == null || (video != null && video.isViewOnly())) return false;
+        if (text == null || text.isEmpty()) {
+            toast(L10n.tr("剪贴板中没有文本"));
+            return false;
+        }
+        if (text.indexOf('\0') >= 0) {
+            toast(L10n.tr("指令发送失败，请重试"));
+            return false;
+        }
+        byte[] utf8 = text.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        if (utf8.length <= 16 * 1024) {
+            if (session.textEdit(0, text, hostPlatform)) return true;
+            toast(L10n.tr("当前远端不支持直接输入此文本，请使用支持文本输入的被控端版本，或通过剪贴板发送"));
+            return false;
+        }
+        session.pasteClipboardText(text, hostPlatform);
+        return true;
+    }
     private void sendKeyChord(int code, int... modifiers) {
         if (!ready || session == null) return;
         // Capture ownership on the input thread before queuing the chord on RTC.
@@ -2297,7 +2317,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         if (!ready || session == null || !session.privacyScreen.unlockNotice) {
             dismissPrivacyUnlockDialog(); return;
         }
-        if (!foreground || pictureInPictureUi || isInPictureInPictureMode() || isFinishing()) return;
+        if (!foreground || !resumed || isDestroyed() || pictureInPictureUi || isInPictureInPictureMode() || isFinishing()) return;
         if (privacyUnlockDialog == null) {
             releaseKeys();
             if (keymapOverlay != null) keymapOverlay.releaseAllInputs();
@@ -2310,7 +2330,12 @@ public final class MainActivity extends Activity implements NativeSession.Listen
                     dismissPrivacyUnlockDialog();
                 }).setPositiveButton(L10n.tr("锁定"), null).create();
             privacyUnlockDialog.setCancelable(false);
-            privacyUnlockDialog.show();
+            try {
+                privacyUnlockDialog.show();
+            } catch (android.view.WindowManager.BadTokenException | IllegalStateException ignored) {
+                privacyUnlockDialog = null;
+                return;
+            }
             privacyUnlockDialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
                 if (session != null) session.lockPrivacy();
             });

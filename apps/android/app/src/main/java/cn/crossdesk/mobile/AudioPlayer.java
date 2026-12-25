@@ -121,10 +121,12 @@ final class AudioPlayer implements AutoCloseable {
             }
         } catch (InterruptedException ignored) {
             Thread.currentThread().interrupt();
-        } catch (IllegalArgumentException | IllegalStateException ignored) {
+        } catch (RuntimeException | LinkageError ignored) {
             // An unavailable output must not end the remote session.
         } finally {
-            if (track != null) track.release();
+            if (track != null) {
+                try { track.release(); } catch (RuntimeException ignored) { }
+            }
         }
     }
 

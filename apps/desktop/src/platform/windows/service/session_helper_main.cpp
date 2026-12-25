@@ -741,7 +741,7 @@ InputInjectionResult InjectTextInput(
                                                         request.desktop));
   }
   if (ordinary_user_desktop &&
-      crossdesk::NeedsWindowsClipboardPunctuationBypass(request.text) &&
+      crossdesk::ShouldUseWindowsClipboardTextInjection(request.text) &&
       crossdesk::TryInjectWindowsTextViaClipboard(
           request.text, [](INPUT* batch, UINT count) {
             return SendInput(count, batch, sizeof(INPUT));

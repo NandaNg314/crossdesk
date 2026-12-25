@@ -616,7 +616,7 @@ final class GamePadView extends FrameLayout {
                 int percent = pinchSize > 0 ? pinchSize : c.size;
                 float x = moved && c == drag ? dragX : c.x, y = moved && c == drag ? dragY : c.y;
                 float left = Math.max(0, Math.min(getWidth() / density - 48, x - 24));
-                float radius = c.radius * percent / c.size;
+                float radius = c.size > 0 ? c.radius * percent / c.size : c.radius;
                 float top = y - radius - 20;
                 if (top < 0) top = Math.min(getHeight() / density - 20, y + radius);
                 paint.setColor(Color.BLACK);

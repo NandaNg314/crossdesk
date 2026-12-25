@@ -2246,17 +2246,28 @@ final class RemoteVideoView extends FrameLayout implements SurfaceHolder.Callbac
         }
 
         private PointerIcon remotePointerIcon() {
-            if (bitmap != null && shape != 1) return bitmap.pointerIcon(density);
+            if (bitmap != null && shape != 1) {
+                try {
+                    PointerIcon custom = bitmap.pointerIcon(density);
+                    if (custom != null) return custom;
+                } catch (RuntimeException ignored) { }
+                return PointerIcon.getSystemIcon(getContext(), PointerIcon.TYPE_ARROW);
+            }
             PointerIcon icon = icons.get(shape);
             if (icon != null) return icon;
-            if (shape == 1) {
-                icon = PointerIcon.getSystemIcon(getContext(), PointerIcon.TYPE_NULL);
-            } else {
-                Bitmap pixels = Bitmap.createBitmap(glyphSize, glyphSize, Bitmap.Config.ARGB_8888);
-                glyph.setBounds(0, 0, glyphSize, glyphSize);
-                glyph.draw(new Canvas(pixels));
-                icon = PointerIcon.create(pixels, glyphSize / 2f, glyphSize / 2f);
+            try {
+                if (shape == 1) {
+                    icon = PointerIcon.getSystemIcon(getContext(), PointerIcon.TYPE_NULL);
+                } else {
+                    Bitmap pixels = Bitmap.createBitmap(glyphSize, glyphSize, Bitmap.Config.ARGB_8888);
+                    glyph.setBounds(0, 0, glyphSize, glyphSize);
+                    glyph.draw(new Canvas(pixels));
+                    icon = PointerIcon.create(pixels, glyphSize / 2f, glyphSize / 2f);
+                }
+            } catch (RuntimeException ignored) {
+                icon = null;
             }
+            if (icon == null) return PointerIcon.getSystemIcon(getContext(), PointerIcon.TYPE_ARROW);
             icons.put(shape, icon);
             return icon;
         }
