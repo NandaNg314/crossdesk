@@ -291,7 +291,9 @@ bool ScreenCapturerDxgi::EnumerateDisplays() {
   bool changed = rebound || slots.size() != display_info_list_.size();
   for (size_t slot = 0; slot < slots.size(); ++slot) {
     if (slots[slot] < 0) {
-      auto missing = display_info_list_[slot];
+      DisplayInfo missing(nullptr, "", false, 0, 0, 0, 0);
+      if (slot < display_info_list_.size())
+        missing = display_info_list_[slot];
       missing.handle = nullptr;
       missing.left = missing.top = missing.right = missing.bottom = 0;
       missing.width = missing.height = 0;
@@ -445,6 +447,7 @@ void ScreenCapturerDxgi::ReleaseDuplication() {
 HRESULT ScreenCapturerDxgi::ReleaseAcquiredFrame() {
   if (!frame_acquired_) return S_OK;
   frame_acquired_ = false;
+  if (!duplication_) return S_OK;
   const HRESULT result = duplication_->ReleaseFrame();
   if (FAILED(result) && result != DXGI_ERROR_ACCESS_LOST)
     LOG_WARN("DXGI: ReleaseFrame failed, hr=0x{:08X}",
@@ -454,6 +457,7 @@ HRESULT ScreenCapturerDxgi::ReleaseAcquiredFrame() {
 
 bool ScreenCapturerDxgi::QueueReadback(ID3D11Texture2D* texture, bool cursor_embedded,
                                        bool cursor_refresh) {
+  if (!texture || !d3d_device_ || !d3d_context_) return false;
   D3D11_TEXTURE2D_DESC desc{};
   texture->GetDesc(&desc);
   const auto matches = [&](ID3D11Texture2D* target) {
@@ -533,7 +537,8 @@ HRESULT ScreenCapturerDxgi::ConvertFrame(ID3D11Texture2D* staging, int frame_mon
   }
 
   *cursor_embedded = cursor.already_embedded;
-  if (cursor.draw) {
+  if (cursor.draw && frame_monitor >= 0 &&
+      frame_monitor < static_cast<int>(display_info_list_.size())) {
     const auto& display = display_info_list_[frame_monitor];
     if (const auto* composited =
             compositor.Draw(pixels, stride, even_width, even_height,

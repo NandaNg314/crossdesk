@@ -171,6 +171,7 @@ final class FloatingKeymapStore {
     }
 
     private final SharedPreferences prefs;
+    private int revision;
     private boolean enabled;
     private float globalOpacity = DEFAULT_OPACITY;
     private float globalScale = 1.0f;
@@ -183,6 +184,7 @@ final class FloatingKeymapStore {
     }
 
     boolean isEnabled() { return enabled; }
+    int revision() { return revision; }
 
     void setEnabled(boolean value) {
         enabled = value;
@@ -335,6 +337,7 @@ final class FloatingKeymapStore {
     }
 
     void save() {
+        revision++;
         JSONObject root = new JSONObject();
         try {
             root.put("enabled", enabled);

@@ -294,11 +294,13 @@ inline bool SnapshotClipboardLocked(std::vector<SavedClipboardFormat>& backup,
   for (UINT fmt = EnumClipboardFormats(0); fmt != 0;
        fmt = EnumClipboardFormats(fmt)) {
     had_any_format = true;
-    if (!IsSafeBackupClipboardFormat(fmt)) continue;
+    // Skip aliases Windows synthesizes before the backup-format check so
+    // auxiliary metadata formats do not disable the safe empty bypass.
     if (has_unicode_text && (fmt == CF_TEXT || fmt == CF_OEMTEXT)) continue;
-    if (has_dibv5 && fmt == CF_DIB) continue;
+    if (has_dibv5 && (fmt == CF_DIB || fmt == CF_BITMAP || fmt == CF_PALETTE)) continue;
+    if (!IsSafeBackupClipboardFormat(fmt)) continue;
     HANDLE handle = GetClipboardData(fmt);
-    if (!handle) continue;
+    if (!handle) return false;
     const SIZE_T size = GlobalSize(handle);
     if (size == 0 || size > kMaxBackupTotalBytes ||
         total_bytes + size > kMaxBackupTotalBytes) {
@@ -306,7 +308,7 @@ inline bool SnapshotClipboardLocked(std::vector<SavedClipboardFormat>& backup,
       return false;
     }
     const void* src = GlobalLock(handle);
-    if (!src) continue;
+    if (!src) return false;
     SavedClipboardFormat entry;
     entry.format = fmt;
     entry.bytes.resize(size);
@@ -315,6 +317,8 @@ inline bool SnapshotClipboardLocked(std::vector<SavedClipboardFormat>& backup,
     total_bytes += size;
     backup.push_back(std::move(entry));
   }
+  // Refuse to empty the clipboard when it held only non-backupable objects.
+  if (had_any_format && backup.empty()) return false;
   return true;
 }
 
@@ -408,6 +412,7 @@ bool TryInjectWindowsTextViaClipboard(const std::string& text, Sender send) {
 
   SetLastError(ERROR_SUCCESS);
   const UINT sent = send(keys, 4);
+  const bool injected = sent >= 2;
   if (sent != 4) {
     // Release any modifier/key left down by a partial send.
     if (sent == 1) send(&keys[3], 1);
@@ -415,21 +420,24 @@ bool TryInjectWindowsTextViaClipboard(const std::string& text, Sender send) {
     else if (sent == 3) send(&keys[3], 1);
   }
 
-  if (sent == 4) {
+  if (injected) {
     // Give Electron/Chromium/WeChat time to consume CF_UNICODETEXT before restore.
     Sleep(80);
   }
 
-  if (GetClipboardSequenceNumber() == written_seq &&
-      windows_text_detail::OpenClipboardWithRetry()) {
-    if (had_any_format) {
-      windows_text_detail::RestoreClipboardLocked(backup);
-    } else if (EmptyClipboard()) {
-      windows_text_detail::MarkClipboardTransientSilent();
+  // Check the sequence only after acquiring the clipboard lock so a concurrent
+  // user copy cannot be overwritten between the check and EmptyClipboard.
+  if (windows_text_detail::OpenClipboardWithRetry()) {
+    if (GetClipboardSequenceNumber() == written_seq) {
+      if (had_any_format) {
+        windows_text_detail::RestoreClipboardLocked(backup);
+      } else if (EmptyClipboard()) {
+        windows_text_detail::MarkClipboardTransientSilent();
+      }
     }
     CloseClipboard();
   }
-  return sent == 4;
+  return injected;
 }
 
 }  // namespace crossdesk

@@ -123,6 +123,17 @@ bool HasExistingCredentialCache(const std::filesystem::path &directory) {
   }
   return false;
 }
+#else
+constexpr const char *kCredentialCacheNames[] = {
+    "secure_cache_v3.enc", "secure_cache_v2.enc", "secure_cache.enc"};
+
+bool HasExistingCredentialCache(const std::filesystem::path &directory) {
+  for (const char *name : kCredentialCacheNames) {
+    std::error_code error;
+    if (std::filesystem::exists(directory / name, error) || error) return true;
+  }
+  return false;
+}
 #endif
 
 template <size_t Size>
@@ -134,6 +145,7 @@ void CopyString(char (&destination)[Size], const char *source) {
   }
 }
 
+#if !defined(_WIN32)
 std::filesystem::path TemporaryPathFor(
     const std::filesystem::path &target) {
   const auto timestamp = std::chrono::steady_clock::now()
@@ -148,22 +160,11 @@ std::filesystem::path TemporaryPathFor(
 }
 
 bool FlushFileToDisk(FILE *file) {
-  if (!file || std::fflush(file) != 0) {
-    return false;
-  }
-#if defined(_WIN32)
-  return _commit(_fileno(file)) == 0;
-#else
-  return fsync(fileno(file)) == 0;
-#endif
+  return file && std::fflush(file) == 0 && fsync(fileno(file)) == 0;
 }
 
 bool ReplaceFileAtomically(const std::filesystem::path &temporary,
                            const std::filesystem::path &target) {
-#if defined(_WIN32)
-  return MoveFileExW(temporary.c_str(), target.c_str(),
-                     MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
-#else
   if (::rename(temporary.c_str(), target.c_str()) != 0) {
     return false;
   }
@@ -182,8 +183,8 @@ bool ReplaceFileAtomically(const std::filesystem::path &temporary,
     return synced;
   }
   return false;
-#endif
 }
+#endif
 
 bool WriteFileAtomically(const std::filesystem::path &target,
                          const void *data, size_t size) {
@@ -199,6 +200,17 @@ bool WriteFileAtomically(const std::filesystem::path &target,
 #endif
   }
 
+#if defined(_WIN32)
+  // Use the private-file helper so the cache files always get an explicit
+  // owner and a protected DACL limited to the current user.
+  try {
+    private_file::Write(target,
+                        std::string(static_cast<const char *>(data), size));
+    return true;
+  } catch (...) {
+    return false;
+  }
+#else
 #if defined(__linux__) && !defined(__OHOS__)
   // Never adopt another user's file or replace a link while saving credentials.
   struct stat previous {};
@@ -210,9 +222,7 @@ bool WriteFileAtomically(const std::filesystem::path &target,
 #endif
 
   const std::filesystem::path temporary = TemporaryPathFor(target);
-#if defined(_WIN32)
-  FILE *file = _wfopen(temporary.c_str(), L"wb");
-#elif defined(__linux__) && !defined(__OHOS__)
+#if defined(__linux__) && !defined(__OHOS__)
   // Set permissions before writing any secret, including under umask(0000).
   // Exclusive creation also prevents following/reusing a pre-existing temp file.
   const int fd = open(temporary.c_str(),
@@ -245,6 +255,7 @@ bool WriteFileAtomically(const std::filesystem::path &target,
     return false;
   }
   return true;
+#endif
 }
 
 } // namespace
@@ -431,9 +442,10 @@ bool SettingsManager::ReadV3Locked() {
 }
 
 bool SettingsManager::ReadV2Locked() {
+  CacheV2 loaded{};
 #if defined(__APPLE__) || (defined(__linux__) && !defined(__OHOS__))
   if (!ReadCredentialCache(owner_.cache_path_ + "/secure_cache_v2.enc",
-                           &cache_v2_, sizeof(cache_v2_))) {
+                           &loaded, sizeof(loaded))) {
     return false;
   }
 #else
@@ -442,16 +454,15 @@ bool SettingsManager::ReadV2Locked() {
   if (!cache_v2_file) {
     return false;
   }
-  cache_v2_file.read(reinterpret_cast<char *>(&cache_v2_), sizeof(cache_v2_));
-  if (cache_v2_file.gcount() !=
-      static_cast<std::streamsize>(sizeof(cache_v2_))) {
+  cache_v2_file.read(reinterpret_cast<char *>(&loaded), sizeof(loaded));
+  if (cache_v2_file.gcount() != static_cast<std::streamsize>(sizeof(loaded))) {
     return false;
   }
 #endif
-  cache_v2_
-      .client_id_with_password[sizeof(cache_v2_.client_id_with_password) - 1] =
+  loaded.client_id_with_password[sizeof(loaded.client_id_with_password) - 1] =
       '\0';
-  cache_v2_.self_hosted_id[sizeof(cache_v2_.self_hosted_id) - 1] = '\0';
+  loaded.self_hosted_id[sizeof(loaded.self_hosted_id) - 1] = '\0';
+  cache_v2_ = loaded;
   return true;
 }
 
@@ -518,14 +529,23 @@ int SettingsManager::Load() {
     const bool loaded_v1 = ReadCredentialCache(
         owner_.cache_path_ + "/secure_cache.enc", &cache_v1_, sizeof(cache_v1_));
     // An unreadable or invalid cache must never trigger first-run identity generation.
-    if (!loaded_v1 && HasExistingCredentialCache(owner_.cache_path_))
+    if (!loaded_v1 && HasExistingCredentialCache(PathFromUtf8(owner_.cache_path_)))
       CacheReadError(owner_.cache_path_, EINVAL);
 #else
     std::ifstream cache_v1_file(owner_.cache_path_ + "/secure_cache.enc",
                                 std::ios::binary);
-    const bool loaded_v1 = static_cast<bool>(cache_v1_file);
-    if (loaded_v1)
-      cache_v1_file.read(reinterpret_cast<char *>(&cache_v1_), sizeof(cache_v1_));
+    CacheV1 loaded_v1_cache{};
+    bool loaded_v1 = false;
+    if (cache_v1_file) {
+      cache_v1_file.read(reinterpret_cast<char *>(&loaded_v1_cache),
+                         sizeof(loaded_v1_cache));
+      loaded_v1 = cache_v1_file.gcount() ==
+                  static_cast<std::streamsize>(sizeof(loaded_v1_cache));
+    }
+    // An unreadable or invalid cache must never trigger first-run identity generation.
+    if (!loaded_v1 && HasExistingCredentialCache(PathFromUtf8(owner_.cache_path_)))
+      throw std::runtime_error("Cannot read credential cache; existing data was kept");
+    if (loaded_v1) cache_v1_ = loaded_v1_cache;
 #endif
     LoadIdentitiesLocked();
     if (!loaded_v1) {

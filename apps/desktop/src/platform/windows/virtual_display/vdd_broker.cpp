@@ -229,12 +229,20 @@ bool VddDisplay::AcquireRemote(const VirtualDisplaySettings& settings, bool priv
       CloseHandle(std::exchange(pipe.value, INVALID_HANDLE_VALUE));
   }
   if (pipe.value == INVALID_HANDLE_VALUE) {
-    if (cancelled.load() || !LaunchOwner(privacy, child, error)) return false;
+    if (cancelled.load()) {
+      *error = "cancelled";
+      return false;
+    }
+    if (!LaunchOwner(privacy, child, error)) return false;
     const ULONGLONG deadline = GetTickCount64() + 10000;
     while (!cancelled.load() && GetTickCount64() < deadline) {
       pipe.value = Connect(privacy, GetCurrentProcessId());
       if (pipe.value != INVALID_HANDLE_VALUE) break;
       if (WaitForSingleObject(child.value, 50) != WAIT_TIMEOUT) break;
+    }
+    if (pipe.value == INVALID_HANDLE_VALUE) {
+      *error = cancelled.load() ? "cancelled" : "vdd_owner_unavailable";
+      return false;
     }
     ULONG server = 0;
     if (!GetNamedPipeServerProcessId(pipe.value, &server) || server != GetProcessId(child.value)) {

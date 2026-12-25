@@ -5,6 +5,7 @@
 #include <shlobj.h>
 
 #include <algorithm>
+#include <atomic>
 #include <climits>
 #include <cstring>
 #include <string>
@@ -16,7 +17,7 @@
 namespace crossdesk {
 namespace {
 
-HWND g_clipboard_window = nullptr;
+std::atomic<DWORD> g_clipboard_thread_id{0};
 constexpr const char* kClipboardWindowClass = "CrossDeskClipboardMonitor";
 
 UINT ExcludeMonitorClipboardFormat() {
@@ -208,18 +209,18 @@ void RunClipboardMonitor(int) {
   window_class.lpszClassName = kClipboardWindowClass;
   RegisterClassA(&window_class);
 
-  g_clipboard_window = CreateWindowA(
+  HWND window = CreateWindowA(
       kClipboardWindowClass, nullptr, 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr,
       nullptr, nullptr);
-  if (!g_clipboard_window ||
-      !AddClipboardFormatListener(g_clipboard_window)) {
+  if (!window || !AddClipboardFormatListener(window)) {
     LOG_ERROR("Failed to initialize clipboard monitor window");
-    if (g_clipboard_window) DestroyWindow(g_clipboard_window);
-    g_clipboard_window = nullptr;
+    if (window) DestroyWindow(window);
+    UnregisterClassA(kClipboardWindowClass, GetModuleHandle(nullptr));
     return;
   }
 
   LOG_INFO("Clipboard event monitoring started (Windows)");
+  g_clipboard_thread_id.store(GetCurrentThreadId(), std::memory_order_release);
   MSG message = {};
   while (ClipboardMonitoring()) {
     const BOOL result = GetMessage(&message, nullptr, 0, 0);
@@ -228,14 +229,15 @@ void RunClipboardMonitor(int) {
     DispatchMessage(&message);
   }
 
-  RemoveClipboardFormatListener(g_clipboard_window);
-  DestroyWindow(g_clipboard_window);
-  g_clipboard_window = nullptr;
+  g_clipboard_thread_id.store(0, std::memory_order_release);
+  RemoveClipboardFormatListener(window);
+  DestroyWindow(window);
   UnregisterClassA(kClipboardWindowClass, GetModuleHandle(nullptr));
 }
 
 void WakeClipboardMonitor() {
-  if (g_clipboard_window) PostMessage(g_clipboard_window, WM_QUIT, 0, 0);
+  const DWORD id = g_clipboard_thread_id.load(std::memory_order_acquire);
+  if (id) PostThreadMessageW(id, WM_QUIT, 0, 0);
 }
 
 }  // namespace platform

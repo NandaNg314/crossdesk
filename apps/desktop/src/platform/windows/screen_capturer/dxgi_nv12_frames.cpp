@@ -73,7 +73,8 @@ const MiniRtcNativeVideoFrame* DxgiNv12Frame::Scale(void* owner, uint32_t width,
                                                     uint32_t height) {
   auto& slot = *static_cast<DxgiNv12Frame*>(owner);
   if (!width || !height || ((width | height) & 1) ||
-      width > slot.frame_.width || height > slot.frame_.height || !slot.scaler_)
+      width > slot.frame_.width || height > slot.frame_.height || !slot.scaler_ ||
+      !slot.texture_ || !slot.key_)
     return nullptr;
   auto& scaler = *slot.scaler_;
   std::lock_guard lock(scaler.mutex);
@@ -183,8 +184,10 @@ int DxgiNv12Frame::Readback(void* owner, uint8_t* destination, size_t size) {
   if (!lock) return failed(DXGI_ERROR_WAS_STILL_DRAWING);
   ComPtr<ID3D11Device> device;
   ComPtr<ID3D11DeviceContext> context;
+  if (!slot.texture_) return failed(E_FAIL);
   slot.texture_->GetDevice(&device);
-  device->GetImmediateContext(&context);
+  if (device) device->GetImmediateContext(&context);
+  if (!device || !context) return failed(E_FAIL);
   if (!slot.staging_) {
     D3D11_TEXTURE2D_DESC desc{};
     slot.texture_->GetDesc(&desc);
@@ -414,6 +417,7 @@ HRESULT DxgiNv12Frames::ProcessFrame(ID3D11Texture2D* texture,
 }
 
 ComPtr<DxgiNv12Frame> DxgiNv12Frames::Convert(ID3D11Texture2D* desktop) {
+  if (!desktop) return {};
   D3D11_TEXTURE2D_DESC desc{};
   desktop->GetDesc(&desc);
   if (desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM ||
@@ -428,7 +432,7 @@ ComPtr<DxgiNv12Frame> DxgiNv12Frames::Convert(ID3D11Texture2D* desktop) {
 
 ComPtr<DxgiNv12Frame> DxgiNv12Frames::Convert(ID3D11Texture2D* texture,
                                               UINT width, UINT height) {
-  if (disabled_) return {};
+  if (disabled_ || !texture) return {};
   D3D11_TEXTURE2D_DESC desc{};
   texture->GetDesc(&desc);
   if (context_ &&

@@ -159,7 +159,15 @@ std::string EscapeJsonString(const std::string& value) {
         escaped += "\\t";
         break;
       default:
-        escaped += character;
+        if (static_cast<unsigned char>(character) < 0x20) {
+          constexpr char hex[] = "0123456789abcdef";
+          const auto byte = static_cast<unsigned char>(character);
+          escaped += "\\u00";
+          escaped += hex[byte >> 4];
+          escaped += hex[byte & 0x0F];
+        } else {
+          escaped += character;
+        }
         break;
     }
   }
@@ -311,7 +319,8 @@ std::string QueryNamedPipeMessage(const std::wstring& pipe_name,
   std::string error;
   DWORD code = ERROR_SUCCESS;
   if (!QueryNamedPipeWithDeadline(pipe_name, command, timeout_ms,
-                                  &response, &error, &code, on_missing)) {
+                                  &response, &error, &code, on_missing,
+                                  &VerifyCrossDeskServerPipe)) {
     return BuildErrorJson(error.c_str(), code);
   }
   return std::string(response.begin(), response.end());
@@ -1455,7 +1464,8 @@ void CrossDeskServiceHost::IpcServerLoop() {
     // made high-rate mouse clients observe FILE_NOT_FOUND and sleep on retries.
     if (pipe == INVALID_HANDLE_VALUE) {
       pipe = CreateNamedPipeW(
-          kCrossDeskServicePipeName, PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
+          kCrossDeskServicePipeName,
+          PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE,
           PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_WAIT, 1, 4096, 4096, 0,
           pipe_attributes);
     }
@@ -1929,7 +1939,8 @@ bool CrossDeskServiceHost::LaunchSessionHelper(DWORD session_id) {
       QuoteWindowsArgument(helper_path) + L" --session-helper --session-id " +
       std::to_wstring(session_id) + L" --stop-event " +
       QuoteWindowsArgument(stop_event_name) + L" --service-lifetime " +
-      QuoteWindowsArgument(lifetime_mutex_name_);
+      QuoteWindowsArgument(lifetime_mutex_name_) + L" --supervisor-pid " +
+      std::to_wstring(GetCurrentProcessId());
   std::wstring mutable_command_line = command_line;
 
   STARTUPINFOW startup_info{};
@@ -2046,7 +2057,8 @@ bool CrossDeskServiceHost::LaunchSecureInputHelper(
       QuoteWindowsArgument(helper_path) +
       L" --secure-input-helper --session-id " + std::to_wstring(session_id) +
       L" --stop-event " + QuoteWindowsArgument(stop_event_name) +
-      L" --service-lifetime " + QuoteWindowsArgument(lifetime_mutex_name_);
+      L" --service-lifetime " + QuoteWindowsArgument(lifetime_mutex_name_) +
+      L" --supervisor-pid " + std::to_wstring(GetCurrentProcessId());
   std::wstring mutable_command_line = command_line;
 
   STARTUPINFOW startup_info{};

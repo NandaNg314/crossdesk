@@ -852,6 +852,9 @@ bool KeyboardController::InjectRemoteKey(int key_code, bool is_down,
 
 InputOutcome KeyboardController::ApplyRemoteEvent(const std::string& remote_id,
                                           const RemoteAction& action) {
+  if (!owner_.IsAuthorizedController(remote_id)) return InputOutcome::ignored;
+  if (action.k.key_value == 0 || action.k.key_value >= 0xFF)
+    return InputOutcome::ignored;
   std::lock_guard input_lock(remote_input_mutex_);
   const KeyboardKey key{static_cast<int>(action.k.key_value), action.k.scan_code,
                         action.k.extended};
@@ -1039,6 +1042,7 @@ InputOutcome KeyboardController::InjectRemoteText(const std::string& text) {
 
 InputOutcome KeyboardController::ApplyRemoteState(const std::string& remote_id,
                                           const RemoteAction& action) {
+  if (!owner_.IsAuthorizedController(remote_id)) return InputOutcome::ignored;
   std::lock_guard input_lock(remote_input_mutex_);
   auto& state = remote_states_[remote_id];
   if (action.ks.seq != 0 && state.last_seq != 0 &&
@@ -1055,6 +1059,7 @@ InputOutcome KeyboardController::ApplyRemoteState(const std::string& remote_id,
       (std::min)(action.ks.pressed_count, kMaxKeyboardStateKeys);
   for (size_t index = 0; index < count; ++index) {
     const auto& wire = action.ks.pressed_keys[index];
+    if (wire.key_value == 0 || wire.key_value >= 0xFF) continue;
 #ifndef _WIN32
     if (wire.key_value == kVkPacket) continue;
 #endif

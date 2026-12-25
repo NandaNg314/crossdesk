@@ -270,7 +270,12 @@ bool PlatformMouseController::SupportsNativeTouch() const {
 
 bool PlatformMouseController::InjectTouch(const std::vector<TouchContact>& frame,
                                           const DisplayInfo& display) {
-  if (!destroy_touch || frame.empty() || frame.size() > kMaxTouchContacts) return false;
+  if (!destroy_touch || frame.empty() || frame.size() > kMaxTouchContacts ||
+      display.width <= 0 || display.height <= 0) return false;
+  for (const auto& p : frame) {
+    if (!std::isfinite(p.x) || !std::isfinite(p.y) ||
+        (p.pen && !std::isfinite(p.pen->pressure))) return false;
+  }
   const bool pen = frame.front().pen.has_value();
   if (pen && frame.size() != 1) return false;
   const auto type = pen ? PT_PEN : PT_TOUCH;
@@ -306,15 +311,17 @@ bool PlatformMouseController::InjectTouch(const std::vector<TouchContact>& frame
     if (pen) {
       auto& data = pointer.penInfo;
       data.penMask = PEN_MASK_PRESSURE | PEN_MASK_TILT_X | PEN_MASK_TILT_Y;
-      data.pressure = static_cast<UINT32>(std::lround(p.pen->pressure * 1024));
-      data.tiltX = p.pen->tilt_x;
-      data.tiltY = p.pen->tilt_y;
+      data.pressure = static_cast<UINT32>(
+          std::lround(std::clamp(p.pen->pressure, 0.f, 1.f) * 1024));
+      data.tiltX = std::clamp(p.pen->tilt_x, -90, 90);
+      data.tiltY = std::clamp(p.pen->tilt_y, -90, 90);
       if (p.pen->flags & pen_barrel) data.penFlags |= PEN_FLAG_BARREL;
       if (p.pen->flags & pen_eraser) data.penFlags |= PEN_FLAG_INVERTED | PEN_FLAG_ERASER;
     }
-    info.pointerId = p.id + 1;
-    info.ptPixelLocation = {left + LONG(std::lround(p.x * (display.width - 1))),
-                            top + LONG(std::lround(p.y * (display.height - 1)))};
+    info.pointerId = static_cast<UINT32>(p.id) + 1u;
+    const float nx = std::clamp(p.x, 0.f, 1.f), ny = std::clamp(p.y, 0.f, 1.f);
+    info.ptPixelLocation = {left + LONG(std::lround(nx * (display.width - 1))),
+                            top + LONG(std::lround(ny * (display.height - 1)))};
     switch (restart ? TouchPhase::down : p.phase) {
       case TouchPhase::down: info.pointerFlags = POINTER_FLAG_DOWN | POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT; break;
       case TouchPhase::stationary:

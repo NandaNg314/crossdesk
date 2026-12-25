@@ -167,8 +167,15 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         if (profile.isEmpty()) return;
         JSONObject model = KeyboardMappingDialog.model(profile, false, false, "", -1, -1);
         JSONArray keys = model.optJSONArray("typing"), shortcuts = model.optJSONArray("shortcuts");
-        if (keys != null) for (int n=0; n<keys.length(); ++n) mappedKeys.add(keys.optInt(n));
-        if (shortcuts != null) for (int n=0; n<shortcuts.length(); ++n) mappedShortcuts.add(shortcuts.optInt(n));
+        if (keys == null || shortcuts == null) {
+            android.util.Log.w("CrossDesk", "Ignoring unreadable keyboard mapping profile");
+            keyboardProfile = "";
+            mappedKeys.clear();
+            mappedShortcuts.clear();
+            return;
+        }
+        for (int n=0; n<keys.length(); ++n) mappedKeys.add(keys.optInt(n));
+        for (int n=0; n<shortcuts.length(); ++n) mappedShortcuts.add(shortcuts.optInt(n));
     }
 
     private boolean mappingEnabled() {
@@ -422,11 +429,9 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             @Override public void onEnd(WindowInsetsAnimation animation){
                 if((animation.getTypeMask()&WindowInsets.Type.ime())==0||view!=safeArea||
                         controls==null||pictureInPictureUi||isInPictureInPictureMode())return;
-                // Pick up a missed child dispatch now and refresh the root's cached insets next layout.
+                // Let the normal insets dispatch deliver the final IME state; reading cached
+                // root insets here can feed stale visible=false values and dismiss controls.
                 view.requestApplyInsets();
-                WindowInsets insets=view.getRootWindowInsets();
-                if(insets!=null)updateSessionKeyboardInsets(view,insets,insets.getInsets(
-                        WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout()).bottom);
             }
         });
     }
@@ -2502,8 +2507,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         if (keymapOverlay == null) return;
         boolean suppressed = isKeymapOverlaySuppressedByWindow()
                 || (controls != null && controls.isOverlayBlockingKeymap());
-        keymapOverlay.setSuppressed(suppressed);
-        keymapOverlay.refresh();
+        keymapOverlay.sync(suppressed);
     }
     private void updateWindowOrientation() {
         if (!page.equals("session")) updateHomeOrientation();

@@ -3,6 +3,7 @@
 #include <Windows.Graphics.Capture.Interop.h>
 #include <winrt/Windows.Security.Authorization.AppCapabilityAccess.h>
 
+#include <algorithm>
 #include <string>
 #include <utility>
 
@@ -341,7 +342,7 @@ void WgcSessionImpl::StopLocked() {
 std::chrono::steady_clock::time_point WgcSessionImpl::Sample(
     int fps, bool pointer_changed) {
   std::lock_guard locker(lock_);
-  if (!is_running_) return {};
+  if (!is_running_ || !mailbox_) return {};
   try {
     if (restart_on_sample_) {
       StopLocked();
@@ -368,13 +369,14 @@ std::chrono::steady_clock::time_point WgcSessionImpl::Sample(
       ReportFrameFailure(error);
       return {};
     }
-    if (applied_fps_ != fps) {
-      applied_fps_ = fps;
+    const int sample_fps = (std::clamp)(fps, 1, 1000);
+    if (applied_fps_ != sample_fps) {
+      applied_fps_ = sample_fps;
 #ifdef ____x_ABI_CWindows_CGraphics_CCapture_CIGraphicsCaptureSession5_INTERFACE_DEFINED__
       // On older SDKs and runtimes the sampling thread still limits readback.
       using ABI::Windows::Graphics::Capture::IGraphicsCaptureSession5;
       if (auto session = capture_session_.try_as<IGraphicsCaptureSession5>()) {
-        const HRESULT hr = session->put_MinUpdateInterval({10'000'000LL / fps});
+        const HRESULT hr = session->put_MinUpdateInterval({10'000'000LL / sample_fps});
         if (FAILED(hr))
           LOG_DEBUG("WGC: native frame interval unavailable, hr={}", static_cast<int>(hr));
       }
@@ -438,6 +440,7 @@ void WgcSessionImpl::ReadFrameLocked(
   frame_captured->GetDesc(&desc);
   if (desc.Width != static_cast<UINT>(frame_size.Width) ||
       desc.Height != static_cast<UINT>(frame_size.Height)) {
+    frame.Close();
     return;
   }
   auto* sdr_texture = frame_captured.get();

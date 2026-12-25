@@ -27,7 +27,11 @@ class ServiceLifetimeWatcher {
     lifetime_ = OpenMutexW(SYNCHRONIZE, FALSE, name.c_str());
     if (!lifetime_) return false;
     cancel_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-    if (!cancel_) return false;
+    if (!cancel_) {
+      CloseHandle(lifetime_);
+      lifetime_ = nullptr;
+      return false;
+    }
     thread_ = std::thread([this] {
       HANDLE handles[] = {lifetime_, cancel_};
       const DWORD result = WaitForMultipleObjects(2, handles, FALSE, INFINITE);

@@ -336,28 +336,47 @@ void ClipboardController::ApplyPendingFiles() {
   // Observe a local copy even when SDL has not delivered its notification yet.
   HandleLocalUpdate();
   if (!FileSessionActive(pending->remote, session)) { reject(); return; }
-  std::lock_guard commit_lock(pending_mutex_);
-  if (session->controlling) {
-    const auto viewer = session->viewer.lock();
-    if (!viewer || !viewer->IsFileClipboardTarget() ||
-        !viewer->control_mouse_ || !viewer->clipboard_sync_enabled_ || viewer->view_only_) {
-      reject(); return;
-    }
-    if (pending->offer->IsImage() && !CanReceiveFileOffer(*viewer, true)) { reject(); return; }
+  bool rejected = false;
+  {
+    std::lock_guard lock(pending_mutex_);
+    if (session->controlling) {
+      const auto viewer = session->viewer.lock();
+      if (!viewer || !viewer->IsFileClipboardTarget() ||
+          !viewer->control_mouse_ || !viewer->clipboard_sync_enabled_ || viewer->view_only_) {
+        rejected = true;
+      } else if (pending->offer->IsImage() && !CanReceiveFileOffer(*viewer, true)) {
+        rejected = true;
+      }
 #ifdef _WIN32
-    if (!pending->offer->IsImage() && !CanReceiveFileOffer(*viewer, false)) { reject(); return; }
+      else if (!pending->offer->IsImage() && !CanReceiveFileOffer(*viewer, false)) {
+        rejected = true;
+      }
 #endif
-  }
+    }
 #ifdef _WIN32
-  // A busy clipboard may have prevented HandleLocalUpdate from sampling a
-  // newer local copy. Keep that copy even when its formats are still locked.
-  if (const auto sequence = Clipboard::ChangeCount(); sequence && sampled_change_ != sequence) {
+    // A busy clipboard may have prevented HandleLocalUpdate from sampling a
+    // newer local copy. Keep that copy even when its formats are still locked.
+    if (!rejected) {
+      if (const auto sequence = Clipboard::ChangeCount(); sequence && sampled_change_ != sequence) {
+        rejected = true;
+      }
+    }
+#endif
+    if (!rejected &&
+        (pending->revision != clipboard_revision_.load() ||
+         !session->transfer->Current(pending->token))) {
+      rejected = true;
+    }
+    // Reserve the next revision before releasing the lock so a concurrently
+    // arriving offer captures the new value instead of the stale one.
+    if (!rejected) ++clipboard_revision_;
+  }
+  if (rejected) {
     reject();
     return;
   }
-#endif
-  if (pending->revision != clipboard_revision_.load() ||
-      !session->transfer->Current(pending->token)) { reject(); return; }
+  // Never hold pending_mutex_ across OpenClipboard/OleSetClipboard/SendMessageW:
+  // network clipboard callbacks take it too and the OLE STA can block briefly.
   ClearFileOffer();
   Clipboard::FileOfferError error = Clipboard::FileOfferError::PublishFailed;
   if (!Clipboard::SetFileOffer(pending->offer, &error)) {
@@ -378,7 +397,6 @@ void ClipboardController::ApplyPendingFiles() {
     session->transfer->CancelReceive(pending->token);
     return;
   }
-  ++clipboard_revision_;
   if (pending->offer->IsImage()) session->transfer->Published(pending->token);
   last_image_ = {};
   last_files_.clear();

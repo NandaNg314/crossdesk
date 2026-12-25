@@ -286,6 +286,10 @@ void CollectLogs(LogCollection& logs, std::vector<Entry>& entries) {
   for (const auto& file : logs.files) {
     const size_t limit = std::min(file.requested, remaining * file.weight / weight);
     weight -= file.weight;
+    if (!limit) {
+      logs.coverage += file.name + ": omitted (log size budget reached)\n";
+      continue;
+    }
     bool tail = false;
     std::string data;
     if (!ReadTail(file.path, limit, data, tail)) {

@@ -474,11 +474,12 @@ void HelperIpcServerLoop(HANDLE stop_event, DWORD session_id,
       crossdesk::GetCrossDeskSessionHelperPipeName(session_id);
   while (stop_event == nullptr ||
          WaitForSingleObject(stop_event, 0) != WAIT_OBJECT_0) {
-    HANDLE pipe = CreateNamedPipeW(
-        pipe_name.c_str(), PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
+    crossdesk::pipe_deadline_detail::Handle pipe(CreateNamedPipeW(
+        pipe_name.c_str(),
+        PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE,
         PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_WAIT, 1, 4096, 4096, 0,
-        pipe_attributes);
-    if (pipe == INVALID_HANDLE_VALUE) {
+        pipe_attributes));
+    if (pipe.value == INVALID_HANDLE_VALUE) {
       LOG_ERROR("CreateNamedPipeW failed in helper, error={}", GetLastError());
       if (stop_event != nullptr) {
         WaitForSingleObject(stop_event, 1000);
@@ -486,16 +487,16 @@ void HelperIpcServerLoop(HANDLE stop_event, DWORD session_id,
       continue;
     }
 
-    OVERLAPPED overlapped{};
-    overlapped.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-    if (overlapped.hEvent == nullptr) {
+    crossdesk::pipe_deadline_detail::Handle event(CreateEventW(nullptr, TRUE, FALSE, nullptr));
+    if (event.value == nullptr) {
       LOG_ERROR("CreateEventW failed in helper IPC loop, error={}",
                 GetLastError());
-      CloseHandle(pipe);
       break;
     }
 
-    BOOL connected = ConnectNamedPipe(pipe, &overlapped);
+    OVERLAPPED overlapped{};
+    overlapped.hEvent = event.value;
+    BOOL connected = ConnectNamedPipe(pipe.value, &overlapped);
     DWORD connect_error = connected ? ERROR_SUCCESS : GetLastError();
     if (connected) {
       SetEvent(overlapped.hEvent);
@@ -505,8 +506,6 @@ void HelperIpcServerLoop(HANDLE stop_event, DWORD session_id,
       connected = TRUE;
     }
     if (!connected && connect_error != ERROR_IO_PENDING) {
-      CloseHandle(overlapped.hEvent);
-      CloseHandle(pipe);
       continue;
     }
 
@@ -515,10 +514,10 @@ void HelperIpcServerLoop(HANDLE stop_event, DWORD session_id,
         HANDLE wait_handles[] = {stop_event, overlapped.hEvent};
         DWORD wait_result =
             WaitForMultipleObjects(2, wait_handles, FALSE, INFINITE);
-        if (wait_result == WAIT_OBJECT_0) {
-          CancelIoEx(pipe, &overlapped);
-          CloseHandle(overlapped.hEvent);
-          CloseHandle(pipe);
+        if (wait_result != WAIT_OBJECT_0 + 1) {
+          CancelIoEx(pipe.value, &overlapped);
+          DWORD ignored = 0;
+          GetOverlappedResult(pipe.value, &overlapped, &ignored, TRUE);
           break;
         }
       } else {
@@ -527,8 +526,10 @@ void HelperIpcServerLoop(HANDLE stop_event, DWORD session_id,
     }
 
     char buffer[1024] = {0};
-    DWORD bytes_read = 0;
-    if (ReadFile(pipe, buffer, sizeof(buffer) - 1, &bytes_read, nullptr) &&
+    DWORD bytes_read = 0, transfer_error = ERROR_SUCCESS;
+    if (crossdesk::pipe_deadline_detail::Transfer(
+            pipe.value, event.value, false, buffer, sizeof(buffer) - 1,
+            GetTickCount64() + 1000, &bytes_read, &transfer_error) &&
         bytes_read > 0) {
       std::string command(buffer, buffer + bytes_read);
       std::string response;
@@ -541,14 +542,15 @@ void HelperIpcServerLoop(HANDLE stop_event, DWORD session_id,
       }
 
       DWORD bytes_written = 0;
-      WriteFile(pipe, response.data(), static_cast<DWORD>(response.size()),
-                &bytes_written, nullptr);
-      FlushFileBuffers(pipe);
+      if (crossdesk::pipe_deadline_detail::Transfer(
+              pipe.value, event.value, true, response.data(),
+              static_cast<DWORD>(response.size()), GetTickCount64() + 1000,
+              &bytes_written, &transfer_error)) {
+        FlushFileBuffers(pipe.value);
+      }
     }
 
-    DisconnectNamedPipe(pipe);
-    CloseHandle(overlapped.hEvent);
-    CloseHandle(pipe);
+    DisconnectNamedPipe(pipe.value);
   }
 }
 
@@ -679,6 +681,10 @@ InputInjectionResult InjectKeyboardInput(
     int key_code, bool is_down, uint32_t scan_code, bool extended,
     const std::string& interactive_stage,
     const std::string& interactive_desktop) {
+  if (key_code <= 0 || key_code >= 0xFF)
+    return BuildInputFailure(
+        "invalid_key_code", ERROR_INVALID_PARAMETER,
+        BuildDesktopSwitchDetails(interactive_stage, interactive_desktop));
   ScopedInteractiveDesktop desktop;
   DesktopSwitchDetails desktop_switch;
   if (!EnsureThreadInteractiveDesktopForStage(interactive_stage,
@@ -937,6 +943,12 @@ bool ParseSecureInputMouseCommand(const std::string& command,
   return true;
 }
 
+bool ValidCaptureSize(int width, int height) {
+  return width > 0 && height > 0 && width <= 16384 && height <= 16384 &&
+         static_cast<uint64_t>(width) * static_cast<uint64_t>(height) <=
+             40ull * 1024 * 1024;
+}
+
 bool ParseSecureInputCaptureCommand(const std::string& command,
                                     SecureCaptureRequest* request_out) {
   if (request_out == nullptr) {
@@ -983,7 +995,7 @@ bool ParseSecureInputCaptureCommand(const std::string& command,
                          &request_out->interactive_stage,
                          &request_out->interactive_desktop);
   }
-  return request_out->width > 0 && request_out->height > 0;
+  return ValidCaptureSize(request_out->width, request_out->height);
 }
 
 bool ParseSecureInputCaptureStartCommand(const std::string& command,
@@ -1027,13 +1039,13 @@ bool ParseSecureInputCaptureStartCommand(const std::string& command,
   request_out->width = parsed_values[2] & ~1;
   request_out->height = parsed_values[3] & ~1;
   request_out->show_cursor = parsed_values[4] != 0;
-  request_out->fps = parsed_values[5] > 0 ? parsed_values[5] : 30;
+  request_out->fps = parsed_values[5] > 0 ? std::clamp(parsed_values[5], 1, 240) : 30;
   if (separator != std::string::npos) {
     ParseInteractionTail(command.substr(token_begin),
                          &request_out->interactive_stage,
                          &request_out->interactive_desktop);
   }
-  return request_out->width > 0 && request_out->height > 0;
+  return ValidCaptureSize(request_out->width, request_out->height);
 }
 
 INPUT BuildAbsoluteMouseMoveInput(int x, int y) {
@@ -1381,6 +1393,8 @@ struct SecureDesktopCaptureResources {
 
 std::vector<uint8_t> CaptureSecureDesktopFrame(
     const SecureCaptureRequest& request) {
+  if (!ValidCaptureSize(request.width, request.height))
+    return BuildTextResponseBytes(BuildErrorJson("invalid_capture_size"));
   SecureDesktopCaptureResources capture;
   if (!capture.Initialize(request) || !capture.Capture(request)) {
     return BuildTextResponseBytes(
@@ -1608,11 +1622,17 @@ std::vector<uint8_t> StopSecureDesktopSharedCapture(
   return BuildTextResponseBytes("{\"ok\":true,\"shared_capture\":\"stopped\"}");
 }
 
+std::wstring ProcessUserSidString(HANDLE process);
+std::wstring SessionUserSidString(DWORD session_id);
+
 std::vector<uint8_t> PrepareSecureDesktopSharedCapture(
     const SecureCaptureRequest& request,
     SecureSharedCaptureState* capture_state) {
   if (capture_state == nullptr) {
     return BuildTextResponseBytes(BuildErrorJson("invalid_capture_state"));
+  }
+  if (!ValidCaptureSize(request.width, request.height)) {
+    return BuildTextResponseBytes(BuildErrorJson("invalid_capture_size"));
   }
 
   const size_t payload_size =
@@ -1623,17 +1643,30 @@ std::vector<uint8_t> PrepareSecureDesktopSharedCapture(
     return BuildTextResponseBytes(BuildErrorJson("invalid_capture_size"));
   }
 
+  std::wstring owner_sid;
+  if (request.owner_process) owner_sid = ProcessUserSidString(request.owner_process.get());
+  if (owner_sid.empty()) owner_sid = SessionUserSidString(capture_state->session_id);
+  std::wstring mapping_sddl = L"D:P(A;;GA;;;SY)(A;;GA;;;BA)";
+  std::wstring event_sddl = L"D:P(A;;GA;;;SY)(A;;GA;;;BA)";
+  if (!owner_sid.empty() && owner_sid != L"S-1-5-18") {
+    mapping_sddl += L"(A;;GR;;;" + owner_sid + L")";
+    event_sddl += L"(A;;0x00100000;;;" + owner_sid + L")";
+  } else if (owner_sid.empty()) {
+    // Session-switch transient: keep interactive users able to attach.
+    mapping_sddl += L"(A;;GR;;;IU)";
+    event_sddl += L"(A;;0x00100000;;;IU)";
+  }
+
   IpcSecurityAttributes security_attributes;
   SECURITY_ATTRIBUTES* attributes = nullptr;
-  if (security_attributes.Initialize()) {
+  if (security_attributes.Initialize(mapping_sddl.c_str())) {
     attributes = security_attributes.get();
   }
 
   // Event GENERIC_READ/GENERIC_WRITE omit SYNCHRONIZE. The GUI only needs
   // to wait for frames; the SYSTEM helper retains permission to signal them.
   IpcSecurityAttributes event_security_attributes;
-  if (!event_security_attributes.Initialize(
-          L"D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;0x00100000;;;AU)")) {
+  if (!event_security_attributes.Initialize(event_sddl.c_str())) {
     return BuildTextResponseBytes(
         BuildErrorJson("create_frame_event_security_failed", GetLastError()));
   }
@@ -1854,45 +1887,217 @@ std::vector<uint8_t> HandleSecureInputHelperCommand(
   return BuildTextResponseBytes(BuildErrorJson("unknown_command"));
 }
 
+std::wstring ProcessImagePath(HANDLE process) {
+  std::wstring path(32768, L'\0');
+  DWORD size = static_cast<DWORD>(path.size());
+  if (!QueryFullProcessImageNameW(process, 0, path.data(), &size)) return {};
+  path.resize(size);
+  return path;
+}
+
+std::wstring TokenUserSidString(HANDLE token) {
+  if (!token) return {};
+  DWORD size = 0;
+  GetTokenInformation(token, TokenUser, nullptr, 0, &size);
+  if (size == 0) return {};
+  std::vector<BYTE> buffer(size);
+  if (!GetTokenInformation(token, TokenUser, buffer.data(), size, &size))
+    return {};
+  LPWSTR sid_text = nullptr;
+  if (!ConvertSidToStringSidW(
+          reinterpret_cast<const TOKEN_USER*>(buffer.data())->User.Sid,
+          &sid_text) || !sid_text)
+    return {};
+  std::wstring result(sid_text);
+  LocalFree(sid_text);
+  return result;
+}
+
+std::wstring ProcessUserSidString(HANDLE process) {
+  HANDLE token = nullptr;
+  if (!OpenProcessToken(process, TOKEN_QUERY, &token)) return {};
+  std::wstring result = TokenUserSidString(token);
+  CloseHandle(token);
+  return result;
+}
+
+std::wstring SessionUserSidString(DWORD session_id) {
+  HANDLE token = nullptr;
+  if (!WTSQueryUserToken(session_id, &token)) return {};
+  std::wstring result = TokenUserSidString(token);
+  CloseHandle(token);
+  return result;
+}
+
+DWORD g_supervisor_pid = 0;
+
+bool TokenUserIsLocalSystem(HANDLE process) {
+  HANDLE token = nullptr;
+  if (!OpenProcessToken(process, TOKEN_QUERY, &token)) return false;
+  DWORD size = 0;
+  GetTokenInformation(token, TokenUser, nullptr, 0, &size);
+  std::vector<BYTE> buffer(size);
+  const bool system =
+      size > 0 &&
+      GetTokenInformation(token, TokenUser, buffer.data(), size, &size) &&
+      IsWellKnownSid(reinterpret_cast<const TOKEN_USER*>(buffer.data())->User.Sid,
+                     WinLocalSystemSid);
+  CloseHandle(token);
+  return system;
+}
+
+bool FileOwnerIsTrusted(const std::wstring& path) {
+  DWORD needed = 0;
+  GetFileSecurityW(path.c_str(), OWNER_SECURITY_INFORMATION, nullptr, 0, &needed);
+  if (needed == 0) return false;
+  std::vector<BYTE> buffer(needed);
+  if (!GetFileSecurityW(path.c_str(), OWNER_SECURITY_INFORMATION, buffer.data(),
+                         needed, &needed))
+    return false;
+  PSID owner = nullptr;
+  BOOL defaulted = FALSE;
+  if (!GetSecurityDescriptorOwner(
+          reinterpret_cast<PSECURITY_DESCRIPTOR>(buffer.data()), &owner,
+          &defaulted) || !owner)
+    return false;
+  if (IsWellKnownSid(owner, WinBuiltinAdministratorsSid) ||
+      IsWellKnownSid(owner, WinLocalSystemSid))
+    return true;
+  LPWSTR sid_text = nullptr;
+  if (!ConvertSidToStringSidW(owner, &sid_text) || !sid_text) return false;
+  const bool trusted =
+      wcscmp(sid_text,
+             L"S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464") == 0;
+  LocalFree(sid_text);
+  return trusted;
+}
+
+bool SameFileOwner(const std::wstring& first_path,
+                   const std::wstring& second_path) {
+  const auto read_owner = [](const std::wstring& path,
+                             std::vector<BYTE>* buffer) -> PSID {
+    DWORD needed = 0;
+    GetFileSecurityW(path.c_str(), OWNER_SECURITY_INFORMATION, nullptr, 0,
+                     &needed);
+    if (needed == 0) return nullptr;
+    buffer->resize(needed);
+    if (!GetFileSecurityW(path.c_str(), OWNER_SECURITY_INFORMATION,
+                          buffer->data(), needed, &needed))
+      return nullptr;
+    PSID owner = nullptr;
+    BOOL defaulted = FALSE;
+    if (!GetSecurityDescriptorOwner(
+            reinterpret_cast<PSECURITY_DESCRIPTOR>(buffer->data()), &owner,
+            &defaulted) || !owner)
+      return nullptr;
+    return owner;
+  };
+  std::vector<BYTE> first_buffer;
+  std::vector<BYTE> second_buffer;
+  PSID first_owner = read_owner(first_path, &first_buffer);
+  PSID second_owner = read_owner(second_path, &second_buffer);
+  if (!first_owner || !second_owner) return false;
+  return EqualSid(first_owner, second_owner) != FALSE;
+}
+
+bool IsNonInputHelperCommand(const std::string& command) {
+  return command == "ping" ||
+         command == crossdesk::kCrossDeskSecureInputCaptureStopCommand ||
+         command.rfind(crossdesk::kCrossDeskSecureInputCaptureCommandPrefix, 0) == 0 ||
+         command.rfind(crossdesk::kCrossDeskSecureInputCaptureStartCommandPrefix, 0) == 0;
+}
+
+// The pipe DACL must also admit an unelevated portable GUI for capture, so it
+// cannot isolate callers by itself. Only the supervised service (or SYSTEM)
+// may inject input, which keeps its desktop/stage policy from being bypassed.
+// Capture callers must be the service, SYSTEM, or an executable in this
+// installation's directory running in the helper's own session.
+bool AuthorizeSecureInputClient(HANDLE pipe, DWORD helper_session,
+                                bool input_command) {
+  ULONG pid = 0;
+  DWORD client_session = 0xFFFFFFFF;
+  if (!GetNamedPipeClientProcessId(pipe, &pid) ||
+      !GetNamedPipeClientSessionId(pipe, &client_session) || pid == 0)
+    return false;
+  crossdesk::pipe_deadline_detail::Handle process(
+      OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid));
+  if (process.value == INVALID_HANDLE_VALUE || !process.value) return false;
+  if (TokenUserIsLocalSystem(process.value)) return true;
+
+  // Only the supervised service process (or the console-mode supervisor) may
+  // inject input. A path match alone can be spoofed by launching a suspended
+  // copy of crossdesk_service.exe from a low-privilege process.
+  if (input_command) {
+    return g_supervisor_pid != 0 && pid == g_supervisor_pid;
+  }
+  if (client_session != helper_session) return false;
+  if (g_supervisor_pid != 0 && pid == g_supervisor_pid) return true;
+
+  const auto peer_image = ProcessImagePath(process.value);
+  if (peer_image.empty()) return false;
+  const std::filesystem::path peer_path(peer_image);
+  const std::wstring filename = peer_path.filename().wstring();
+  if (_wcsicmp(filename.c_str(), L"CrossDesk.exe") != 0 &&
+      _wcsicmp(filename.c_str(), L"crossdesk.exe") != 0)
+    return false;
+  const auto self_image = ProcessImagePath(GetCurrentProcess());
+  if (self_image.empty()) return false;
+  const auto peer_dir = peer_path.parent_path().lexically_normal().wstring();
+  const auto self_dir =
+      std::filesystem::path(self_image).parent_path().lexically_normal().wstring();
+  return !peer_dir.empty() && _wcsicmp(peer_dir.c_str(), self_dir.c_str()) == 0 &&
+         (FileOwnerIsTrusted(peer_image) ||
+          SameFileOwner(peer_image, self_image));
+}
+
 void HandleSecureInputHelperPipeClient(
-    HANDLE pipe, HANDLE event_handle,
+    HANDLE pipe_handle, HANDLE event_handle,
     std::shared_ptr<SecureSharedCaptureState> capture_state) {
-  char buffer[crossdesk::kSecureInputCommandBufferBytes] = {0};
-  DWORD bytes_read = 0;
-  DWORD error = ERROR_SUCCESS;
-  if (crossdesk::pipe_deadline_detail::Transfer(
-          pipe, event_handle, false, buffer, sizeof(buffer) - 1,
-          GetTickCount64() + 1000, &bytes_read, &error) &&
-      bytes_read > 0) {
-    // Bind the producer/cursor watchdog to the Windows-identified caller,
-    // never a PID supplied in a capture command. The process object remains
-    // valid even after its PID is reused.
-    ULONG owner_pid = 0;
-    std::shared_ptr<void> owner_process;
-    if (GetNamedPipeClientProcessId(pipe, &owner_pid)) {
-      HANDLE process = OpenProcess(SYNCHRONIZE, FALSE, owner_pid);
-      if (process) owner_process = std::shared_ptr<void>(process,
-          [](void* handle) { CloseHandle(handle); });
-    }
-    std::vector<uint8_t> response = HandleSecureInputHelperCommand(
-        std::string(buffer, buffer + bytes_read), capture_state.get(),
-        owner_process, owner_pid);
-    DWORD bytes_written = 0;
-    if (!response.empty()) {
-      if (crossdesk::pipe_deadline_detail::Transfer(
-              pipe, event_handle, true, response.data(),
-              static_cast<DWORD>(response.size()), GetTickCount64() + 1000,
-              &bytes_written, &error)) {
-        FlushFileBuffers(pipe);
+  crossdesk::pipe_deadline_detail::Handle pipe(pipe_handle), event(event_handle);
+  try {
+    char buffer[crossdesk::kSecureInputCommandBufferBytes] = {0};
+    DWORD bytes_read = 0;
+    DWORD error = ERROR_SUCCESS;
+    if (crossdesk::pipe_deadline_detail::Transfer(
+            pipe.value, event.value, false, buffer, sizeof(buffer) - 1,
+            GetTickCount64() + 1000, &bytes_read, &error) &&
+        bytes_read > 0) {
+      // Bind the producer/cursor watchdog to the Windows-identified caller,
+      // never a PID supplied in a capture command. The process object remains
+      // valid even after its PID is reused.
+      ULONG owner_pid = 0;
+      std::shared_ptr<void> owner_process;
+      if (GetNamedPipeClientProcessId(pipe.value, &owner_pid)) {
+        HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, owner_pid);
+        if (process) owner_process = std::shared_ptr<void>(process,
+            [](void* handle) { CloseHandle(handle); });
+      }
+      const std::string command(buffer, buffer + bytes_read);
+      std::vector<uint8_t> response;
+      if (!AuthorizeSecureInputClient(pipe.value, capture_state->session_id,
+                                      !IsNonInputHelperCommand(command))) {
+        response = BuildTextResponseBytes(BuildErrorJson("client_not_authorized"));
+      } else {
+        response = HandleSecureInputHelperCommand(
+            command, capture_state.get(), owner_process, owner_pid);
+      }
+      DWORD bytes_written = 0;
+      if (!response.empty()) {
+        if (crossdesk::pipe_deadline_detail::Transfer(
+                pipe.value, event.value, true, response.data(),
+                static_cast<DWORD>(response.size()), GetTickCount64() + 1000,
+                &bytes_written, &error)) {
+          FlushFileBuffers(pipe.value);
+        }
       }
     }
+  } catch (const std::exception& failure) {
+    LOG_WARN("Secure input pipe client failed: {}", failure.what());
+  } catch (...) {
+    LOG_WARN("Secure input pipe client failed with unknown exception");
   }
 
-  DisconnectNamedPipe(pipe);
-  if (event_handle != nullptr) {
-    CloseHandle(event_handle);
-  }
-  CloseHandle(pipe);
+  DisconnectNamedPipe(pipe.value);
 }
 
 void SecureInputHelperIpcServerLoop(HANDLE stop_event, DWORD session_id) {
@@ -1966,9 +2171,17 @@ void SecureInputHelperIpcServerLoop(HANDLE stop_event, DWORD session_id) {
       }
     }
 
-    std::thread(HandleSecureInputHelperPipeClient, pipe, overlapped.hEvent,
-                capture_state)
-        .detach();
+    try {
+      std::thread(HandleSecureInputHelperPipeClient, pipe, overlapped.hEvent,
+                  capture_state)
+          .detach();
+    } catch (...) {
+      LOG_WARN("Failed to spawn secure input pipe worker, error={}", GetLastError());
+      CancelIoEx(pipe, nullptr);
+      DisconnectNamedPipe(pipe);
+      CloseHandle(overlapped.hEvent);
+      CloseHandle(pipe);
+    }
   }
 
   capture_state->lifecycle.Shutdown();
@@ -2008,6 +2221,7 @@ int main(int argc, char* argv[]) {
   bool run_helper = false;
   bool run_secure_input_helper = false;
   DWORD expected_session_id = 0xFFFFFFFF;
+  DWORD supervisor_pid = 0;
   std::wstring stop_event_name;
   std::wstring service_lifetime_name;
   for (int index = 1; index < argc; ++index) {
@@ -2022,6 +2236,16 @@ int main(int argc, char* argv[]) {
     }
     if (argument == "--session-id" && index + 1 < argc) {
       expected_session_id = static_cast<DWORD>(std::stoul(argv[++index]));
+      continue;
+    }
+    if (argument == "--supervisor-pid" && index + 1 < argc) {
+      try {
+        const unsigned long value = std::stoul(argv[++index]);
+        supervisor_pid = value > 0 && value <= 0xFFFFFFFFul
+                             ? static_cast<DWORD>(value) : 0;
+      } catch (...) {
+        supervisor_pid = 0;
+      }
       continue;
     }
     if (argument == "--stop-event" && index + 1 < argc) {
@@ -2054,9 +2278,10 @@ int main(int argc, char* argv[]) {
   }
 
   if (run_secure_input_helper) {
+    g_supervisor_pid = supervisor_pid;
     LOG_INFO(
         "Secure input helper starting: pid={}, current_session_id={}, "
-        "expected_session_id={}",
+        "expected_session_id={}, supervisor_pid={}",
         GetCurrentProcessId(), current_session_id, expected_session_id);
     if (expected_session_id != 0xFFFFFFFF &&
         expected_session_id != current_session_id) {

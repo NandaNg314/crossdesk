@@ -11,6 +11,8 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <filesystem>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -68,6 +70,48 @@ inline bool Transfer(HANDLE pipe, HANDLE event, bool write, void* data,
 }
 }  // namespace pipe_deadline_detail
 
+inline bool VerifyCrossDeskServerPipe(HANDLE pipe) {
+  ULONG pid = 0;
+  if (!GetNamedPipeServerProcessId(pipe, &pid) || pid == 0) return false;
+  HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+  if (!process) return false;
+  wchar_t image_buffer[32768]{};
+  DWORD image_size = static_cast<DWORD>(std::size(image_buffer));
+  const bool have_image =
+      QueryFullProcessImageNameW(process, 0, image_buffer, &image_size) != FALSE;
+  bool is_system = false;
+  HANDLE token = nullptr;
+  if (OpenProcessToken(process, TOKEN_QUERY, &token)) {
+    DWORD needed = 0;
+    GetTokenInformation(token, TokenUser, nullptr, 0, &needed);
+    if (needed > 0) {
+      std::vector<BYTE> buffer(needed);
+      if (GetTokenInformation(token, TokenUser, buffer.data(), needed, &needed))
+        is_system = IsWellKnownSid(
+            reinterpret_cast<const TOKEN_USER*>(buffer.data())->User.Sid,
+            WinLocalSystemSid);
+    }
+    CloseHandle(token);
+  }
+  CloseHandle(process);
+  if (!have_image) return false;
+  const std::filesystem::path server_path(
+      std::wstring(image_buffer, image_size));
+  const std::wstring name = server_path.filename().wstring();
+  if (_wcsicmp(name.c_str(), L"crossdesk_service.exe") != 0 &&
+      _wcsicmp(name.c_str(), L"crossdesk_session_helper.exe") != 0)
+    return false;
+  if (is_system) return true;
+  wchar_t self_buffer[32768]{};
+  const DWORD self_size =
+      GetModuleFileNameW(nullptr, self_buffer, static_cast<DWORD>(std::size(self_buffer)));
+  if (self_size == 0 || self_size >= std::size(self_buffer)) return false;
+  const auto server_dir = server_path.parent_path().lexically_normal().wstring();
+  const auto self_dir = std::filesystem::path(
+      std::wstring(self_buffer, self_size)).parent_path().lexically_normal().wstring();
+  return !server_dir.empty() && _wcsicmp(server_dir.c_str(), self_dir.c_str()) == 0;
+}
+
 // One deadline covers connection, write, and every response chunk. A connect
 // timeout alone does not bound a synchronous ReadFile on an unresponsive peer.
 inline bool QueryNamedPipeWithDeadline(const std::wstring& name,
@@ -75,7 +119,8 @@ inline bool QueryNamedPipeWithDeadline(const std::wstring& name,
                                        DWORD timeout_ms,
                                        std::vector<uint8_t>* response,
                                        std::string* error, DWORD* error_code,
-                                       bool (*on_missing)(ULONGLONG) = nullptr) {
+                                       bool (*on_missing)(ULONGLONG) = nullptr,
+                                       bool (*verify_server)(HANDLE) = nullptr) {
   using namespace pipe_deadline_detail;
   response->clear();
   error->clear();
@@ -89,7 +134,16 @@ inline bool QueryNamedPipeWithDeadline(const std::wstring& name,
       pipe.value =
           CreateFileW(name.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr,
                       OPEN_EXISTING, FILE_FLAG_OVERLAPPED, nullptr);
-      if (pipe.value != INVALID_HANDLE_VALUE) break;
+      if (pipe.value != INVALID_HANDLE_VALUE) {
+        if (verify_server && !verify_server(pipe.value)) {
+          CloseHandle(pipe.value);
+          pipe.value = INVALID_HANDLE_VALUE;
+          *error = "pipe_server_rejected";
+          *error_code = ERROR_ACCESS_DENIED;
+          return false;
+        }
+        break;
+      }
     }
     *error_code = GetLastError();
     // Only a missing endpoint before the first write permits startup.
@@ -131,6 +185,9 @@ inline bool QueryNamedPipeWithDeadline(const std::wstring& name,
     return false;
   }
   std::vector<uint8_t> chunk(64 * 1024);
+  // One-shot secure capture frames can be tens of MB; bound total growth so a
+  // peer streaming message fragments cannot exhaust memory within the timeout.
+  constexpr size_t kMaxResponseBytes = 64u * 1024u * 1024u;
   while (true) {
     const bool complete = Transfer(pipe.value, event.value, false, chunk.data(),
                                    static_cast<DWORD>(chunk.size()), deadline,
@@ -138,6 +195,12 @@ inline bool QueryNamedPipeWithDeadline(const std::wstring& name,
     if (!complete && *error_code != ERROR_MORE_DATA) {
       response->clear();
       *error = "pipe_read_failed";
+      return false;
+    }
+    if (transferred > kMaxResponseBytes - response->size()) {
+      response->clear();
+      *error = "pipe_response_too_large";
+      *error_code = ERROR_BUFFER_OVERFLOW;
       return false;
     }
     response->insert(response->end(), chunk.begin(),

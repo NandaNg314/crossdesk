@@ -25,9 +25,10 @@ bool GuiRuntime::CanQueryTextFocus() const {
 
 void GuiRuntime::QueueTextFocus(const std::string& id, const RemoteAction& action) {
   std::optional<FocusQuery> next;
+  const bool mouse = action.type == ControlType::mouse;
   // Keep platform accessibility and screen lock checks off the input thread.
-  if (action.focus_request && UserSessionFeaturesAvailable()) {
-    const bool mouse = action.type == ControlType::mouse;
+  if (action.focus_request && UserSessionFeaturesAvailable() &&
+      (mouse || !action.contacts.empty())) {
     const float x = mouse ? action.m.x : action.contacts.front().x;
     const float y = mouse ? action.m.y : action.contacts.front().y;
     std::shared_lock lock(connection_status_mutex_);

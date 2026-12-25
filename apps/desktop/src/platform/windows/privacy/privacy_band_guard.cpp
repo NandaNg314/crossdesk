@@ -102,6 +102,18 @@ bool PrivacyBandGuard::Start(const PrivacyScreenText& text,
                              std::string& error) {
   if (process_)
     return Failed("High-band broker is already running", error, ERROR_BUSY);
+  // Every partial failure below must release the owned process and handles.
+  // Otherwise the next activation reports an already-running broker or leaks
+  // a terminated process handle until the backend is recovered.
+  struct FailedStartCleanup {
+    PrivacyBandGuard* guard;
+    bool active = true;
+    ~FailedStartCleanup() {
+      if (!active) return;
+      std::string ignored;
+      guard->Stop(ignored);
+    }
+  } cleanup{this};
   if (!Available(error)) return false;
   const auto directory = ModuleDirectory();
   if (directory.empty())
@@ -251,6 +263,7 @@ bool PrivacyBandGuard::Start(const PrivacyScreenText& text,
   if (!Windows(windows, error)) return false;
   LOG_INFO("Privacy high-band broker ready: process={}, band={}, monitors={}",
            process_id(), kPrivacyWindowBand, windows.size());
+  cleanup.active = false;
   return true;
 }
 

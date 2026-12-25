@@ -341,8 +341,8 @@ final class FloatingKeymapEditor extends FrameLayout {
                 tv.setEllipsize(TextUtils.TruncateAt.END);
                 tv.setPadding(ui.dp(4), ui.dp(3), ui.dp(4), ui.dp(3));
                 tv.setText(widget.displayLabel(platform));
-                int maxSp = Math.max(7, Math.min(13, Math.round(baseDp * 0.30f)));
-                int minSp = Math.max(5, Math.min(maxSp, Math.round(baseDp * 0.16f)));
+                int maxSp = Math.max(8, Math.min(13, Math.round(baseDp * 0.30f)));
+                int minSp = Math.max(7, Math.min(maxSp, Math.round(baseDp * 0.18f)));
                 tv.setAutoSizeTextTypeUniformWithConfiguration(minSp, maxSp, 1, TypedValue.COMPLEX_UNIT_SP);
                 node = tv;
             }

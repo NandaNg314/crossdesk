@@ -336,7 +336,8 @@ SecureDesktopServiceStatus ReadSecureDesktopServiceStatus() {
   DWORD error_code = 0;
   if (!QueryNamedPipeWithDeadline(kCrossDeskServicePipeName, "status",
                                   kSecureDesktopStatusPipeTimeoutMs, &response,
-                                  &status.error, &error_code)) {
+                                  &status.error, &error_code, nullptr,
+                                  &VerifyCrossDeskServerPipe)) {
     status.error_code = error_code;
     return status;
   }
@@ -422,7 +423,8 @@ bool QuerySecureDesktopHelperCommand(DWORD session_id,
           ? 1000
           : kSecureDesktopHelperPipeTimeoutMs;
   const bool ok = QueryNamedPipeWithDeadline(pipe_name, command, timeout_ms,
-                                             response_out, &error, &code);
+                                             response_out, &error, &code, nullptr,
+                                             &VerifyCrossDeskServerPipe);
   if (!ok && error_out != nullptr) {
     *error_out = error + ":" + std::to_string(code);
   }
@@ -2083,7 +2085,10 @@ bool ScreenCapturerWin::ReadSecureDesktopSharedFrame(
   const uint32_t sequence = header->sequence;
   const uint32_t payload_size = header->payload_size;
   const uint32_t buffer_size = header->buffer_size;
-  if (payload_size == 0 || payload_size > buffer_size ||
+  if (header->width == 0 || header->height == 0 ||
+      (header->width & 1u) != 0 || (header->height & 1u) != 0 ||
+      payload_size == 0 || payload_size > buffer_size ||
+      static_cast<uint64_t>(header->width) * header->height * 3 / 2 != payload_size ||
       sizeof(*header) + static_cast<size_t>(payload_size) >
           secure_frame_view_size_) {
     if (error_out != nullptr) {

@@ -46,6 +46,7 @@ final class FloatingKeymapOverlay extends FrameLayout {
     private final List<ActiveKeyState> activeKeys = new ArrayList<>();
     private final List<WidgetControl> widgetControls = new ArrayList<>();
     private final List<FloatingKeymapStore.Widget> activeWidgets = new ArrayList<>();
+    private int builtRevision = -1;
 
     private static final class ActiveKeyState {
         final int[] sequence;
@@ -88,6 +89,18 @@ final class FloatingKeymapOverlay extends FrameLayout {
         updateVisibilityAndPositions();
     }
 
+    /** Lightweight visibility/position sync: rebuilds only when the stored keymap changed. */
+    void sync(boolean value) {
+        boolean visibilityChanged = suppressed != value;
+        suppressed = value;
+        if (visibilityChanged && suppressed) releaseAllInputs();
+        if (store.revision() != builtRevision) {
+            rebuild();
+        } else {
+            updateVisibilityAndPositions();
+        }
+    }
+
     void refresh() {
         releaseAllInputs();
         rebuild();
@@ -123,6 +136,9 @@ final class FloatingKeymapOverlay extends FrameLayout {
     }
 
     private void rebuild() {
+        // Release held keys/buttons before discarding widget controls so a profile
+        // switch or enable toggle cannot leave a remote modifier stuck down.
+        releaseAllInputs();
         for (WidgetControl control : widgetControls) {
             removeView(control.view);
         }
@@ -130,8 +146,12 @@ final class FloatingKeymapOverlay extends FrameLayout {
         activeWidgets.clear();
         activeKeys.clear();
 
-        if (!store.isEnabled()) return;
+        if (!store.isEnabled()) {
+            builtRevision = store.revision();
+            return;
+        }
         FloatingKeymapStore.Profile profile = store.activeProfile();
+        builtRevision = store.revision();
         for (FloatingKeymapStore.Widget widget : profile.widgets) {
             WidgetControl control = createControl(widget);
             widgetControls.add(control);
@@ -169,13 +189,14 @@ final class FloatingKeymapOverlay extends FrameLayout {
 
     /** Effective size in dp after applying user/global scale while keeping controls touchable. */
     static int effectiveBaseDp(FloatingKeymapStore.Widget widget, float scale) {
+        int minDp = Math.max(24, Math.round(FloatingKeymapStore.MIN_SIZE_DP * 0.6f));
         int scaled = Math.round(widget.sizeDp * scale);
-        return Math.max(18, Math.min(FloatingKeymapStore.MAX_SIZE_DP, scaled));
+        return Math.max(minDp, Math.min(FloatingKeymapStore.MAX_SIZE_DP, scaled));
     }
 
     static int widgetWidthPx(FloatingKeymapStore.Widget widget, int baseDp, float density) {
         boolean isWheel = widget.type == FloatingKeymapStore.WidgetType.SCROLL_WHEEL;
-        float dp = isWheel ? Math.max(18f, Math.round(baseDp * 0.84f)) : baseDp;
+        float dp = isWheel ? Math.max(20f, Math.round(baseDp * 0.84f)) : baseDp;
         return Math.max(1, Math.round(dp * density));
     }
 
@@ -516,6 +537,7 @@ final class FloatingKeymapOverlay extends FrameLayout {
         final View view;
         int widthPx;
         int heightPx;
+        boolean highlighted;
 
         WidgetControl(FloatingKeymapStore.Widget widget, View view, int widthPx, int heightPx) {
             this.widget = widget;
@@ -535,11 +557,11 @@ final class FloatingKeymapOverlay extends FrameLayout {
                 view.setLayoutParams(lp);
             }
             if (view instanceof TextView tv) {
-                int maxSp = Math.max(7, Math.min(13, Math.round(baseDp * 0.30f)));
-                int minSp = Math.max(5, Math.min(maxSp, Math.round(baseDp * 0.16f)));
+                int maxSp = Math.max(8, Math.min(13, Math.round(baseDp * 0.30f)));
+                int minSp = Math.max(7, Math.min(maxSp, Math.round(baseDp * 0.18f)));
                 tv.setAutoSizeTextTypeUniformWithConfiguration(minSp, maxSp, 1, TypedValue.COMPLEX_UNIT_SP);
             }
-            applyHighlight(false);
+            applyHighlight(highlighted);
         }
 
         boolean isMouseWidget() {
@@ -554,6 +576,7 @@ final class FloatingKeymapOverlay extends FrameLayout {
         }
 
         void applyHighlight(boolean pressed) {
+            highlighted = pressed;
             int radiusDp = Math.round(Math.min(widthPx, heightPx) / (2f * getResources().getDisplayMetrics().density));
             GradientDrawable shape = ui.background(pressed ? ui.primaryFill : 0xCC1C1C22, radiusDp);
             shape.setStroke(Math.max(1, ui.dp(1f)), pressed ? 0x99FFFFFF : 0x42FFFFFF);

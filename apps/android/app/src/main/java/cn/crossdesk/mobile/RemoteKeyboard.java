@@ -80,7 +80,7 @@ final class RemoteKeyboard extends LinearLayout {
     private final Set<Integer> lockedModifiers = new LinkedHashSet<>();
 
     private final SparseIntArray heights = new SparseIntArray();
-    private boolean opened, computer, imeVisible, imeDismissed;
+    private boolean opened, computer, imeVisible;
     private int imeHeight, navigationBottom, layoutWidth, layoutHeight, lastInsetsHeight = -1, lastInsetsKey;
     private int safeLeftPx, safeRightPx;
 
@@ -330,7 +330,10 @@ final class RemoteKeyboard extends LinearLayout {
 
     private void sendLiteralText(String value) {
         if (value == null || value.isEmpty()) return;
-        if (!computer) editor.flushForDirectSend();
+        if (!computer && editor.isAccepting()) {
+            editor.sendLiteralText(value);
+            return;
+        }
         actions.textEdit(0, value);
     }
 
@@ -389,7 +392,6 @@ final class RemoteKeyboard extends LinearLayout {
     void open() {
         stopRepeat();
         opened = true;
-        imeDismissed = false;
         activeTab = TAB_IME;
         computer = false;
         shortcutPanel.setEditing(false);
@@ -413,7 +415,6 @@ final class RemoteKeyboard extends LinearLayout {
         if (!opened) return false;
         opened = false;
         imeVisible = false;
-        imeDismissed = false;
         imeHeight = 0;
         lastInsetsHeight = -1;
         editor.stop();
@@ -472,7 +473,6 @@ final class RemoteKeyboard extends LinearLayout {
         if (!computer && nextIsComputer) {
             editor.prepareShortcut();
         }
-        imeDismissed = false;
 
         clearAllModifiers();
         if (nextTab != TAB_SHORTCUTS) shortcutPanel.setEditing(false);
@@ -527,15 +527,13 @@ final class RemoteKeyboard extends LinearLayout {
         lastInsetsKey = key;
         navigationBottom = navigation;
         imeHeight = Build.VERSION.SDK_INT >= 30 && visible ? Math.max(0, height) : 0;
-        boolean wasVisible = imeVisible;
         imeVisible = visible;
         if (visible && height > ui.dp(80)) {
             heights.put(sizeKey(), height);
         }
-        if (visible) imeDismissed = false;
-        else if (wasVisible && !computer && activeTab == TAB_IME) imeDismissed = true;
-        // Reconcile a system-initiated IME hide with the keyboard panel state.
-        if (imeDismissed && close()) return;
+        // Keep the custom keyboard panel open when the system IME hides transiently
+        // (OEM rebinds, hide animations, physical keyboard settings). The user closes
+        // it explicitly with the hide button or Back.
         renderKeysIfNeeded(getMeasuredWidth());
         changed.run();
     }

@@ -823,11 +823,21 @@ final class NativeSession implements AutoCloseable {
         if (viewOnly) return;
         int normalized = KeyCatalog.normalizeVk(code);
         if (normalized <= 0) return;
-        execute(() -> { if (connected) nKey(handle, normalized, down); });
+        // Key-up bypasses the closed/connected gate so releaseKeys() before close()
+        // still clears native pressed state and never leaves a remote modifier stuck.
+        if (down) {
+            execute(() -> { if (connected) nKey(handle, normalized, true); });
+        } else {
+            RTC.execute(() -> { if (handle != 0) nKey(handle, normalized, false); });
+        }
     }
     void key(int code, boolean down, String profile, boolean swap) {
         if (viewOnly) return;
-        execute(() -> { if (connected) nPhysicalKey(handle, code, down, profile, swap); });
+        if (down) {
+            execute(() -> { if (connected) nPhysicalKey(handle, code, true, profile, swap); });
+        } else {
+            RTC.execute(() -> { if (handle != 0) nPhysicalKey(handle, code, false, profile, swap); });
+        }
     }
     void chord(int code, int[] modifiers) {
         chord(code, modifiers, true);

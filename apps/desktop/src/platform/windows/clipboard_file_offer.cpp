@@ -245,7 +245,7 @@ class FileDataObject final : public IDataObject, public IDataObjectAsyncCapabili
       medium->tymed = TYMED_ISTREAM;
       // Return the stream immediately; rendering a large batch must not hold
       // the clipboard's GetData call until the download finishes.
-      medium->pstm = new CachedStream(offer_, static_cast<size_t>(format->lindex), operation_ != FALSE);
+      medium->pstm = new CachedStream(offer_, static_cast<size_t>(format->lindex), operation_.load());
       return S_OK;
     }
     const auto& entries = offer_->entries();
@@ -305,25 +305,25 @@ class FileDataObject final : public IDataObject, public IDataObjectAsyncCapabili
     return OLE_E_ADVISENOTSUPPORTED;
   }
   HRESULT STDMETHODCALLTYPE SetAsyncMode(BOOL value) override {
-    async_ = value;
+    async_.store(value != FALSE);
     return S_OK;
   }
   HRESULT STDMETHODCALLTYPE GetAsyncMode(BOOL* value) override {
     if (!value) return E_POINTER;
-    *value = async_;
+    *value = async_.load() ? TRUE : FALSE;
     return S_OK;
   }
   HRESULT STDMETHODCALLTYPE StartOperation(IBindCtx*) override {
-    operation_ = TRUE;
+    operation_.store(true);
     return S_OK;
   }
   HRESULT STDMETHODCALLTYPE InOperation(BOOL* value) override {
     if (!value) return E_POINTER;
-    *value = operation_;
+    *value = operation_.load() ? TRUE : FALSE;
     return S_OK;
   }
   HRESULT STDMETHODCALLTYPE EndOperation(HRESULT result, IBindCtx*, DWORD effects) override {
-    operation_ = FALSE;
+    operation_.store(false);
     LOG_INFO("Windows clipboard paste ended: first_id={} entries={} result=0x{:08x} effects=0x{:08x}",
              offer_->entries().front().id, offer_->entries().size(),
              static_cast<uint32_t>(result), static_cast<uint32_t>(effects));
@@ -339,7 +339,7 @@ class FileDataObject final : public IDataObject, public IDataObjectAsyncCapabili
   }
   CLIPFORMAT descriptor_, contents_, effect_, png_, mime_png_;
   std::vector<std::wstring> names_;
-  BOOL async_ = TRUE, operation_ = FALSE;
+  std::atomic<bool> async_{true}, operation_{false};
 };
 
 // OLE can synchronously render data on its owning STA. Give that STA a separate

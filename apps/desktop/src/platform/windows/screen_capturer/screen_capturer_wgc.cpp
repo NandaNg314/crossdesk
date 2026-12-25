@@ -188,7 +188,8 @@ void ScreenCapturerWgc::RefreshDisplayBounds(bool resized) {
       slot = next;
       changed = true;
     }
-    if (changed && cached_monitor_ >= 0) {
+    if (changed && cached_monitor_ >= 0 &&
+        cached_monitor_ < static_cast<int>(display_info_list_.size())) {
       // A repeat may detect the resize before the new frame pool delivers.
       const auto& display = display_info_list_[cached_monitor_];
       if ((display.width & ~1) != nv12_width_ ||

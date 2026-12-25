@@ -204,7 +204,15 @@ HRESULT RefreshEndpoints(IMMDeviceEnumerator* devices, Endpoints& endpoints,
     // Removal and reactivation can coalesce into one change notification.
     endpoint.Release();
     hr = endpoint.Bind(device.Get(), changes);
-    if (FAILED(hr)) return hr;
+    if (FAILED(hr)) {
+      // One device that vanishes or rejects SetMute must not stop mute/monitor
+      // for every other playback output.
+      LOG_WARN("Could not bind muted playback endpoint: hr=0x{:08X}",
+               static_cast<uint32_t>(hr));
+      endpoint.Release();
+      endpoints.erase(id);
+      continue;
+    }
   }
   for (auto it = endpoints.begin(); it != endpoints.end();) {
     if (!active.count(it->first) && it->second.Release())

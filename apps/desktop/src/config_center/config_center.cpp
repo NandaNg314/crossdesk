@@ -265,15 +265,19 @@ int ConfigCenter::Load(LoadMode mode) {
   enable_self_hosted_ =
       ini_->GetBoolValue(section_, "enable_self_hosted", enable_self_hosted_);
 
+  bool proxy_credential_failed = false;
   {
     std::lock_guard lock(proxy_mutex_);
     proxy_ = ReadProxy(*ini_, section_);
 #ifdef _WIN32
     if (const char* sealed = ini_->GetValue(section_, "network_proxy_sealed", nullptr)) {
-      if (!ImportProxyCredential(proxy_, config_path_.parent_path(), sealed))
-        return -1;
-      ini_->Delete(section_, "network_proxy_sealed");
-      persist_config_migration = true;
+      if (!ImportProxyCredential(proxy_, config_path_.parent_path(), sealed)) {
+        proxy_credential_failed = true;
+        LOG_ERROR("Cannot import proxy credential; disabling ID connections and clipboard sync and restricting LAN access");
+      } else {
+        ini_->Delete(section_, "network_proxy_sealed");
+        persist_config_migration = true;
+      }
     }
 #endif
     if (!ValidProxySettings(proxy_)) LOG_WARN("Invalid ID proxy configuration");
@@ -433,6 +437,18 @@ int ConfigCenter::Load(LoadMode mode) {
     file_transfer_save_path_ = file_transfer_save_path_value;
   } else {
     file_transfer_save_path_ = "";
+  }
+
+  if (proxy_credential_failed) {
+    // Complete the rest of the load first, then force fail-closed values so
+    // later ini fields cannot re-enable ID connections, LAN access, clipboard
+    // sync, or local privacy unlock. Keep the sealed credential for retry.
+    enable_self_hosted_ = false;
+    trusted_devices_only_.store(true);
+    ip_direct_only_.store(true);
+    clipboard_sync_enabled_.store(false);
+    privacy_local_unlock_allowed_.store(false);
+    return -1;
   }
 
   if (mode == LoadMode::RepairFile && persist_config_migration && CommitIni() < 0) {

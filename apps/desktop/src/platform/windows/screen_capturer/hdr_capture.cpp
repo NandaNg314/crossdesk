@@ -164,6 +164,7 @@ HRESULT DuplicateDesktopOutput(IDXGIOutput* output, ID3D11Device* device,
 }
 
 HRESULT HdrToneMapper::CreatePipeline(ID3D11Device* device) {
+  if (!device) return E_INVALIDARG;
   ComPtr<ID3DBlob> vertex_code, pixel_code;
   HRESULT result = D3DCompile(
       kToneMapShader, sizeof(kToneMapShader) - 1, nullptr, nullptr, nullptr,
@@ -247,6 +248,7 @@ HRESULT HdrToneMapper::Convert(ID3D11DeviceContext* context, ID3D11Texture2D* so
   if (!input_ || width_ != desc.Width || height_ != desc.Height) {
     ComPtr<ID3D11Device> device;
     context->GetDevice(device.GetAddressOf());
+    if (!device) return E_FAIL;
     HRESULT result = constants_ ? S_OK : CreatePipeline(device.Get());
     if (SUCCEEDED(result))
       result = CreateTextures(device.Get(), desc.Width, desc.Height, true);
