@@ -467,6 +467,8 @@ function setup_targets()
             add_files("apps/desktop/src/platform/linux/screen_capturer/screen_capturer_linux.cpp")
             add_files("apps/desktop/src/platform/linux/screen_capturer/screen_capturer_x11.cpp")
             add_files("apps/desktop/src/platform/linux/screen_capturer/display_resolution_linux.cpp")
+            add_files("apps/desktop/src/platform/linux/virtual_display/*.cpp")
+            add_syslinks("systemd", {public = true})
             add_files("apps/desktop/src/platform/linux/screen_capturer/screen_capturer_drm.cpp")
             add_files("apps/desktop/src/platform/linux/screen_capturer/screen_capturer_factory.cpp")
             if is_config("USE_WAYLAND", true) then

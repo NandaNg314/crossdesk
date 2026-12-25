@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <string_view>
 #include <utility>
 
 #include "device_controller_factory.h"
@@ -28,6 +29,7 @@
 #include "platform/linux/input/keyboard/keyboard_capturer.h"
 #include "platform/linux/input/mouse/mouse_controller.h"
 #include "platform/linux/screen_capturer/screen_capturer_linux.h"
+#include "platform/linux/screen_capturer/screen_capturer_x11.h"
 #include "platform/linux/x11_greeter.h"
 #include "platform/linux/x11_session.h"
 #endif
@@ -377,6 +379,9 @@ int SessionDeviceManager::InitializeScreenCapturer() {
         const int slot = owner_.selected_display_.load();
         if (stream_id != MakeDisplayStreamId(slot)) return;
 #if defined(__linux__) && !defined(__OHOS__)
+        const auto output = ScreenCapturerX11::CurrentFrameOutput();
+        if (output != ScreenCapturerX11::FollowOutput()) return;
+        if (output) owner_.privacy_.NoteDisplayOffFrame();
         if (owner_.linux_viewport_.pending) {
           owner_.linux_viewport_.frame = DisplayResolution{width, height};
           return;
@@ -549,6 +554,7 @@ int SessionDeviceManager::InitializeScreenCapturer() {
     auto latest_display_info = screen_capturer_->GetDisplayInfoList();
     auto stream_count = latest_display_info.size();
 #if defined(__linux__) && !defined(__OHOS__)
+    x11_backend_ = std::string_view(screen_capturer_->CaptureMethod()) == "X11";
     if (owner_.x11_host_) stream_count = owner_.x11_host_->StreamCount();
 #endif
     registered_display_stream_count_ = stream_count;
@@ -938,6 +944,11 @@ int SessionDeviceManager::StartKeyboardCapturer() {
     owner_.keyboard_capturer_uses_window_events_ = true;
     return 0;
   }
+  if (auto* capture = dynamic_cast<PlatformKeyboardCapturer*>(keyboard_capturer_)) {
+    const auto session = owner_.FindRemoteSession(owner_.controlled_remote_id_);
+    const bool local = (GetKeyState(VK_CAPITAL) & 1) != 0;
+    capture->SetInitialCapsLock(session ? session->caps_lock_.Resolve(local, true) : local);
+  }
 #endif
 #ifdef __APPLE__
   if (!owner_.EnsureMacAccessibilityPermission()) {
@@ -1232,7 +1243,7 @@ void SessionDeviceManager::UpdateInteractions(bool window_shortcut_in_progress,
   if (owner_.screen_capturer_is_started_) {
     // StartScreenCapturer can create the backend on this tick.
     static_cast<ScreenCapturerLinux*>(screen_capturer_)->SetVideoWanted(
-        owner_.preview_subscriptions_.WantsVideo(controllers));
+        owner_.ViewportPending() || owner_.preview_subscriptions_.WantsVideo(controllers));
   }
 #endif
 
@@ -1632,6 +1643,9 @@ void SessionDeviceManager::DestroyDevices() {
     display_captures_.clear();
   }
   capture_method_.store("");
+#if defined(__linux__) && !defined(__OHOS__)
+  x11_backend_ = false;
+#endif
   wayland_share_ended_ = false;
   capture_stop_pending_ = false;
   owner_.screen_capturer_is_started_ = false;

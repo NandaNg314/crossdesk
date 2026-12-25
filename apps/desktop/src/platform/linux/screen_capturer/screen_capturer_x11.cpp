@@ -286,7 +286,9 @@ bool ScreenCapturerX11::ConsumeDisplayEvents() {
 }
 
 bool ScreenCapturerX11::HandleDisplayEvents() {
-  const bool changed = ConsumeDisplayEvents();
+  const auto follow = FollowOutput();
+  const bool changed = ConsumeDisplayEvents() || follow != observed_follow_output_;
+  observed_follow_output_ = follow;
   const auto now = std::chrono::steady_clock::now();
   // A driver can announce a mode transition before its new CRTC is usable,
   // without sending another event when it settles. Retry even while paused.
@@ -315,6 +317,7 @@ bool ScreenCapturerX11::HandleDisplayEvents() {
 
 bool ScreenCapturerX11::RefreshDisplays(const AcceptLayout& accept, bool probe_outputs) {
   if (accept && (running_ || !display_)) return false;
+  redirected_output_ = 0;
   next_display_refresh_ =
       std::chrono::steady_clock::now() + std::chrono::seconds(1);
   displays_need_refresh_ = true;
@@ -399,6 +402,19 @@ bool ScreenCapturerX11::RefreshDisplays(const AcceptLayout& accept, bool probe_o
     display_info_list_ = std::move(latest);
     if (accept) monitor_index_ = initial_monitor_index_ = 0;
     return true;
+  }
+  if (const auto target = FollowOutput(); target && display_info_list_.size() == 1) {
+    auto& slot = display_info_list_.front();
+    if (latest.size() != 1 || reinterpret_cast<uintptr_t>(latest.front().handle) != target) {
+      MarkOutputUnavailable(slot);
+      displays_need_refresh_ = true;
+      return true;
+    }
+    // Keep the physical identity for stream registration and preferences.
+    redirected_output_ = target;
+    auto& redirected = latest.front();
+    redirected.handle = slot.handle;
+    redirected.name = slot.name;
   }
   // Keep stream slots stable across mode changes and unplug/replug. Newly
   // attached outputs need peer stream registration before they can be used.
@@ -565,8 +581,10 @@ void ScreenCapturerX11::OnFrame() {
 
   if (callback_) {
     const std::string stream_id = MakeDisplayStreamId(monitor_index);
+    frame_output_ = redirected_output_;
     callback_(nv12_.data(), static_cast<int>(nv12_.size()), width_, height_,
               stream_id.c_str(), nullptr);
+    frame_output_ = 0;
   }
 }
 

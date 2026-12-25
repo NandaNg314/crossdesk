@@ -46,6 +46,9 @@ namespace crossdesk::unlock { struct HostExchange; }
 #include "runtime/trusted_devices.h"
 #include "runtime/wake_manager.h"
 #include "runtime/power_manager.h"
+#if defined(__linux__) && !defined(__OHOS__)
+#include "platform/linux/virtual_display/evdi_display.h"
+#endif
 #ifdef __APPLE__
 #include "platform/macos/gui/runtime/mac_microphone_defaults.h"
 #include "platform/macos/privacy/privacy_display_off.h"
@@ -552,6 +555,9 @@ class GuiRuntime : protected gui_detail::GuiState {
     DisplayResolutionChange change;
     uint64_t epoch;
     uint64_t next_check = 0;
+#if defined(__linux__) && !defined(__OHOS__)
+    bool privacy = false;  // A local activation, with no resolution reply to a peer.
+#endif
 #ifdef __APPLE__
     bool mac_started = false;
     bool mac_replaced = false;
@@ -599,7 +605,15 @@ class GuiRuntime : protected gui_detail::GuiState {
     uint64_t deadline = 0;
     std::atomic<bool> pending{false};
     std::atomic<DisplayResolution> frame{};
+    EvdiDisplay evdi;
+    std::string owner;  // Window-follow controller, empty for a privacy-only output.
+    std::optional<DisplayResolutionInfo> source;  // Protected by native_display_resolution_mutex
+    bool waiting_for_evdi = false;
+    bool evdi_disabled = false;  // guarded by native_display_resolution_mutex
+    uint32_t local_unlock_revision = 0;
   } linux_viewport_;
+  bool StartEvdi(const DisplayResolutionInfo& target, PendingDisplayResolution& command);
+  void StopEvdi(bool disable = false);
   bool PollLinuxViewport();
 #endif
 #ifdef __APPLE__
