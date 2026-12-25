@@ -412,7 +412,9 @@ bool TryInjectWindowsTextViaClipboard(const std::string& text, Sender send) {
 
   SetLastError(ERROR_SUCCESS);
   const UINT sent = send(keys, 4);
-  const bool injected = sent >= 2;
+  // Require all four key events (Ctrl down, V down, V up, Ctrl up) before treating
+  // the clipboard bypass as successful, so partial sends fall back cleanly.
+  const bool injected = sent == 4;
   if (sent != 4) {
     // Release any modifier/key left down by a partial send.
     if (sent == 1) send(&keys[3], 1);

@@ -2024,30 +2024,40 @@ bool AuthorizeSecureInputClient(HANDLE pipe, DWORD helper_session,
   if (process.value == INVALID_HANDLE_VALUE || !process.value) return false;
   if (TokenUserIsLocalSystem(process.value)) return true;
 
-  // Only the supervised service process (or the console-mode supervisor) may
-  // inject input. A path match alone can be spoofed by launching a suspended
-  // copy of crossdesk_service.exe from a low-privilege process.
-  if (input_command) {
-    return g_supervisor_pid != 0 && pid == g_supervisor_pid;
-  }
-  if (client_session != helper_session) return false;
-  if (g_supervisor_pid != 0 && pid == g_supervisor_pid) return true;
+  const auto self_image = ProcessImagePath(GetCurrentProcess());
+  if (self_image.empty()) return false;
+  const std::filesystem::path self_path(self_image);
+  const auto self_dir = self_path.parent_path().lexically_normal();
 
   const auto peer_image = ProcessImagePath(process.value);
   if (peer_image.empty()) return false;
   const std::filesystem::path peer_path(peer_image);
+  const bool trusted_owner = FileOwnerIsTrusted(peer_image) ||
+                             SameFileOwner(peer_image, self_image);
+
+  // Only the supervised service process (or the console-mode supervisor) may
+  // inject input. A path match alone can be spoofed by launching a suspended
+  // copy of crossdesk_service.exe from a low-privilege process, so re-verify
+  // the image path and owner to close the PID-reuse window.
+  if (input_command) {
+    if (g_supervisor_pid == 0 || pid != g_supervisor_pid) return false;
+    const auto expected_service =
+        (self_dir / L"crossdesk_service.exe").lexically_normal().wstring();
+    const auto peer_normalized = peer_path.lexically_normal().wstring();
+    return _wcsicmp(peer_normalized.c_str(), expected_service.c_str()) == 0 &&
+           trusted_owner;
+  }
+  if (client_session != helper_session) return false;
+  if (g_supervisor_pid != 0 && pid == g_supervisor_pid) return true;
+
   const std::wstring filename = peer_path.filename().wstring();
   if (_wcsicmp(filename.c_str(), L"CrossDesk.exe") != 0 &&
       _wcsicmp(filename.c_str(), L"crossdesk.exe") != 0)
     return false;
-  const auto self_image = ProcessImagePath(GetCurrentProcess());
-  if (self_image.empty()) return false;
-  const auto peer_dir = peer_path.parent_path().lexically_normal().wstring();
-  const auto self_dir =
-      std::filesystem::path(self_image).parent_path().lexically_normal().wstring();
-  return !peer_dir.empty() && _wcsicmp(peer_dir.c_str(), self_dir.c_str()) == 0 &&
-         (FileOwnerIsTrusted(peer_image) ||
-          SameFileOwner(peer_image, self_image));
+  // Capture callers must be CrossDesk.exe in the helper's session. Same-dir
+  // installs and cross-directory portable copies both pass when the image has
+  // the same owner as the helper or a trusted system/admin owner.
+  return trusted_owner;
 }
 
 void HandleSecureInputHelperPipeClient(

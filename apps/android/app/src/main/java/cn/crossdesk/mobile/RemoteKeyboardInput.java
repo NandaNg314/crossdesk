@@ -180,7 +180,10 @@ final class RemoteKeyboardInput extends EditText {
     }
 
     private boolean finishEdit() {
-        if (!synchronize()) return false;
+        if (!synchronize()) {
+            enterPending = false;
+            return false;
+        }
         if (enterPending) {
             enterPending = false;
             sender.key(13);
@@ -278,12 +281,17 @@ final class RemoteKeyboardInput extends EditText {
         resetContext();
     }
 
+    void resetRejectedText() {
+        rejectedText = "";
+    }
+
     void triggerEnter() {
         if (!accepting) start();
         batches = 0;
         main.removeCallbacks(batchWatchdog);
         if (composing()) dropComposition();
         final boolean flushed = finishEdit();
+        if (!flushed) enterPending = false;
         resetContext();
         if (flushed) sender.key(13);
     }
@@ -417,7 +425,9 @@ final class RemoteKeyboardInput extends EditText {
         }
         if (!sender.edit(old.size() - prefix, current.substring(offset))) {
             // Keep the user's visible text; only retry after it changes or the connection resets.
+            // A rejected edit must not leave a queued Enter to fire later out of order.
             rejectedText = current;
+            enterPending = false;
             return false;
         }
         rejectedText = "";
@@ -479,8 +489,10 @@ final class RemoteKeyboardInput extends EditText {
         main.removeCallbacks(batchWatchdog);
         if (composing()) dropComposition();
         // Flush already committed text first so punctuation keeps exact IME order.
-        if (!finishEdit()) return;
-        appendCommittedText(text);
+        final boolean flushed = finishEdit();
+        if (flushed) appendCommittedText(text);
+        // Suppress the matching key-up even when the flush was rejected so the IME
+        // cannot replay the same character through ACTION_UP.
         if (sourceEvent != null && sourceEvent.getAction() == KeyEvent.ACTION_DOWN) {
             int code = sourceEvent.getKeyCode();
             if (code == KeyEvent.KEYCODE_UNKNOWN) {

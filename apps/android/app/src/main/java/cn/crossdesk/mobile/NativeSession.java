@@ -16,6 +16,8 @@ import java.nio.file.Files;
 import java.security.KeyStore;
 import java.security.cert.X509Certificate;
 import java.util.Collection;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -831,12 +833,39 @@ final class NativeSession implements AutoCloseable {
             RTC.execute(() -> { if (handle != 0) nKey(handle, normalized, false); });
         }
     }
+    private static final class PhysicalKeyDown {
+        final String profile;
+        final boolean swap;
+        PhysicalKeyDown(String profile, boolean swap) {
+            this.profile = profile;
+            this.swap = swap;
+        }
+    }
+    private final Map<Integer, PhysicalKeyDown> physicalKeysDown = new HashMap<>();
+
     void key(int code, boolean down, String profile, boolean swap) {
         if (viewOnly) return;
         if (down) {
+            synchronized (physicalKeysDown) {
+                if (closed || !connected) return;
+                physicalKeysDown.put(code, new PhysicalKeyDown(profile, swap));
+            }
             execute(() -> { if (connected) nPhysicalKey(handle, code, true, profile, swap); });
         } else {
-            RTC.execute(() -> { if (handle != 0) nPhysicalKey(handle, code, false, profile, swap); });
+            final PhysicalKeyDown pressed;
+            final boolean open;
+            synchronized (physicalKeysDown) {
+                pressed = physicalKeysDown.remove(code);
+                open = !closed;
+            }
+            if (pressed == null || !open) return;
+            // Key-up bypasses the connected gate so releaseKeys() before close()
+            // still clears native pressed state, using the profile/swap from the
+            // matching key-down. Orphan key-ups without a press record are ignored.
+            RTC.execute(() -> {
+                if (handle != 0)
+                    nPhysicalKey(handle, code, false, pressed.profile, pressed.swap);
+            });
         }
     }
     void chord(int code, int[] modifiers) {
@@ -1064,6 +1093,7 @@ final class NativeSession implements AutoCloseable {
         clipboardSync.setEnabled(false);
         cancelWindowsUnlock();
         closed = true; files.close(); main.removeCallbacks(lockTimeout); main.removeCallbacks(timeout);main.removeCallbacks(statisticsTick);
+        synchronized (physicalKeysDown) { physicalKeysDown.clear(); }
         RTC.execute(() -> {
             main.removeCallbacks(timeout);
             if (fileTick != null) fileTick.cancel(false);
