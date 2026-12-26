@@ -304,10 +304,14 @@ LRESULT CALLBACK PrivacyInputGuard::KeyboardHook(int code, WPARAM wp,
   auto self = current_;
   if (code < 0 || !self) return CallNextHookEx(nullptr, code, wp, lp);
   const auto& key = *reinterpret_cast<KBDLLHOOKSTRUCT*>(lp);
-  if ((key.flags & LLKHF_INJECTED) &&
-      key.dwExtraInfo == kInjectedKeyboardInputMarker)
+  if (key.flags & LLKHF_INJECTED) {
+    // Allow untagged input from the Windows touch keyboard and other apps
+    // once the initial release of held inputs is complete.
+    if (key.dwExtraInfo != kInjectedKeyboardInputMarker && !self->healthy_.load())
+      return 1;
     return CallNextHookEx(nullptr, code, wp, lp);
-  if (!(key.flags & LLKHF_INJECTED) && key.vkCode < 256) {
+  }
+  if (key.vkCode < 256) {
     self->physical_keys_[key.vkCode] = !(key.flags & LLKHF_UP);
     const auto& keys = self->physical_keys_;
     if (key.vkCode == VK_F12 && !(key.flags & LLKHF_UP) &&
