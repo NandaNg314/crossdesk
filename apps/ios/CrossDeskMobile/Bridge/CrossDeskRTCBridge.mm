@@ -173,39 +173,105 @@ std::mutex &FallbackCredentialMutex() {
 }
 
 bool IsKeychainUnavailable(OSStatus status) {
+  // 无 SEP 或缺少标准 10 位 TeamID 前缀的环境中，SecItem* 可能返回 -50 (errSecParam)、
+  // -34018、-25291、-25308、-2070 等，均允许降级到 App 私有沙盒文件。
   return status != errSecSuccess && status != errSecItemNotFound &&
-         status != errSecDuplicateItem && status != errSecParam &&
-         status != errSecDecode;
+         status != errSecDuplicateItem && status != errSecDecode;
 }
 
-NSString *FallbackCredentialDirectory() {
-  NSString *base = NSSearchPathForDirectoriesInDomains(
-      NSApplicationSupportDirectory, NSUserDomainMask, YES).firstObject;
-  if (base.length == 0) {
-    base = NSSearchPathForDirectoriesInDomains(
-        NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
-  }
-  if (base.length == 0) return nil;
-  NSString *dir = [[base stringByAppendingPathComponent:@"CrossDeskMobile"]
-      stringByAppendingPathComponent:@".cred_fallback"];
+struct FallbackDirectorySelection {
+  NSString *dir = nil;
+  const char *root_tag = "none";
+};
+
+FallbackDirectorySelection FallbackCredentialDirectory() {
+  static NSString *cached_dir = nil;
+  static const char *cached_tag = "none";
   NSFileManager *fm = [NSFileManager defaultManager];
-  NSError *error = nil;
-  if (![fm fileExistsAtPath:dir]) {
-    if (![fm createDirectoryAtPath:dir
-        withIntermediateDirectories:YES
-                       attributes:@{NSFilePosixPermissions: @0700}
-                            error:&error]) {
-      return nil;
+  if (cached_dir.length > 0) {
+    BOOL is_dir = NO;
+    if ([fm fileExistsAtPath:cached_dir isDirectory:&is_dir] && is_dir) {
+      return {cached_dir, cached_tag};
     }
+    cached_dir = nil;
+    cached_tag = "none";
   }
-  NSURL *dirURL = [NSURL fileURLWithPath:dir isDirectory:YES];
-  [dirURL setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:nil];
-  return dir;
+
+  struct Candidate {
+    NSSearchPathDirectory search_dir;
+    NSString *subpath;
+    const char *tag;
+  };
+  const Candidate candidates[] = {
+      {NSApplicationSupportDirectory, @"CrossDeskMobile/.cred_fallback", "AS"},
+      {NSDocumentDirectory, @".cred_fallback", "Docs"},
+      {NSCachesDirectory, @"CrossDeskMobile/.cred_fallback", "Caches"},
+  };
+
+  for (const auto &candidate : candidates) {
+    NSString *base = NSSearchPathForDirectoriesInDomains(
+        candidate.search_dir, NSUserDomainMask, YES).firstObject;
+    if (base.length == 0) {
+      NSLog(@"CrossDesk fallback dir[%s] unavailable (empty base)", candidate.tag);
+      continue;
+    }
+    NSString *dir = [base stringByAppendingPathComponent:candidate.subpath];
+    BOOL is_dir = NO;
+    if (![fm fileExistsAtPath:dir isDirectory:&is_dir]) {
+      NSError *error = nil;
+      // 先不传 posixPermissions 创建多级目录，避免移植环境权限属性导致整批失败。
+      if (![fm createDirectoryAtPath:dir
+          withIntermediateDirectories:YES
+                         attributes:nil
+                              error:&error]) {
+        NSLog(@"CrossDesk fallback dir[%s] create failed domain=%@ code=%ld",
+              candidate.tag, error.domain, (long)error.code);
+        continue;
+      }
+      is_dir = YES;
+    }
+    if (!is_dir) {
+      NSLog(@"CrossDesk fallback dir[%s] path is not a directory", candidate.tag);
+      continue;
+    }
+    // 权限设置与排除备份尽力而为，失败不影响使用。
+    [fm setAttributes:@{NSFilePosixPermissions: @0700} ofItemAtPath:dir error:nil];
+    NSURL *dirURL = [NSURL fileURLWithPath:dir isDirectory:YES];
+    [dirURL setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:nil];
+
+    // 真实可写校验：写入探针文件、读回校验长度后删除。
+    NSString *probe_path = [dir stringByAppendingPathComponent:@".write_probe"];
+    NSData *probe_data = [@"ok" dataUsingEncoding:NSUTF8StringEncoding];
+    NSError *write_error = nil;
+    if (![probe_data writeToFile:probe_path
+                         options:NSDataWritingAtomic
+                           error:&write_error]) {
+      NSLog(@"CrossDesk fallback dir[%s] probe write failed domain=%@ code=%ld",
+            candidate.tag, write_error.domain, (long)write_error.code);
+      continue;
+    }
+    NSData *read_back = [NSData dataWithContentsOfFile:probe_path];
+    [fm removeItemAtPath:probe_path error:nil];
+    if (!read_back || read_back.length != probe_data.length) {
+      NSLog(@"CrossDesk fallback dir[%s] probe read failed", candidate.tag);
+      continue;
+    }
+
+    cached_dir = [dir copy];
+    cached_tag = candidate.tag;
+    NSLog(@"CrossDesk fallback dir selected root=%s", cached_tag);
+    return {cached_dir, cached_tag};
+  }
+  return {nil, "none"};
 }
 
-NSString *FallbackCredentialPath(NSString *service, NSString *account) {
-  NSString *dir = FallbackCredentialDirectory();
-  if (dir.length == 0 || service.length == 0 || account.length == 0) return nil;
+NSString *FallbackCredentialPath(NSString *service, NSString *account,
+                                 const char **out_root_tag = nullptr) {
+  FallbackDirectorySelection selection = FallbackCredentialDirectory();
+  if (out_root_tag) *out_root_tag = selection.root_tag;
+  if (selection.dir.length == 0 || service.length == 0 || account.length == 0) {
+    return nil;
+  }
   NSString *composite = [NSString stringWithFormat:@"%@\0%@", service, account];
   NSData *input = [composite dataUsingEncoding:NSUTF8StringEncoding];
   unsigned char digest[CC_SHA256_DIGEST_LENGTH];
@@ -215,16 +281,25 @@ NSString *FallbackCredentialPath(NSString *service, NSString *account) {
     [hex appendFormat:@"%02x", digest[i]];
   }
   [hex appendString:@".bin"];
-  return [dir stringByAppendingPathComponent:hex];
+  return [selection.dir stringByAppendingPathComponent:hex];
 }
 
-bool FallbackCredentialWrite(NSString *service, NSString *account, NSData *data) {
+bool FallbackCredentialWrite(NSString *service, NSString *account, NSData *data,
+                             const char **out_root_tag = nullptr) {
   if (!data || data.length == 0) return false;
   std::lock_guard<std::mutex> lock(FallbackCredentialMutex());
-  NSString *path = FallbackCredentialPath(service, account);
+  const char *root_tag = "none";
+  NSString *path = FallbackCredentialPath(service, account, &root_tag);
+  if (out_root_tag) *out_root_tag = root_tag;
   if (path.length == 0) return false;
   // 不启用硬件文件保护选项，确保无 SEP 环境写入成功。
-  if (![data writeToFile:path options:NSDataWritingAtomic error:nil]) return false;
+  NSError *error = nil;
+  if (![data writeToFile:path options:NSDataWritingAtomic error:&error]) {
+    NSLog(@"CrossDesk fallback write failed root=%s domain=%@ code=%ld",
+          root_tag, error.domain, (long)error.code);
+    return false;
+  }
+  // 尽力收紧权限与排除备份，失败不影响返回 true。
   [[NSFileManager defaultManager] setAttributes:@{NSFilePosixPermissions: @0600}
                                    ofItemAtPath:path
                                           error:nil];
@@ -233,9 +308,12 @@ bool FallbackCredentialWrite(NSString *service, NSString *account, NSData *data)
   return true;
 }
 
-NSData *FallbackCredentialRead(NSString *service, NSString *account) {
+NSData *FallbackCredentialRead(NSString *service, NSString *account,
+                               const char **out_root_tag = nullptr) {
   std::lock_guard<std::mutex> lock(FallbackCredentialMutex());
-  NSString *path = FallbackCredentialPath(service, account);
+  const char *root_tag = "none";
+  NSString *path = FallbackCredentialPath(service, account, &root_tag);
+  if (out_root_tag) *out_root_tag = root_tag;
   if (path.length == 0) return nil;
   return [NSData dataWithContentsOfFile:path];
 }
@@ -293,11 +371,18 @@ OSStatus SaveIdentityCredential(NSString *account, NSString *value) {
     [[NSUserDefaults standardUserDefaults] removeObjectForKey:account];
     return errSecSuccess;
   }
-  if (IsKeychainUnavailable(status) &&
-      FallbackCredentialWrite(kIdentityService, account, data)) {
-    [[NSUserDefaults standardUserDefaults] removeObjectForKey:account];
-    return errSecSuccess;
+  if (IsKeychainUnavailable(status)) {
+    const char *root_tag = "none";
+    bool ok = FallbackCredentialWrite(kIdentityService, account, data, &root_tag);
+    NSLog(@"CrossDesk SaveIdentityCredential keychain status=%d fallback root=%s ok=%d",
+          (int)status, root_tag, ok ? 1 : 0);
+    if (ok) {
+      [[NSUserDefaults standardUserDefaults] removeObjectForKey:account];
+      return errSecSuccess;
+    }
+    return status;
   }
+  NSLog(@"CrossDesk SaveIdentityCredential failed status=%d", (int)status);
   return status;
 }
 
@@ -313,15 +398,26 @@ OSStatus LoadIdentityCredential(NSString *account, NSString **value) {
   if (status == errSecSuccess) {
     NSString *stored = [object isKindOfClass:NSData.class]
         ? [[NSString alloc] initWithData:object encoding:NSUTF8StringEncoding] : nil;
-    if (!IsReusableIdentityValue(stored)) return errSecDecode;
+    if (!IsReusableIdentityValue(stored)) {
+      NSLog(@"CrossDesk LoadIdentityCredential decode failed");
+      return errSecDecode;
+    }
     *value = stored;
     // A Keychain value wins over a stale copy left by an interrupted migration.
     [defaults removeObjectForKey:account];
     return errSecSuccess;
   }
-  if (status != errSecItemNotFound && !IsKeychainUnavailable(status)) return status;
+  if (status != errSecItemNotFound && !IsKeychainUnavailable(status)) {
+    NSLog(@"CrossDesk LoadIdentityCredential failed status=%d", (int)status);
+    return status;
+  }
 
-  NSData *fallback = FallbackCredentialRead(kIdentityService, account);
+  const char *root_tag = "none";
+  NSData *fallback = FallbackCredentialRead(kIdentityService, account, &root_tag);
+  if (IsKeychainUnavailable(status)) {
+    NSLog(@"CrossDesk LoadIdentityCredential keychain status=%d fallback root=%s hit=%d",
+          (int)status, root_tag, fallback.length > 0 ? 1 : 0);
+  }
   if (fallback.length > 0) {
     NSString *stored = [[NSString alloc] initWithData:fallback encoding:NSUTF8StringEncoding];
     if (IsReusableIdentityValue(stored)) {
@@ -369,7 +465,8 @@ OSStatus RemoveIdentityCredential(NSString *account) {
   return status;
 }
 
-std::unique_ptr<DeviceTrustIdentity> LoadDeviceTrustIdentity() {
+std::unique_ptr<DeviceTrustIdentity> LoadDeviceTrustIdentity(OSStatus *out_status = nullptr) {
+  if (out_status) *out_status = errSecSuccess;
   // Pairing export and all bridges share one installation-wide Keychain item.
   static std::mutex mutex;
   std::lock_guard<std::mutex> lock(mutex);
@@ -393,7 +490,8 @@ std::unique_ptr<DeviceTrustIdentity> LoadDeviceTrustIdentity() {
       NSData *data = object;
       seed.assign(static_cast<const char *>(data.bytes), data.length);
     } else if (status == errSecItemNotFound) {
-      NSData *fallback = FallbackCredentialRead(kDeviceTrustService, kDeviceTrustAccount);
+      const char *root_tag = "none";
+      NSData *fallback = FallbackCredentialRead(kDeviceTrustService, kDeviceTrustAccount, &root_tag);
       if (fallback.length > 0) {
         seed.assign(static_cast<const char *>(fallback.bytes), fallback.length);
         from_fallback = true;
@@ -406,29 +504,46 @@ std::unique_ptr<DeviceTrustIdentity> LoadDeviceTrustIdentity() {
         status = SecItemAdd((__bridge CFDictionaryRef)item, nullptr);
         if (status == errSecDuplicateItem) continue;
         if (status != errSecSuccess) {
-          if (!IsKeychainUnavailable(status) ||
-              !FallbackCredentialWrite(kDeviceTrustService, kDeviceTrustAccount, seedData)) {
+          const char *write_tag = "none";
+          bool wrote = IsKeychainUnavailable(status) &&
+                       FallbackCredentialWrite(kDeviceTrustService, kDeviceTrustAccount, seedData, &write_tag);
+          NSLog(@"CrossDesk LoadDeviceTrustIdentity add status=%d fallback root=%s ok=%d",
+                (int)status, write_tag, wrote ? 1 : 0);
+          if (!wrote) {
+            if (out_status) *out_status = status;
             throw std::runtime_error("Device signing identity save failed");
           }
           from_fallback = true;
         }
       } else {
+        NSLog(@"CrossDesk LoadDeviceTrustIdentity missing after initialization");
+        if (out_status) *out_status = errSecItemNotFound;
         throw std::runtime_error("Device signing identity unavailable");
       }
     } else if (IsKeychainUnavailable(status)) {
-      NSData *fallback = FallbackCredentialRead(kDeviceTrustService, kDeviceTrustAccount);
+      const char *root_tag = "none";
+      NSData *fallback = FallbackCredentialRead(kDeviceTrustService, kDeviceTrustAccount, &root_tag);
       if (fallback.length > 0) {
+        NSLog(@"CrossDesk LoadDeviceTrustIdentity query status=%d fallback root=%s hit=1",
+              (int)status, root_tag);
         seed.assign(static_cast<const char *>(fallback.bytes), fallback.length);
         from_fallback = true;
       } else {
         seed = DeviceTrustIdentity::GeneratePrivateKey();
         NSData *seedData = [NSData dataWithBytes:seed.data() length:seed.size()];
-        if (!FallbackCredentialWrite(kDeviceTrustService, kDeviceTrustAccount, seedData)) {
+        const char *write_tag = "none";
+        bool wrote = FallbackCredentialWrite(kDeviceTrustService, kDeviceTrustAccount, seedData, &write_tag);
+        NSLog(@"CrossDesk LoadDeviceTrustIdentity query status=%d fallback root=%s generated=%d",
+              (int)status, write_tag, wrote ? 1 : 0);
+        if (!wrote) {
+          if (out_status) *out_status = status;
           throw std::runtime_error("Device signing identity save failed");
         }
         from_fallback = true;
       }
     } else {
+      NSLog(@"CrossDesk LoadDeviceTrustIdentity unexpected status=%d", (int)status);
+      if (out_status) *out_status = status;
       throw std::runtime_error("Device signing identity unavailable");
     }
     try {
@@ -440,16 +555,29 @@ std::unique_ptr<DeviceTrustIdentity> LoadDeviceTrustIdentity() {
         FallbackCredentialDelete(kDeviceTrustService, kDeviceTrustAccount);
         seed = DeviceTrustIdentity::GeneratePrivateKey();
         NSData *seedData = [NSData dataWithBytes:seed.data() length:seed.size()];
-        if (!FallbackCredentialWrite(kDeviceTrustService, kDeviceTrustAccount, seedData)) {
+        const char *write_tag = "none";
+        bool wrote = FallbackCredentialWrite(kDeviceTrustService, kDeviceTrustAccount, seedData, &write_tag);
+        NSLog(@"CrossDesk LoadDeviceTrustIdentity regenerate corrupted fallback root=%s ok=%d",
+              write_tag, wrote ? 1 : 0);
+        if (!wrote) {
+          if (out_status) *out_status = errSecDecode;
           throw std::runtime_error("Device signing identity save failed");
         }
-        auto identity = std::make_unique<DeviceTrustIdentity>(seed);
-        [NSUserDefaults.standardUserDefaults setBool:YES forKey:@"CrossDeskDeviceTrustInitialized.v1"];
-        return identity;
+        try {
+          auto identity = std::make_unique<DeviceTrustIdentity>(seed);
+          [NSUserDefaults.standardUserDefaults setBool:YES forKey:@"CrossDeskDeviceTrustInitialized.v1"];
+          return identity;
+        } catch (const std::exception&) {
+          if (out_status) *out_status = errSecDecode;
+          throw;
+        }
       }
+      NSLog(@"CrossDesk LoadDeviceTrustIdentity decode failed from_fallback=%d", from_fallback ? 1 : 0);
+      if (out_status) *out_status = errSecDecode;
       throw;
     }
   }
+  if (out_status) *out_status = errSecDecode;
   throw std::runtime_error("Device signing identity unavailable");
 }
 
@@ -932,10 +1060,13 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
     self->_state->identity_with_password.clear();
     self->_state->identity_base.clear();
 
+    OSStatus trust_status = errSecSuccess;
     try {
-      self->_state->trust = LoadDeviceTrustIdentity();
+      self->_state->trust = LoadDeviceTrustIdentity(&trust_status);
     } catch (const std::exception&) {
-      [self reportIdentityStorageStatus:errSecDecode];
+      const OSStatus report_status = trust_status != errSecSuccess ? trust_status : errSecDecode;
+      NSLog(@"CrossDesk configureSignaling LoadDeviceTrustIdentity failed status=%d", (int)report_status);
+      [self reportIdentityStorageStatus:report_status];
       [self handleSignalState:CrossDeskSignalStateCredentialUnavailable
                         role:PeerRole::Identity generation:self->_identityGeneration.load()];
       return;
@@ -1704,6 +1835,9 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
     id<CrossDeskRTCBridgeDelegate> delegate = self.delegate;
     if ([delegate respondsToSelector:@selector(rtcBridge:didChangeIdentityStorageError:)]) {
       [delegate rtcBridge:self didChangeIdentityStorageError:has_error];
+    }
+    if ([delegate respondsToSelector:@selector(rtcBridge:didChangeIdentityStorageStatus:)]) {
+      [delegate rtcBridge:self didChangeIdentityStorageStatus:status];
     }
   });
 }

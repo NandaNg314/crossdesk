@@ -81,6 +81,8 @@ typedef struct {
 - (void)rtcBridge:(CrossDeskRTCBridge *)bridge
     didChangeIdentityStorageError:(BOOL)hasError;
 - (void)rtcBridge:(CrossDeskRTCBridge *)bridge
+    didChangeIdentityStorageStatus:(OSStatus)status;
+- (void)rtcBridge:(CrossDeskRTCBridge *)bridge
     joinDelivery:(NSString *)status remoteID:(NSString *)remoteID;
 - (void)rtcBridge:(CrossDeskRTCBridge *)bridge
     didChangeConnectionState:(CrossDeskConnectionState)state

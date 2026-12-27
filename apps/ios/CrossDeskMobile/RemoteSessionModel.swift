@@ -302,6 +302,8 @@ private enum RecentConnectionStore {
 private enum ConnectionCredentialStore {
     private static let service = "cn.crossdesk.mobile.saved-password"
     private static let fallbackLock = NSLock()
+    private static var cachedFallbackDir: URL?
+    private static var cachedFallbackTag: String = "none"
 
     static func password(for account: String) throws -> String? {
         var attributes = query(for: account)
@@ -313,9 +315,18 @@ private enum ConnectionCredentialStore {
            let value = String(data: data, encoding: .utf8) {
             return value
         }
-        // Keychain 不可用（如无 SEP 或缺少 entitlement）或未命中时回退私有沙盒文件。
-        if let data = readFallback(for: account),
-           let value = String(data: data, encoding: .utf8) {
+        // Keychain 不可用（如无 SEP 或缺少标准 TeamID 前缀）或未命中时回退私有沙盒文件。
+        if status != errSecItemNotFound {
+            let (data, tag) = readFallback(for: account)
+            NSLog("CrossDesk saved-password read keychain status=%d fallback root=%@ hit=%d",
+                  Int(status), tag, data != nil ? 1 : 0)
+            if let data, let value = String(data: data, encoding: .utf8) {
+                return value
+            }
+            return nil
+        }
+        let (data, _) = readFallback(for: account)
+        if let data, let value = String(data: data, encoding: .utf8) {
             return value
         }
         return nil
@@ -342,7 +353,10 @@ private enum ConnectionCredentialStore {
             _ = deleteFallback(for: account)
             return true
         }
-        return writeFallback(data, for: account)
+        let (ok, tag) = writeFallback(data, for: account)
+        NSLog("CrossDesk saved-password save keychain status=%d fallback root=%@ ok=%d",
+              Int(status), tag, ok ? 1 : 0)
+        return ok
     }
 
     @discardableResult
@@ -351,60 +365,121 @@ private enum ConnectionCredentialStore {
         return deleteFallback(for: account)
     }
 
-    private static func fallbackURL(for account: String) -> URL? {
+    private static func resolveFallbackDirectory() -> (url: URL?, tag: String) {
         let fm = FileManager.default
-        guard let base = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-                ?? fm.urls(for: .documentDirectory, in: .userDomainMask).first else {
-            return nil
-        }
-        let dir = base.appendingPathComponent("CrossDeskMobile", isDirectory: true)
-            .appendingPathComponent(".cred_fallback", isDirectory: true)
-        if !fm.fileExists(atPath: dir.path) {
-            do {
-                try fm.createDirectory(at: dir, withIntermediateDirectories: true,
-                                       attributes: [.posixPermissions: 0o700])
-            } catch {
-                return nil
+        if let dir = cachedFallbackDir {
+            var isDir: ObjCBool = false
+            if fm.fileExists(atPath: dir.path, isDirectory: &isDir), isDir.boolValue {
+                return (dir, cachedFallbackTag)
             }
+            cachedFallbackDir = nil
+            cachedFallbackTag = "none"
         }
-        var dirURL = dir
-        var values = URLResourceValues()
-        values.isExcludedFromBackup = true
-        try? dirURL.setResourceValues(values)
-        let digest = SHA256.hash(data: Data("\(service)\0\(account)".utf8))
-        let hex = digest.map { String(format: "%02x", $0) }.joined()
-        return dir.appendingPathComponent("\(hex).bin", isDirectory: false)
+
+        let candidates: [(FileManager.SearchPathDirectory, String, String)] = [
+            (.applicationSupportDirectory, "CrossDeskMobile/.cred_fallback", "AS"),
+            (.documentDirectory, ".cred_fallback", "Docs"),
+            (.cachesDirectory, "CrossDeskMobile/.cred_fallback", "Caches"),
+        ]
+
+        for (searchDir, subpath, tag) in candidates {
+            guard let base = fm.urls(for: searchDir, in: .userDomainMask).first else {
+                NSLog("CrossDesk saved-password fallback dir[%@] unavailable (empty base)", tag)
+                continue
+            }
+            let dir = base.appendingPathComponent(subpath, isDirectory: true)
+            var isDir: ObjCBool = false
+            if !fm.fileExists(atPath: dir.path, isDirectory: &isDir) {
+                do {
+                    // 先不传 posixPermissions 创建多级目录，避免移植环境权限属性导致创建失败。
+                    try fm.createDirectory(at: dir, withIntermediateDirectories: true, attributes: nil)
+                    isDir = true
+                } catch {
+                    let nsError = error as NSError
+                    NSLog("CrossDesk saved-password fallback dir[%@] create failed domain=%@ code=%ld",
+                          tag, nsError.domain, nsError.code)
+                    continue
+                }
+            }
+            guard isDir.boolValue else {
+                NSLog("CrossDesk saved-password fallback dir[%@] path is not a directory", tag)
+                continue
+            }
+            try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path)
+            var dirURL = dir
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            try? dirURL.setResourceValues(values)
+
+            let probeURL = dir.appendingPathComponent(".write_probe", isDirectory: false)
+            let probeData = Data("ok".utf8)
+            do {
+                try probeData.write(to: probeURL, options: .atomic)
+                let readBack = try Data(contentsOf: probeURL)
+                try? fm.removeItem(at: probeURL)
+                guard readBack.count == probeData.count else {
+                    NSLog("CrossDesk saved-password fallback dir[%@] probe read mismatch", tag)
+                    continue
+                }
+            } catch {
+                let nsError = error as NSError
+                NSLog("CrossDesk saved-password fallback dir[%@] probe failed domain=%@ code=%ld",
+                      tag, nsError.domain, nsError.code)
+                continue
+            }
+
+            cachedFallbackDir = dir
+            cachedFallbackTag = tag
+            NSLog("CrossDesk saved-password fallback dir selected root=%@", tag)
+            return (dir, tag)
+        }
+        return (nil, "none")
     }
 
-    private static func writeFallback(_ data: Data, for account: String) -> Bool {
+    private static func fallbackURL(for account: String) -> (url: URL?, tag: String) {
+        let resolved = resolveFallbackDirectory()
+        guard let dir = resolved.url else { return (nil, resolved.tag) }
+        let digest = SHA256.hash(data: Data("\(service)\0\(account)".utf8))
+        let hex = digest.map { String(format: "%02x", $0) }.joined()
+        return (dir.appendingPathComponent("\(hex).bin", isDirectory: false), resolved.tag)
+    }
+
+    private static func writeFallback(_ data: Data, for account: String) -> (Bool, String) {
         fallbackLock.lock()
         defer { fallbackLock.unlock() }
-        guard let url = fallbackURL(for: account) else { return false }
+        let (url, tag) = fallbackURL(for: account)
+        guard let url else { return (false, tag) }
         do {
             // 不使用硬件文件保护，避免无 SEP 设备写入失败。
             try data.write(to: url, options: .atomic)
+            // 权限与排除备份尽力而为，失败不影响返回 true。
             try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
             var fileURL = url
             var values = URLResourceValues()
             values.isExcludedFromBackup = true
             try? fileURL.setResourceValues(values)
-            return true
+            return (true, tag)
         } catch {
-            return false
+            let nsError = error as NSError
+            NSLog("CrossDesk saved-password fallback write failed root=%@ domain=%@ code=%ld",
+                  tag, nsError.domain, nsError.code)
+            return (false, tag)
         }
     }
 
-    private static func readFallback(for account: String) -> Data? {
+    private static func readFallback(for account: String) -> (Data?, String) {
         fallbackLock.lock()
         defer { fallbackLock.unlock() }
-        guard let url = fallbackURL(for: account) else { return nil }
-        return try? Data(contentsOf: url)
+        let (url, tag) = fallbackURL(for: account)
+        guard let url else { return (nil, tag) }
+        return (try? Data(contentsOf: url), tag)
     }
 
     private static func deleteFallback(for account: String) -> Bool {
         fallbackLock.lock()
         defer { fallbackLock.unlock() }
-        guard let url = fallbackURL(for: account) else { return false }
+        let (url, _) = fallbackURL(for: account)
+        guard let url else { return false }
         let fm = FileManager.default
         guard fm.fileExists(atPath: url.path) else { return true }
         return (try? fm.removeItem(at: url)) != nil
@@ -642,6 +717,8 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     @Published private(set) var connectionStatus = NSLocalizedString("未连接", comment: "")
     @Published private(set) var localIdentity = ""
     @Published private(set) var identityStorageWarning: String?
+    private var lastIdentityStorageStatus: OSStatus = errSecSuccess
+    private var lastSignalStateRaw: Int = -1
     @Published private(set) var isConnecting = false
     @Published private(set) var isConnected = false {
         didSet {
@@ -2289,14 +2366,35 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     }
 
     func rtcBridge(_ bridge: CrossDeskRTCBridge, didChangeIdentityStorageError hasError: Bool) {
-        identityStorageWarning = hasError
-            ? NSLocalizedString("本机登录凭据暂时无法安全存取。请解锁设备后，在设置中点击“应用”重试。", comment: "")
-            : nil
+        if !hasError {
+            lastIdentityStorageStatus = errSecSuccess
+            identityStorageWarning = nil
+        } else {
+            let base = NSLocalizedString("本机登录凭据暂时无法安全存取。请解锁设备后，在设置中点击“应用”重试。", comment: "")
+            identityStorageWarning = lastIdentityStorageStatus != errSecSuccess
+                ? "\(base) (\(lastIdentityStorageStatus))"
+                : base
+        }
+    }
+
+    func rtcBridge(_ bridge: CrossDeskRTCBridge, didChangeIdentityStorageStatus status: OSStatus) {
+        lastIdentityStorageStatus = status
+        if status != errSecSuccess {
+            let warningBase = NSLocalizedString("本机登录凭据暂时无法安全存取。请解锁设备后，在设置中点击“应用”重试。", comment: "")
+            identityStorageWarning = "\(warningBase) (\(status))"
+            if lastSignalStateRaw == 7 {
+                let signalBase = NSLocalizedString("无法访问本机登录凭据，请解锁后重试", comment: "")
+                signalStatus = "\(signalBase) (\(status))"
+            }
+        } else {
+            identityStorageWarning = nil
+        }
     }
 
     func rtcBridge(_ bridge: CrossDeskRTCBridge,
                    didChange state: CrossDeskSignalState) {
         guard hasNetworkConsent else { return }
+        lastSignalStateRaw = state.rawValue
         signalConnected = state.rawValue == 1
         announcements.setConnected(signalConnected)
         invalidatePresence()
@@ -2308,7 +2406,10 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         case 4: signalStatus = NSLocalizedString("信令服务重连中", comment: ""); signalHasError = false
         case 5: signalStatus = NSLocalizedString("信令服务器已关闭连接", comment: ""); signalHasError = true
         case 6: signalStatus = NSLocalizedString("TLS 证书校验失败", comment: ""); signalHasError = true
-        case 7: signalStatus = NSLocalizedString("无法访问本机登录凭据，请解锁后重试", comment: ""); signalHasError = true
+        case 7:
+            let base = NSLocalizedString("无法访问本机登录凭据，请解锁后重试", comment: "")
+            signalStatus = lastIdentityStorageStatus != errSecSuccess ? "\(base) (\(lastIdentityStorageStatus))" : base
+            signalHasError = true
         case CrossDeskSignalState.serverRestarting.rawValue: signalStatus = NSLocalizedString("服务器升级中", comment: ""); signalHasError = false
         default: signalStatus = NSLocalizedString("未知信令状态", comment: ""); signalHasError = true
         }
