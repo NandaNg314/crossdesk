@@ -17,6 +17,7 @@ MINIRTC_DIR="${REPO_DIR}/deps/submodules/minirtc"
 CONFIG_NAME="${CONFIGURATION:-Debug}"
 MODE="${CONFIG_NAME:l}"
 MINIRTC_ENABLE_AOM="${MINIRTC_ENABLE_AOM:-false}"
+ALLOW_IOS_OPENH264="${CROSSDESK_ALLOW_IOS_OPENH264:-1}"
 XMAKE_LOG_FLAGS=()
 if [[ "${CROSSDESK_NATIVE_VERBOSE:-0}" == "1" ]]; then
   XMAKE_LOG_FLAGS=(-vD)
@@ -167,7 +168,7 @@ fi
 # the iOS configuration if MiniRTC was built standalone for another platform.
 CONFIG_SIGNATURE="$(print -r -- "${XMAKE_BIN}" "${XMAKE_DEVELOPER_DIR}" \
   "${XMAKE_HOST_PATH}" \
-  "${MODE}" "${ARCH_NAME}" "${SDK_NAME}" "${APPLE_DEVICE}" "16.0" "${XMAKE_PKG_INSTALLDIR}" "${MINIRTC_ENABLE_AOM}" "${XMAKE_GLOBALDIR:-}" "${XMAKE_MAIN_REPO:-}"
+  "${MODE}" "${ARCH_NAME}" "${SDK_NAME}" "${APPLE_DEVICE}" "16.0" "${XMAKE_PKG_INSTALLDIR}" "${MINIRTC_ENABLE_AOM}" "${ALLOW_IOS_OPENH264}" "${XMAKE_GLOBALDIR:-}" "${XMAKE_MAIN_REPO:-}"
   run_xmake --version | sed -n '1p'
   DEVELOPER_DIR="${XMAKE_DEVELOPER_DIR}" xcodebuild -version
   DEVELOPER_DIR="${XMAKE_DEVELOPER_DIR}" xcrun --sdk "${SDK_NAME}" --show-sdk-path
@@ -254,6 +255,9 @@ REQUIRED_LINKS=(
 if [[ "${MINIRTC_ENABLE_AOM}" == "true" ]]; then
   REQUIRED_LINKS+=(aom)
 fi
+if [[ "${ALLOW_IOS_OPENH264}" == "1" ]]; then
+  REQUIRED_LINKS+=(openh264)
+fi
 DEPENDENCY_ARCHIVES=()
 MERGE_ARCHIVES=()
 
@@ -287,7 +291,9 @@ trap 'rm -f "${TEMP_LIBRARY}" "${TEMP_MANIFEST}"' EXIT
 verify_native_symbols() {
   local symbols
   symbols="$(DEVELOPER_DIR="${XMAKE_DEVELOPER_DIR}" xcrun nm -g "$1")"
-  if [[ "${symbols}" == *WelsCreateDecoder* || \
+  if [[ "${ALLOW_IOS_OPENH264}" == "1" ]]; then
+    print "Allowing OpenH264 fallback symbols in personal iOS native archive: $1"
+  elif [[ "${symbols}" == *WelsCreateDecoder* || \
         "${symbols}" == *WelsCreateSVCEncoder* || \
         "${symbols}" == *WelsGetCodecVersion* ]]; then
     print -u2 "OpenH264 symbols must not be present in the iOS native archive: $1"

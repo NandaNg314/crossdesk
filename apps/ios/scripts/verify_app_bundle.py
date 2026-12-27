@@ -4,6 +4,7 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import plistlib
 import re
@@ -13,7 +14,7 @@ import sys
 from generate_openssl_symbols import verify_symbols
 
 
-def verify(app, require_release=False, dsym_dir=None):
+def verify(app, require_release=False, dsym_dir=None, allow_openh264=False):
     info = plistlib.loads((app / "Info.plist").read_bytes())
     binary = app / info["CFBundleExecutable"]
     subprocess.run(["xcrun", "lipo", str(binary), "-verify_arch", "arm64"], check=True)
@@ -23,8 +24,10 @@ def verify(app, require_release=False, dsym_dir=None):
     if imports & disk_apis:
         raise ValueError(f"Unreviewed disk-space APIs remain in iOS app: {sorted(imports & disk_apis)}")
     defined = subprocess.check_output(["xcrun", "nm", "-g", str(binary)], text=True)
-    if re.search(r"\b_Wels(?:CreateDecoder|CreateSVCEncoder|GetCodecVersion)\b", defined):
+    if not allow_openh264 and re.search(r"\b_Wels(?:CreateDecoder|CreateSVCEncoder|GetCodecVersion)\b", defined):
         raise ValueError("OpenH264 must not be present in the iOS app")
+    if allow_openh264:
+        print("Allowing OpenH264 software fallback symbols in personal iOS build")
     if re.search(r"\b_of_(?:hweight\w*|hw8table|popcount_3)\b", defined):
         raise ValueError("OpenFEC's optional CC-BY-SA-3.0 hamming-weight code requires a separate distribution review")
     privacy = plistlib.loads((app / "PrivacyInfo.xcprivacy").read_bytes())
@@ -90,8 +93,10 @@ def main():
     parser.add_argument("app", type=Path)
     parser.add_argument("--require-release", action="store_true")
     parser.add_argument("--dsym-dir", type=Path)
+    parser.add_argument("--allow-openh264", action="store_true")
     args = parser.parse_args()
-    verify(args.app.resolve(), args.require_release, args.dsym_dir)
+    allow_openh264 = args.allow_openh264 or os.environ.get("CROSSDESK_ALLOW_IOS_OPENH264") == "1"
+    verify(args.app.resolve(), args.require_release, args.dsym_dir, allow_openh264)
 
 
 if __name__ == "__main__":

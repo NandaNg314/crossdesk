@@ -2348,18 +2348,58 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
       NSDictionary *poolAttributes = @{
         (NSString *)kCVPixelBufferPoolMinimumBufferCountKey : @3,
       };
-      NSDictionary *pixelAttributes = @{
-        (NSString *)kCVPixelBufferWidthKey : @(frame->width),
-        (NSString *)kCVPixelBufferHeightKey : @(frame->height),
-        (NSString *)kCVPixelBufferPixelFormatTypeKey :
-            @(kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange),
-        (NSString *)kCVPixelBufferIOSurfacePropertiesKey : @{},
-        (NSString *)kCVPixelBufferMetalCompatibilityKey : @YES,
-      };
-      CVPixelBufferPoolCreate(kCFAllocatorDefault,
-                              (__bridge CFDictionaryRef)poolAttributes,
-                              (__bridge CFDictionaryRef)pixelAttributes,
-                              &_videoPool);
+      // 按级降级创建 CVPixelBufferPool，兼容不支持 Metal 键或 IOSurface 键的移植环境。
+      NSArray<NSDictionary *> *pixelAttributeTiers = @[
+        @{
+          (NSString *)kCVPixelBufferWidthKey : @(frame->width),
+          (NSString *)kCVPixelBufferHeightKey : @(frame->height),
+          (NSString *)kCVPixelBufferPixelFormatTypeKey :
+              @(kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange),
+          (NSString *)kCVPixelBufferIOSurfacePropertiesKey : @{},
+          (NSString *)kCVPixelBufferMetalCompatibilityKey : @YES,
+        },
+        @{
+          (NSString *)kCVPixelBufferWidthKey : @(frame->width),
+          (NSString *)kCVPixelBufferHeightKey : @(frame->height),
+          (NSString *)kCVPixelBufferPixelFormatTypeKey :
+              @(kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange),
+          (NSString *)kCVPixelBufferIOSurfacePropertiesKey : @{},
+        },
+        @{
+          (NSString *)kCVPixelBufferWidthKey : @(frame->width),
+          (NSString *)kCVPixelBufferHeightKey : @(frame->height),
+          (NSString *)kCVPixelBufferPixelFormatTypeKey :
+              @(kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange),
+        },
+      ];
+      NSArray<NSString *> *tierNames = @[
+        @"iosurface+metal",
+        @"iosurface",
+        @"minimal",
+      ];
+      CVReturn poolResult = kCVReturnError;
+      for (NSUInteger i = 0; i < pixelAttributeTiers.count; ++i) {
+        poolResult = CVPixelBufferPoolCreate(
+            kCFAllocatorDefault, (__bridge CFDictionaryRef)poolAttributes,
+            (__bridge CFDictionaryRef)pixelAttributeTiers[i], &_videoPool);
+        if (poolResult == kCVReturnSuccess && _videoPool) {
+          if (i > 0) {
+            NSLog(@"CrossDesk CVPixelBufferPool created via fallback tier [%@] (%ux%u)",
+                  tierNames[i], frame->width, frame->height);
+          }
+          break;
+        }
+        NSLog(@"CrossDesk CVPixelBufferPool tier [%@] failed status=%d (%ux%u)",
+              tierNames[i], poolResult, frame->width, frame->height);
+        if (_videoPool) {
+          CFRelease(_videoPool);
+          _videoPool = nullptr;
+        }
+      }
+      if (!_videoPool) {
+        NSLog(@"CrossDesk failed to create CVPixelBufferPool across all tiers, last status=%d",
+              poolResult);
+      }
     }
     if (_videoPool) {
       result = CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault,
