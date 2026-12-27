@@ -37,8 +37,9 @@ final class SessionFileList extends BaseAdapter {
         heading.addView(ui.text(L10n.tr("传输记录"), 14, true));
         count = ui.text("", 12, true);
         count.setTextColor(ui.secondary);
+        ui.tabular(count);
         count.setGravity(Gravity.CENTER);
-        count.setBackground(ui.background(ui.input, 10));
+        count.setBackground(ui.pillBackground(ui.input, ui.line, 10));
         count.setPadding(ui.dp(7), 0, ui.dp(7), 0);
         heading.addView(new View(ui.context), ui.size(7, 1));
         heading.addView(count, ui.size(-2, 20));
@@ -55,6 +56,7 @@ final class SessionFileList extends BaseAdapter {
         empty.addView(hint);
         menu.addView(empty, new LinearLayout.LayoutParams(-1, 0, 1));
         ListView list = new ListView(ui.context);
+        ui.hideScrollbars(list);
         list.setEmptyView(empty);
         list.setDivider(new InsetDrawable(new ColorDrawable(ui.line), ui.dp(52), 0, 0, 0));
         list.setDividerHeight(1);
@@ -108,16 +110,17 @@ final class SessionFileList extends BaseAdapter {
             text.addView(name);
             ui.gap(text, 4);
             status.setTextColor(ui.secondary);
+            ui.tabular(status);
             text.addView(status);
             progress.setProgressTintList(ColorStateList.valueOf(ui.blue));
-            progress.setProgressBackgroundTintList(ColorStateList.valueOf(ui.line));
+            progress.setProgressBackgroundTintList(ColorStateList.valueOf(ui.control));
             text.addView(progress, ui.size(-1, 8));
             root.addView(text, new LinearLayout.LayoutParams(0, -2, 1));
             action.setTextSize(13);
-            action.setMinHeight(ui.dp(36));
+            action.setMinHeight(ui.dp(44));
             action.setMinWidth(ui.dp(58));
             action.setMaxWidth(ui.dp(104));
-            action.setPadding(ui.dp(6), 0, ui.dp(6), 0);
+            action.setPadding(ui.dp(8), 0, ui.dp(8), 0);
             root.addView(action, ui.size(-2, -2));
         }
 

@@ -15,6 +15,7 @@ import static cn.crossdesk.mobile.L10n.tr;
 /** Edits an isolated draft. Cancel never changes an active hardware keyboard. */
 final class KeyboardMappingDialog {
     private final Activity context;
+    private final MobileUi ui;
     private final SharedPreferences prefs;
     private final String platformKey, deviceKey;
     private final boolean mac;
@@ -28,6 +29,7 @@ final class KeyboardMappingDialog {
     KeyboardMappingDialog(Activity context, SharedPreferences prefs, String platformKey,
                           String deviceKey, boolean mac, boolean swap, Runnable saved) {
         this.context = context;
+        this.ui = new MobileUi(context);
         this.prefs = prefs;
         this.platformKey = platformKey;
         this.deviceKey = deviceKey;
@@ -35,11 +37,10 @@ final class KeyboardMappingDialog {
         this.swap = swap;
         this.saved = saved;
         device = prefs.contains(deviceKey);
-        content = new LinearLayout(context);
-        content.setOrientation(LinearLayout.VERTICAL);
-        int inset = (int)(20 * context.getResources().getDisplayMetrics().density);
-        content.setPadding(inset, inset / 2, inset, 0);
+        content = ui.column();
+        content.setPadding(ui.dp(20), ui.dp(12), ui.dp(20), ui.dp(4));
         ScrollView scroll = new ScrollView(context);
+        ui.hideScrollbars(scroll);
         scroll.addView(content);
         dialog = new AlertDialog.Builder(context).setTitle(tr("按键映射")).setView(scroll)
                 .setPositiveButton(tr("保存"), null).setNegativeButton(tr("取消"), null)
@@ -95,7 +96,7 @@ final class KeyboardMappingDialog {
         if (op.equals("preset") && index == 3) return;
         JSONObject next = model(draft.optString("profile"), mac, swap, op, row, index);
         if (!next.has("selected")) {
-            Toast.makeText(context, tr("保存失败，请重试"), Toast.LENGTH_SHORT).show();
+            HudToast.show(context, tr("保存失败，请重试"));
         } else {
             draft = next;
             reset = false;
@@ -104,9 +105,7 @@ final class KeyboardMappingDialog {
     }
 
     private TextView text(String value) {
-        TextView label = new TextView(context);
-        label.setText(value);
-        return label;
+        return ui.text(value, 14, false);
     }
 
     private void picker(String label, String op, int row, int selected, String... values) {
@@ -116,9 +115,8 @@ final class KeyboardMappingDialog {
         adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         picker.setAdapter(adapter);
         picker.setSelection(selected);
-        LinearLayout line = new LinearLayout(context);
-        line.setGravity(android.view.Gravity.CENTER_VERTICAL);
-        line.setMinimumHeight((int)(48 * context.getResources().getDisplayMetrics().density));
+        LinearLayout line = ui.row();
+        line.setMinimumHeight(ui.dp(48));
         line.addView(text(label), new LinearLayout.LayoutParams(0, -2, 2));
         line.addView(picker, new LinearLayout.LayoutParams(0, -2, 3));
         content.addView(line);
@@ -149,6 +147,9 @@ final class KeyboardMappingDialog {
             if (current == 3) options[3] = tr("自定义");
             picker(sources.optString(row), "key", row, current, options);
         }
-        content.addView(text(device && !reset ? tr("仅此设备") : tr("部分快捷键可能只在本机生效，远端不会响应。")));
+        ui.gap(content, 8);
+        TextView note = ui.text(device && !reset ? tr("仅此设备") : tr("部分快捷键可能只在本机生效，远端不会响应。"), 12, false);
+        note.setTextColor(ui.secondary);
+        content.addView(note);
     }
 }
