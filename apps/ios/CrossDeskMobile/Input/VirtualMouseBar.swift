@@ -2,22 +2,22 @@ import SwiftUI
 import UIKit
 
 private enum MousePalette {
-    static let bodyTop = UIColor(red: 0x1B / 255.0, green: 0x1B / 255.0, blue: 0x20 / 255.0, alpha: 0.92)
-    static let bodyBottom = UIColor(red: 0x12 / 255.0, green: 0x12 / 255.0, blue: 0x15 / 255.0, alpha: 0.92)
-    static let badgeFill = UIColor(red: 0x12 / 255.0, green: 0x12 / 255.0, blue: 0x15 / 255.0, alpha: 0.88)
-    static let closeFill = UIColor(red: 0x12 / 255.0, green: 0x12 / 255.0, blue: 0x15 / 255.0, alpha: 0.92)
-    static let controlFill = UIColor(red: 0x1E / 255.0, green: 0x1E / 255.0, blue: 0x24 / 255.0, alpha: 0.92)
+    static let bodyTop = UIColor(red: 0x26 / 255.0, green: 0x26 / 255.0, blue: 0x2E / 255.0, alpha: 0.94)
+    static let bodyBottom = UIColor(red: 0x18 / 255.0, green: 0x18 / 255.0, blue: 0x1E / 255.0, alpha: 0.94)
+    static let badgeFill = UIColor(red: 0x1E / 255.0, green: 0x1E / 255.0, blue: 0x26 / 255.0, alpha: 0.92)
+    static let closeFill = UIColor(red: 0x1E / 255.0, green: 0x1E / 255.0, blue: 0x26 / 255.0, alpha: 0.94)
+    static let controlFill = UIColor(red: 0x2A / 255.0, green: 0x2A / 255.0, blue: 0x34 / 255.0, alpha: 0.95)
     static let accent = UIColor(red: 0x0A / 255.0, green: 0x84 / 255.0, blue: 0xFF / 255.0, alpha: 1.0)
-    static let pressHighlight = UIColor(red: 0x0A / 255.0, green: 0x84 / 255.0, blue: 0xFF / 255.0, alpha: 0.40)
-    static let palmHighlight = UIColor(red: 0x0A / 255.0, green: 0x84 / 255.0, blue: 0xFF / 255.0, alpha: 0.16)
-    static let wheelHighlight = UIColor(red: 0x0A / 255.0, green: 0x84 / 255.0, blue: 0xFF / 255.0, alpha: 0.22)
-    static let rimStroke = UIColor(white: 1.0, alpha: 0.21)
-    static let strongRim = UIColor(white: 1.0, alpha: 0.24)
-    static let seamStroke = UIColor(white: 1.0, alpha: 0.13)
-    static let controlStroke = UIColor(white: 1.0, alpha: 0.15)
-    static let iconPrimary = UIColor(red: 0xED / 255.0, green: 0xED / 255.0, blue: 0xEF / 255.0, alpha: 1.0)
-    static let iconMuted = UIColor(red: 0x98 / 255.0, green: 0x98 / 255.0, blue: 0xA0 / 255.0, alpha: 1.0)
-    static let glyphCutout = UIColor(red: 0x12 / 255.0, green: 0x12 / 255.0, blue: 0x15 / 255.0, alpha: 1.0)
+    static let pressHighlight = UIColor(red: 0x0A / 255.0, green: 0x84 / 255.0, blue: 0xFF / 255.0, alpha: 0.42)
+    static let palmHighlight = UIColor(red: 0x0A / 255.0, green: 0x84 / 255.0, blue: 0xFF / 255.0, alpha: 0.18)
+    static let wheelHighlight = UIColor(red: 0x0A / 255.0, green: 0x84 / 255.0, blue: 0xFF / 255.0, alpha: 0.24)
+    static let rimStroke = UIColor(white: 1.0, alpha: 0.36)
+    static let strongRim = UIColor(white: 1.0, alpha: 0.38)
+    static let seamStroke = UIColor(white: 1.0, alpha: 0.20)
+    static let controlStroke = UIColor(white: 1.0, alpha: 0.26)
+    static let iconPrimary = UIColor(red: 0xF5 / 255.0, green: 0xF5 / 255.0, blue: 0xF7 / 255.0, alpha: 1.0)
+    static let iconMuted = UIColor(red: 0xB8 / 255.0, green: 0xB8 / 255.0, blue: 0xC2 / 255.0, alpha: 1.0)
+    static let glyphCutout = UIColor(red: 0x18 / 255.0, green: 0x18 / 255.0, blue: 0x1E / 255.0, alpha: 1.0)
 }
 
 /// The arrow tip and the video pixel underneath it share one normalized target.
@@ -37,6 +37,7 @@ struct VirtualMouseLayout {
     init(video: CGRect, surface: CGRect, controls: CGSize, keyboard: CGRect?, target preferred: CGPoint?,
          fixedPicture: Bool = false, fixedPointer: Bool = false, followsPointer: Bool = false,
          manualCenter: CGPoint? = nil,
+         collapsedCenter: CGPoint? = nil,
          targetBounds: CGRect = RemoteMouseInput.desktopBounds,
          expanded: Bool = true,
          isCompact: Bool = false) {
@@ -53,16 +54,30 @@ struct VirtualMouseLayout {
             ? CGSize(width: body.width + closeGap + closeBadge, height: body.height)
             : CGSize(width: collapsedSide, height: collapsedSide)
         self.size = size
-        let maxX = max(0, controls.width - size.width - 8)
-        let maxY = max(0, controls.height - size.height - 8)
+        let margin: CGFloat = 6
+        let maxX = max(margin, controls.width - size.width - margin)
+        let maxY = max(margin, controls.height - size.height - margin)
         func avoidingKeyboard(x: CGFloat, y: CGFloat) -> CGFloat {
-            let headroom = fixedPointer || followsPointer ? VirtualMouseBar.pointerLift + VirtualMouseBar.pinnedHotspotInset : 0
+            let headroom = fixedPointer ? VirtualMouseBar.pointerLift + VirtualMouseBar.pinnedHotspotInset : 0
             let frame = CGRect(x: x, y: y - headroom, width: size.width, height: size.height + headroom)
             guard let keyboard, keyboard.intersects(frame) else { return y }
             let above = keyboard.minY - size.height - 6
             if followsPointer && keyboard.maxY + headroom + 6 > maxY { return min(above, maxY) }
             return above >= headroom || keyboard.maxY + headroom + 6 > maxY
                 ? min(max(above, min(headroom, maxY)), maxY) : keyboard.maxY + headroom + 6
+        }
+        if !expanded {
+            fixedHotspotOnSurface = nil
+            target = (preferred ?? CGPoint(x: 0.5, y: 0.5)).clamped(to: targetBounds)
+            let defaultX = max(margin, controls.width - size.width - 12) + size.width / 2
+            let defaultY = controls.height * 0.52
+            let desired = collapsedCenter ?? CGPoint(x: defaultX, y: defaultY)
+            let x = min(max(desired.x - size.width / 2, margin), maxX)
+            let y = avoidingKeyboard(x: x, y: min(max(desired.y - size.height / 2, margin), maxY))
+            center = CGPoint(x: x + size.width / 2, y: y + size.height / 2)
+            arrowOffset = .zero
+            pan = .zero
+            return
         }
         if fixedPointer {
             let fitted = RemoteVideoGeometry.aspectFitRect(containerSize: surface.size, videoSize: video.size)?
@@ -82,19 +97,19 @@ struct VirtualMouseLayout {
             return
         }
         fixedHotspotOnSurface = nil
-        let initial = CGPoint(x: maxX - 8, y: max(0, maxY - VirtualMouseBar.pointerLift) - 16)
-        target = (preferred ?? CGPoint(x: (initial.x - video.minX) / video.width,
-                                       y: (initial.y - video.minY) / video.height)).clamped(to: targetBounds)
+        target = (preferred ?? CGPoint(x: 0.5, y: 0.5)).clamped(to: targetBounds)
         let projected = CGPoint(x: video.minX + target.x * video.width, y: video.minY + target.y * video.height)
         if followsPointer {
-            let inset = VirtualMouseBar.pinnedHotspotInset
-            let lift = VirtualMouseBar.pointerLift
-            let x = min(max(projected.x - inset, 0), maxX)
-            let proposed = min(max(projected.y + lift, lift + inset), maxY)
-            let y = max(lift + 1, avoidingKeyboard(x: x, y: proposed))
-            center = CGPoint(x: x + size.width / 2, y: y + size.height / 2)
-            arrowOffset = CGSize(width: inset, height: -lift)
-            pan = CGSize(width: x + inset - projected.x, height: y - lift - projected.y)
+            // 1:1 对齐 Android UU 远程刚性耦合：机身紧贴光标左上肩（offsetX=+10/12, offsetY=-2），
+            // 光标可自由到达 0..1 边缘，机身停靠安全区内且不拉扯桌面画面。
+            let offsetX: CGFloat = isCompact ? 10 : 12
+            let offsetY: CGFloat = -2
+            let clampedX = min(max(projected.x + offsetX, margin), max(margin, controls.width - body.width - margin))
+            let rawY = min(max(projected.y + offsetY, margin), max(margin, controls.height - body.height - margin))
+            let clampedY = avoidingKeyboard(x: clampedX, y: rawY)
+            center = CGPoint(x: clampedX + size.width / 2, y: clampedY + size.height / 2)
+            arrowOffset = CGSize(width: projected.x - clampedX, height: projected.y - clampedY)
+            pan = .zero
             return
         }
         let tipX = min(max(projected.x, 0), max(0, controls.width - 1))
@@ -135,12 +150,12 @@ struct VirtualMouseBar: View {
         .frame(width: layout.size.width, height: layout.size.height)
         .reportPrivacyControlFrame()
         .overlay(alignment: .topLeading) {
-            if expanded && shape != 1, let bitmap {
+            if layout.fixedPointer && shape != 1, let bitmap {
                 bitmap
                     .offset(x: layout.arrowOffset.width - bitmap.hotspot.x,
                             y: layout.arrowOffset.height - bitmap.hotspot.y)
                     .allowsHitTesting(false)
-            } else if expanded && shape != 1 {
+            } else if layout.fixedPointer && shape != 1 {
                 let halfSide = RemoteCursorGlyph.side / 2
                 let offset = RemoteCursorGlyph.hotspotOffset(for: shape)
                 RemoteCursorGlyph(shape: shape)
@@ -225,12 +240,14 @@ private final class VirtualMouseBarView: UIView {
         isMultipleTouchEnabled = true
 
         // 1. 收起态圆形深色毛玻璃小徽章
+        collapsedBadge.isHidden = true
         collapsedBadge.onTap = { [weak self] in
             self?.onSetExpanded?(true)
         }
         addSubview(collapsedBadge)
 
         // 2. 展开态 UU 远程俯视拟物鼠标
+        expandedShell.isHidden = false
         expandedShell.backgroundColor = .clear
         expandedShell.clipsToBounds = false
         expandedShell.isMultipleTouchEnabled = true
@@ -303,6 +320,8 @@ private final class VirtualMouseBarView: UIView {
         if changed {
             setNeedsLayout()
         }
+        silhouette.setNeedsDisplay()
+        collapsedBadge.setNeedsDisplay()
     }
 
     override func layoutSubviews() {
@@ -338,6 +357,8 @@ private final class VirtualMouseBarView: UIView {
         let closeTop = max(3, (6 * scale).rounded())
         closeButton.frame = CGRect(x: bodySize.width + closeGap, y: closeTop, width: closeBadge, height: closeBadge)
         closeButton.layer.cornerRadius = closeBadge * 0.5
+        silhouette.setNeedsDisplay()
+        collapsedBadge.setNeedsDisplay()
     }
 
     @objc private func handleCollapse() {

@@ -107,6 +107,7 @@ struct MobileSessionPreferences: Codable {
 
     private static let orbPlacementKey = "crossdesk.mobile.status-orb-placement"
     private static let mouseBarCenterKey = "crossdesk.mobile.manual-mouse-bar-center"
+    private static let collapsedMouseCenterKey = "crossdesk.mobile.collapsed-mouse-center"
 
     var mouseControlMode = MouseControlMode.relative
     var virtualMouseVisible = true
@@ -124,6 +125,7 @@ struct MobileSessionPreferences: Codable {
     // Older profiles have no placement and use the default control positions.
     var statusOrbPlacement: OrbPlacement?
     var manualMouseBarCenter: CGPoint?
+    var collapsedMouseCenter: CGPoint?
     private var storedFixedMousePointer: Bool?
     private var storedMouseBarFollowsPointer: Bool?
     var fixedMousePointer: Bool {
@@ -134,7 +136,7 @@ struct MobileSessionPreferences: Codable {
         }
     }
     var mouseBarFollowsPointer: Bool {
-        get { !fixedMousePointer && storedMouseBarFollowsPointer == true }
+        get { !fixedMousePointer && (storedMouseBarFollowsPointer ?? true) }
         set {
             storedMouseBarFollowsPointer = newValue
             if newValue { storedFixedMousePointer = false }
@@ -205,6 +207,9 @@ struct MobileSessionPreferences: Codable {
         let mouseBarCenter = defaults.data(forKey: mouseBarCenterKey).flatMap {
             try? decoder.decode(CGPoint.self, from: $0)
         }
+        let collapsedMouseCenter = defaults.data(forKey: collapsedMouseCenterKey).flatMap {
+            try? decoder.decode(CGPoint.self, from: $0)
+        }
         let rate = defaults.integer(forKey: "crossdesk.mobile.video-frame-rate")
         let maxBitrate = defaults.integer(forKey: "crossdesk.mobile.video-max-bitrate-bps")
         return Self(mouseControlMode: .saved,
@@ -213,8 +218,9 @@ struct MobileSessionPreferences: Codable {
                     storedGameMouseVisible: defaults.bool(forKey: "crossdesk.mobile.game-mouse-visible"),
                     statusOrbPlacement: orbPlacement,
                     manualMouseBarCenter: mouseBarCenter,
+                    collapsedMouseCenter: collapsedMouseCenter,
                     storedFixedMousePointer: defaults.bool(forKey: "crossdesk.mobile.fixed-mouse-pointer"),
-                    storedMouseBarFollowsPointer: defaults.bool(forKey: "crossdesk.mobile.mouse-bar-follows-pointer"),
+                    storedMouseBarFollowsPointer: defaults.object(forKey: "crossdesk.mobile.mouse-bar-follows-pointer") as? Bool,
                     storedInvertWheel: defaults.bool(forKey: "crossdesk.mobile.invert-wheel"),
                     storedSwapCtrlAndCommand: defaults.bool(forKey: "crossdesk.mobile.swap-ctrl-command"),
                     storedSwapMacCtrlCmd: defaults.bool(forKey: "crossdesk.mobile.swap-mac-ctrl-cmd"),
@@ -240,6 +246,7 @@ struct MobileSessionPreferences: Codable {
         defaults.set(gameMouseVisible, forKey: "crossdesk.mobile.game-mouse-visible")
         defaults.set(statusOrbPlacement.flatMap { try? encoder.encode($0) }, forKey: Self.orbPlacementKey)
         defaults.set(manualMouseBarCenter.flatMap { try? encoder.encode($0) }, forKey: Self.mouseBarCenterKey)
+        defaults.set(collapsedMouseCenter.flatMap { try? encoder.encode($0) }, forKey: Self.collapsedMouseCenterKey)
         defaults.set(fixedMousePointer, forKey: "crossdesk.mobile.fixed-mouse-pointer")
         defaults.set(mouseBarFollowsPointer, forKey: "crossdesk.mobile.mouse-bar-follows-pointer")
         defaults.set(invertWheel, forKey: "crossdesk.mobile.invert-wheel")

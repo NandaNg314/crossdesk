@@ -165,6 +165,7 @@ struct RemoteSessionView: View {
     @Environment(\.hasVerticalSystemBar) private var hasVerticalSystemBar
     @StateObject private var mouseInput = RemoteMouseInput()
     @State private var draggedMouseBarCenter: CGPoint?
+    @State private var draggedCollapsedMouseCenter: CGPoint?
     @State private var gameActive = false
     @State private var showViewOnlyNotice = false
     @State private var hudToastMessage: String?
@@ -222,7 +223,7 @@ struct RemoteSessionView: View {
                                 pictureInPicture: session.pictureInPicture
                             )
 
-                            if (mouseLayout == nil && (!session.nativeTouchEnabled || gameActive)) || mouseInput.showsHardwareCursor,
+                            if ((mouseLayout == nil || !fixedMousePointer) && (!session.nativeTouchEnabled || gameActive || mouseLayout != nil)) || mouseInput.showsHardwareCursor,
                                !gameActive || !session.supportsRelativeMouse, let cursorPosition = session.viewOnly ? session.remoteCursorPosition : cursorPosition,
                                session.hasVideoFrame, session.remoteCursorShape != 1 {
                                 RemoteCursorOverlay(
@@ -287,24 +288,31 @@ struct RemoteSessionView: View {
                         viewportChanged: { viewport = $0 },
                         move: { x, y in
                             mouseInput.position(x: x, y: y)
-                            cursorPosition = CGPoint(x: CGFloat(x), y: CGFloat(y))
+                            let pt = CGPoint(x: CGFloat(x), y: CGFloat(y))
+                            cursorPosition = pt
+                            mouseInput.virtualPointer = pt
                             session.bridge.sendPointer(x: x, y: y, action: .move, focusRequest: 0)
                         },
                         leftDown: { x, y in
                             mouseInput.position(x: x, y: y)
+                            mouseInput.virtualPointer = CGPoint(x: CGFloat(x), y: CGFloat(y))
                             mouseInput.setGestureLeft(true)
                         },
                         leftUp: { x, y in
                             mouseInput.position(x: x, y: y)
+                            mouseInput.virtualPointer = CGPoint(x: CGFloat(x), y: CGFloat(y))
                             mouseInput.setGestureLeft(false)
                         },
                         rightClick: { x, y in
                             mouseInput.position(x: x, y: y)
+                            mouseInput.virtualPointer = CGPoint(x: CGFloat(x), y: CGFloat(y))
                             mouseInput.clickRight()
                         },
                         scroll: { x, y, delta in
                             mouseInput.position(x: x, y: y)
-                            cursorPosition = CGPoint(x: CGFloat(x), y: CGFloat(y))
+                            let pt = CGPoint(x: CGFloat(x), y: CGFloat(y))
+                            cursorPosition = pt
+                            mouseInput.virtualPointer = pt
                             session.sendScroll(x: x, y: y, delta: delta)
                         }
                     )
@@ -747,7 +755,10 @@ struct RemoteSessionView: View {
                         .onValueChange(of: mouseLayout.targetBounds) { bounds in
                             mouseInput.setVirtualPointerBounds(bounds, initial: mouseLayout.target)
                         }
-                        .onDisappear { draggedMouseBarCenter = nil }
+                        .onDisappear {
+                            draggedMouseBarCenter = nil
+                            draggedCollapsedMouseCenter = nil
+                        }
                 }
 
                 FloatingMenuLayout(orbCenter: orbCenter, panelWidth: panelWidth) {
@@ -924,6 +935,11 @@ struct RemoteSessionView: View {
     private var mouseBarFollowsPointer: Bool { gameActive || session.preferences.mouseBarFollowsPointer }
 
     private func dragMouseGrip(by delta: CGSize) {
+        if !session.preferences.virtualMouseExpanded {
+            guard let center = virtualMouseLayout(keyboardLift: keyboardLift)?.center else { return }
+            draggedCollapsedMouseCenter = CGPoint(x: center.x + delta.width, y: center.y + delta.height)
+            return
+        }
         if mouseBarFollowsPointer {
             mouseInput.moveVirtualPointer(by: delta)
             return
@@ -933,6 +949,13 @@ struct RemoteSessionView: View {
     }
 
     private func finishMouseGripDrag(completed: Bool) {
+        if draggedCollapsedMouseCenter != nil {
+            defer { draggedCollapsedMouseCenter = nil }
+            guard completed, !session.preferences.virtualMouseExpanded,
+                  let center = virtualMouseLayout(keyboardLift: keyboardLift)?.center else { return }
+            session.editSessionPreferences { $0.collapsedMouseCenter = center }
+            return
+        }
         guard draggedMouseBarCenter != nil else { return }
         defer { draggedMouseBarCenter = nil }
         guard completed, !fixedMousePointer, !mouseBarFollowsPointer,
@@ -971,6 +994,7 @@ struct RemoteSessionView: View {
                                   fixedPointer: fixedMousePointer,
                                   followsPointer: mouseBarFollowsPointer,
                                   manualCenter: draggedMouseBarCenter ?? session.preferences.manualMouseBarCenter,
+                                  collapsedCenter: draggedCollapsedMouseCenter ?? session.preferences.collapsedMouseCenter,
                                   targetBounds: targetBounds,
                                   expanded: session.preferences.virtualMouseExpanded,
                                   isCompact: isCompactMouse)
