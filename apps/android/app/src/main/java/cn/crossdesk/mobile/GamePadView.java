@@ -767,6 +767,7 @@ final class GamePadView extends FrameLayout {
                 paint.setTextAlign(Paint.Align.CENTER);
                 paint.setTextSize(12);
                 canvas.drawText(percent + "%", left + 26, top + 11 - (paint.ascent() + paint.descent()) / 2, paint);
+                paint.setFontFeatureSettings(null);
             }
             canvas.restore();
         }
