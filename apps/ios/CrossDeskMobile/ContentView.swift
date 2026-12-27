@@ -488,7 +488,9 @@ private struct ConnectionHomeView: View {
     }
 
     private var announcementPlacement: ToolbarItemPlacement {
+        #if canImport(SwiftUI, _version: 8.0.85)
         if #available(iOS 27.0, *) { return .topBarPinnedTrailing }
+        #endif
         return .navigationBarTrailing
     }
 
