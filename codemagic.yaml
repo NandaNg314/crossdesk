@@ -1,0 +1,91 @@
+workflows:
+  ios-trollstore-ipa:
+    name: CrossDesk iOS/iPadOS Unsigned IPA (TrollStore)
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+
+    environment:
+      xcode: latest
+      vars:
+        # 复用仓库现成 Xcode Cloud 工具链隔离脚本（xmake / cmake / pkg-config / python3.13 venv）
+        CI_XCODE_CLOUD: "TRUE"
+        HOMEBREW_NO_AUTO_UPDATE: "1"
+        HOMEBREW_NO_INSTALL_CLEANUP: "1"
+        IOS_VERSION_BASE: "1.7.13"
+        IOS_PATCH_TAG: "1.7.13-11"
+        IOS_DEPLOYMENT_TARGET: "16.0"
+
+    cache:
+      cache_paths:
+        - $CM_BUILD_DIR/apps/ios/.xmake/packages
+
+    scripts:
+      - name: Install native build tools & init submodules
+        script: |
+          set -euo pipefail
+          xcodebuild -version
+          echo "iPhoneOS SDK: $(xcrun --sdk iphoneos --show-sdk-version)"
+          sh apps/ios/ci_scripts/ci_post_clone.sh
+          apps/ios/.xmake/xcode-cloud-host/bin/python3 scripts/version.py check client
+
+      - name: Build iOS native dependencies (MiniRTC + OpenSSL)
+        script: |
+          set -euo pipefail
+          export CONFIGURATION=Release
+          export PLATFORM_NAME=iphoneos
+          export CURRENT_ARCH=arm64
+          export CROSSDESK_NATIVE_VERBOSE=1
+          apps/ios/scripts/build_minirtc_ios.sh
+
+      - name: Build CrossDeskMobile (arm64 unsigned)
+        script: |
+          set -euo pipefail
+          DERIVED_DATA="$CM_BUILD_DIR/build/DerivedData"
+          xcodebuild \
+            -project apps/ios/CrossDeskMobile.xcodeproj \
+            -scheme CrossDeskMobile \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$DERIVED_DATA" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            MARKETING_VERSION="$IOS_VERSION_BASE" \
+            IPHONEOS_DEPLOYMENT_TARGET="$IOS_DEPLOYMENT_TARGET" \
+            build
+
+      - name: Verify app bundle & package unsigned IPA
+        script: |
+          set -euo pipefail
+          PRODUCTS_DIR="$CM_BUILD_DIR/build/DerivedData/Build/Products/Release-iphoneos"
+          APP_PATH="$PRODUCTS_DIR/CrossDeskMobile.app"
+          EXECUTABLE_PATH="$APP_PATH/CrossDeskMobile"
+          INFO_PLIST="$APP_PATH/Info.plist"
+          IPA_DIR="$CM_BUILD_DIR/build/ipa"
+          IPA_PATH="$IPA_DIR/CrossDesk-iOS-v${IOS_PATCH_TAG}-unsigned.ipa"
+
+          test -x "$EXECUTABLE_PATH"
+          xcrun lipo "$EXECUTABLE_PATH" -verify_arch arm64
+
+          BUNDLE_ID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$INFO_PLIST")"
+          APP_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$INFO_PLIST")"
+          MIN_OS="$(/usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$INFO_PLIST")"
+          echo "Bundle ID: $BUNDLE_ID | Version: $APP_VERSION | MinimumOSVersion: $MIN_OS"
+          test "$BUNDLE_ID" = "org.enking.crossdesk"
+          test "$APP_VERSION" = "$IOS_VERSION_BASE"
+          test "$MIN_OS" = "$IOS_DEPLOYMENT_TARGET"
+
+          apps/ios/.xmake/xcode-cloud-host/bin/python3 apps/ios/scripts/verify_app_bundle.py \
+            "$APP_PATH" --dsym-dir "$PRODUCTS_DIR"
+
+          STAGE="$(mktemp -d)"
+          trap 'rm -rf "$STAGE"' EXIT
+          mkdir -p "$STAGE/Payload" "$IPA_DIR"
+          cp -R "$APP_PATH" "$STAGE/Payload/"
+          ditto -c -k --norsrc --keepParent "$STAGE/Payload" "$IPA_PATH"
+
+          ls -lh "$IPA_PATH"
+          shasum -a 256 "$IPA_PATH"
+
+    artifacts:
+      - build/ipa/*.ipa
