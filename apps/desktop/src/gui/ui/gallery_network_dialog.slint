@@ -75,8 +75,8 @@ component NetworkRow inherits Rectangle {
                 }
                 encryption-badge := Rectangle {
                     width: encryption-text.preferred-width + 12px;
-                    background: !root.device.encryption-known ? UiTheme.pick(#f0f2f5, #2a2b2f)
-                        : root.device.encryption-enabled ? UiTheme.success-fill(#e8f5ec) : UiTheme.warning-fill(#fff3df);
+                    background: !root.device.encryption-known ? UiTheme.neutral-fill(#F2F2F5)
+                        : root.device.encryption-enabled ? UiTheme.success-fill(#EAF8EE) : UiTheme.warning-fill(#FFF6E5);
                     border-radius: 3px;
                     encryption-text := Text {
                         x: 6px; width: parent.width - 12px; height: parent.height;
@@ -118,18 +118,26 @@ component NetworkRow inherits Rectangle {
                 font-size: 11px; font-weight: 600; color: WorkbenchStyle.muted-text;
                 vertical-alignment: center; overflow: elide;
             }
-            if !root.heading: Text {
-                x: 0px; y: 8px; height: 20px; width: 14px;
-                text: "↓"; color: UiTheme.accent-text(#2676b9); font-size: 12px; vertical-alignment: center;
+            if !root.heading: Path {
+                x: 1px; y: 12px; width: 12px; height: 12px;
+                viewbox-width: 12; viewbox-height: 12;
+                commands: "M 6 2 L 6 10 M 3 7 L 6 10 L 9 7";
+                stroke: UiTheme.accent-text(#0071E3);
+                stroke-width: 1.5px; stroke-line-cap: round; stroke-line-join: round;
+                accessible-role: none;
             }
             if !root.heading: Text {
                 x: 17px; y: 8px; height: 20px; width: parent.width - 17px;
-                text: root.device.inbound; color: UiTheme.primary-text(#293746); font-size: 12px;
+                text: root.device.inbound; color: UiTheme.primary-text(#1D1D1F); font-size: 12px;
                 vertical-alignment: center; overflow: elide;
             }
-            if !root.heading: Text {
-                x: 0px; y: 30px; height: 17px; width: 14px;
-                text: "↑"; color: WorkbenchStyle.muted-text; font-size: 11px; vertical-alignment: center;
+            if !root.heading: Path {
+                x: 1px; y: 32px; width: 12px; height: 12px;
+                viewbox-width: 12; viewbox-height: 12;
+                commands: "M 6 10 L 6 2 M 3 5 L 6 2 L 9 5";
+                stroke: WorkbenchStyle.muted-text;
+                stroke-width: 1.5px; stroke-line-cap: round; stroke-line-join: round;
+                accessible-role: none;
             }
             if !root.heading: Text {
                 x: 17px; y: 30px; height: 17px; width: parent.width - 17px;
@@ -253,6 +261,7 @@ export component GalleryNetworkDialog inherits Rectangle {
             content-width: self.width - 14px;
             content-height: max(self.height, root.devices.length * root.row-height);
             horizontal-scrollbar-policy: always-off;
+            vertical-scrollbar-policy: as-needed;
             changed viewport-y => { root.hovered-index = -1; }
             for device[index] in root.devices: NetworkRow {
                 y: index * root.row-height; width: list.content-width; height: root.row-height;

@@ -90,7 +90,7 @@ component WakeToggle inherits HorizontalLayout {
 }
 
 export component WakeDialog inherits Rectangle {
-    background: #00000052;
+    background: UiTheme.scrim(#00000048);
     private property <bool> local: WakeUi.device == "";
     TouchArea { scroll-event(event) => { accept } }
     SettingsDialog {
@@ -124,6 +124,8 @@ export component WakeDialog inherits Rectangle {
                     }
                     ScrollView {
                         height: min(226px, WakeUi.batch-names.length * 58px + 6px);
+                        horizontal-scrollbar-policy: always-off;
+                        vertical-scrollbar-policy: as-needed;
                         VerticalLayout {
                             spacing: 6px;
                             for name[index] in WakeUi.batch-names: VerticalLayout {

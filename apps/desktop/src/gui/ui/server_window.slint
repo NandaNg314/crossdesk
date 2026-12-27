@@ -38,10 +38,10 @@ component SessionButton inherits FlatSurface {
     outline-enabled: !root.danger;
     outline-color: root.pointer-feedback && touch.pressed ? ButtonStyle.pressed-border
         : root.pointer-feedback && touch.has-hover ? ButtonStyle.hover-border : ButtonStyle.border;
-    background: root.danger ? (root.pointer-feedback && touch.pressed ? #b42318 : root.pointer-feedback && touch.has-hover ? #f04438 : #d92d20)
+    background: root.danger ? (root.pointer-feedback && touch.pressed ? UiTheme.danger-pressed : root.pointer-feedback && touch.has-hover ? UiTheme.danger-hover : UiTheme.danger-fill)
                            : (root.pointer-feedback && touch.pressed ? ButtonStyle.pressed
                               : root.pointer-feedback && touch.has-hover ? ButtonStyle.hover : ButtonStyle.surface);
-    animate background, outline-color { duration: 120ms; }
+    animate background, outline-color { duration: 150ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
     opacity: root.enabled ? 1 : 0.5;
     accessible-role: button;
     accessible-label: label.text;
@@ -137,6 +137,8 @@ export component ServerPanel inherits Rectangle {
                 height: max(0px, root.height - 34px - root.footer-height - 18px - root.confirmation-space - (root.file-transfer-visible ? 58px : 0px));
                 content-width: self.visible-width;
                 content-height: root.controllers.length * (root.controllers.length > 1 ? 34px : 28px);
+                horizontal-scrollbar-policy: always-off;
+                vertical-scrollbar-policy: as-needed;
                 for controller[index] in root.controllers: row := Rectangle {
                     x: 0px; y: index * (root.controllers.length > 1 ? 34px : 28px);
                     width: list.visible-width; height: root.controllers.length > 1 ? 32px : 28px;
@@ -150,7 +152,7 @@ export component ServerPanel inherits Rectangle {
                             border-radius: 7px; outline-color: index == root.selected-controller ? UiSurface.focus : UiSurface.edge;
                             if index == root.selected-controller: Rectangle {
                                 x: 3px; y: 3px; width: 7px; height: 7px; border-radius: 4px;
-                                background: UiTheme.pick(#2463c7, UiSurface.focus);
+                                background: UiTheme.accent;
                             }
                         }
                         name := Text {
@@ -237,7 +239,7 @@ export component ServerPanel inherits Rectangle {
         // Draw outside the scrolling list so its last row can reveal its name.
         if root.hovered-name != "": Rectangle {
             x: 10px; y: root.tooltip-y; width: 205px; height: tip.preferred-height + 12px; z: 20;
-            background: #24272d; border-radius: UiRadius.control;
+            background: UiTheme.pick(#1D1D1FF2, #1F1F24F5); border-radius: UiRadius.control;
             tip := Text { x: 6px; y: 6px; width: parent.width - 12px; text: root.hovered-name; color: white; font-size: 12px; wrap: word-wrap; }
         }
     }

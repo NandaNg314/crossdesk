@@ -101,7 +101,7 @@ component DeviceRow inherits FlatSurface {
             }
             SettingsButton {
                 width: min(parent.width * 0.6, max(112px, self.label-width)); height: 30px;
-                primary: true; text: root.action-text; enabled: !root.update-pending;
+                text: root.action-text; enabled: !root.update-pending;
                 clicked => { root.action(); }
             }
         }
@@ -154,7 +154,7 @@ export component TrustedDevicesDialog inherits Rectangle {
                 width: max(0px, parent.visible-width - dialog.scrollbar-gutter); height: self.preferred-height;
                 spacing: 16px; padding: 0px; alignment: start;
                 FlatSurface {
-                    background: UiTheme.accent-fill(#f1f6ff); outline-color: UiTheme.pick(#d7e3f7, #414348); border-radius: UiRadius.surface;
+                    background: UiTheme.accent-fill(#E8F2FC); outline-color: UiSurface.edge; border-radius: UiRadius.surface;
                     height: add-content.preferred-height;
                     add-content := VerticalLayout {
                         width: parent.width; height: self.preferred-height; padding: 14px; spacing: 10px;

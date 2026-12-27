@@ -1,12 +1,13 @@
 import { UiTheme } from "ui_theme.slint";
 
-// Flat surfaces share solid outlines in software and GPU renderers.
+// Flat surfaces share hairline outlines in software and GPU renderers
+// (light: ~6% black; dark: ~7% white).
 export global UiSurface {
-    out property <color> edge: UiTheme.pick(#d7dfe9, #393b40);
-    out property <color> hover: UiTheme.pick(#8eabd2, #636770);
-    out property <color> focus: UiTheme.pick(#3564e3, #82adff);
-    out property <color> error: UiTheme.pick(#d65252, #ff878b);
-    out property <color> separator: UiTheme.pick(#e1e7ef, #36383d);
+    out property <color> edge: UiTheme.pick(#00000010, #FFFFFF12);
+    out property <color> hover: UiTheme.pick(#00000024, #FFFFFF28);
+    out property <color> focus: UiTheme.accent;
+    out property <color> error: UiTheme.status-danger;
+    out property <color> separator: UiTheme.pick(#0000000F, #FFFFFF12);
 }
 
 export component FlatSurface inherits Rectangle {

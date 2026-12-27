@@ -66,17 +66,31 @@ export component AdjustedPointer inherits Rectangle {
         commands: "M1 1 L1 17 L5.5 13 L8.8 20 L12 18.5 L8.7 11.8 L15 11.5 Z";
         fill: #202020; stroke: white; stroke-width: 1px;
     }
-    if root.shape > 1 && !RemoteCursor.outside-video && root.pointer-scale >= 1: Text {
-        x: 9px; y: 9px; font-size: 13px; font-weight: 700;
-        color: white; stroke: black; stroke-width: 1px;
-        text: root.shape == 2 ? "?" : root.shape == 3 ? "☞"
-            : root.shape == 4 || root.shape == 5 ? "◷" : root.shape == 6 ? "⊕"
-            : root.shape == 7 ? "Ⅰ" : root.shape == 8 ? "↗" : root.shape == 9 ? "+"
-            : root.shape == 10 ? "✥" : root.shape == 11 || root.shape == 12 ? "⊘"
-            : root.shape == 13 || root.shape == 14 ? "☞"
-            : root.shape == 15 || root.shape == 18 || root.shape == 20 || root.shape == 25 ? "↔"
-            : root.shape == 16 || root.shape == 17 || root.shape == 19 || root.shape == 26 ? "↕"
-            : root.shape == 21 || root.shape == 24 || root.shape == 27 ? "⤢" : "⤡";
+    // 使用纯单色矢量路径绘制远端光标状态徽标，避免依赖系统符号/Emoji 字体回退。
+    if root.shape > 1 && !RemoteCursor.outside-video && root.pointer-scale >= 1: Rectangle {
+        x: 9px; y: 10px; width: 14px; height: 14px;
+        border-radius: 7px;
+        background: #1D1D1FD9;
+        border-width: 1px;
+        border-color: white;
+        Path {
+            x: 1px; y: 1px; width: 12px; height: 12px;
+            viewbox-width: 12; viewbox-height: 12;
+            stroke: white; stroke-width: 1.4px;
+            stroke-line-cap: round; stroke-line-join: round;
+            commands: root.shape == 2 ? "M 4.2 4.2 C 4.2 2.8 5.1 2 6.2 2 C 7.3 2 8.1 2.8 8.1 3.8 C 8.1 5 6.1 5.2 6.1 6.8 M 6.1 9.3 L 6.1 9.6"
+                : root.shape == 3 || root.shape == 13 || root.shape == 14 ? "M 5 2 L 5 7 M 5 4.8 L 8.5 4.8 L 8.5 8.5 C 8.5 9.5 7.6 10 6.2 10 L 4.5 10 C 3.4 10 2.8 9.2 2.8 8 L 2.8 6.2 L 5 6.2"
+                : root.shape == 4 || root.shape == 5 ? "M 3.5 2.5 L 8.5 2.5 L 6 6 L 8.5 9.5 L 3.5 9.5 L 6 6 Z"
+                : root.shape == 6 || root.shape == 9 ? "M 6 2.5 L 6 9.5 M 2.5 6 L 9.5 6"
+                : root.shape == 7 ? "M 4 2.5 L 8 2.5 M 6 2.5 L 6 9.5 M 4 9.5 L 8 9.5"
+                : root.shape == 8 ? "M 3 9 L 9 3 M 5 3 L 9 3 L 9 7"
+                : root.shape == 10 ? "M 6 2 L 6 10 M 2 6 L 10 6 M 4.5 3.5 L 6 2 L 7.5 3.5 M 4.5 8.5 L 6 10 L 7.5 8.5 M 3.5 4.5 L 2 6 L 3.5 7.5 M 8.5 4.5 L 10 6 L 8.5 7.5"
+                : root.shape == 11 || root.shape == 12 ? "M 3 3 L 9 9 M 9 3 L 3 9"
+                : root.shape == 15 || root.shape == 18 || root.shape == 20 || root.shape == 25 ? "M 2 6 L 10 6 M 4 4 L 2 6 L 4 8 M 8 4 L 10 6 L 8 8"
+                : root.shape == 16 || root.shape == 17 || root.shape == 19 || root.shape == 26 ? "M 6 2 L 6 10 M 4 4 L 6 2 L 8 4 M 4 8 L 6 10 L 8 8"
+                : root.shape == 21 || root.shape == 24 || root.shape == 27 ? "M 3 9 L 9 3 M 6 3 L 9 3 L 9 6 M 3 6 L 3 9 L 6 9"
+                : "M 3 3 L 9 9 M 6 3 L 3 3 L 3 6 M 9 6 L 9 9 L 6 9";
+        }
     }
 }
 

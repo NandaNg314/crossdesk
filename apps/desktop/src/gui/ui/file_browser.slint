@@ -34,6 +34,7 @@ component BrowserScrollView inherits Rectangle {
         x: 0px; y: 0px; width: root.width; height: root.height;
         content-width: self.visible-width;
         horizontal-scrollbar-policy: always-off;
+        vertical-scrollbar-policy: as-needed;
         @children
     }
 }
@@ -62,10 +63,10 @@ component BrowserCheckBox inherits Rectangle {
             : touch.pressed ? UiTheme.accent-fill(#dce7fb)
             : root.checked || root.indeterminate ? (touch.has-hover ? UiTheme.accent-fill(#dfe9fc) : UiTheme.accent-fill(#edf2fc))
             : touch.has-hover ? UiTheme.accent-fill(#f5f8fe) : UiTheme.surface;
-        outline-color: !root.enabled ? UiTheme.pick(#dce2eb, #414348)
-            : touch.has-hover || touch.pressed ? UiTheme.pick(#7d9edb, #779bd0)
-            : root.checked || root.indeterminate ? UiTheme.pick(#a6bce6, #779bd0) : UiTheme.pick(#b7c3d4, #52555c);
-        animate background, outline-color { duration: 100ms; }
+        outline-color: !root.enabled ? ButtonStyle.disabled-border
+            : touch.has-hover || touch.pressed ? UiSurface.focus
+            : root.checked || root.indeterminate ? UiSurface.focus : ButtonStyle.border;
+        animate background, outline-color { duration: 150ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
         if root.checked && !root.indeterminate: Path {
             width: parent.width; height: parent.height;
             viewbox-width: 16; viewbox-height: 16;
@@ -861,11 +862,24 @@ export component FileBrowserWindow inherits Window {
                                         padding-left: task.child ? 32px : 0px;
                                         if task.group: BrowserButton {
                                             width: 26px; height: 26px; quiet: true;
-                                            text: task.expanded ? "▾" : "▸";
+                                            icon: task.expanded ? FontAwesomeIcons.angle-down : FontAwesomeIcons.angle-right;
+                                            icon-size: 11px;
                                             accessible-label: task.name;
                                             clicked => { root.toggle-task(task.id); }
                                         }
-                                        Text { width: 18px; text: task.receiving ? "↓" : "↑"; color: WorkbenchStyle.accent; font-size: 16px; vertical-alignment: center; }
+                                        Rectangle {
+                                            width: 18px;
+                                            Path {
+                                                x: 2px; y: (parent.height - self.height) / 2;
+                                                width: 14px; height: 14px;
+                                                viewbox-width: 14; viewbox-height: 14;
+                                                commands: task.receiving ? "M 7 2.5 L 7 11.5 M 3.5 8 L 7 11.5 L 10.5 8"
+                                                    : "M 7 11.5 L 7 2.5 M 3.5 6 L 7 2.5 L 10.5 6";
+                                                stroke: WorkbenchStyle.accent;
+                                                stroke-width: 1.75px; stroke-line-cap: round; stroke-line-join: round;
+                                                accessible-role: none;
+                                            }
+                                        }
                                         VerticalLayout {
                                             padding-top: 5px; padding-bottom: 5px; spacing: 3px; alignment: center; horizontal-stretch: 1;
                                             Rectangle {

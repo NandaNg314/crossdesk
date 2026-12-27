@@ -4,17 +4,17 @@ import { ControlStyle, ButtonStyle } from "common.slint";
 import { UiTheme } from "ui_theme.slint";
 
 export global WorkbenchStyle {
-    out property <color> canvas: UiTheme.pick(#edf2f8, #18191b);
+    out property <color> canvas: UiTheme.canvas;
     out property <color> surface: UiTheme.surface;
-    out property <color> field-surface: UiTheme.pick(#f5f7fb, #1e1f22);
+    out property <color> field-surface: UiTheme.pick(#F2F2F5, #18181D);
     out property <color> hover-surface: ControlStyle.hover;
     out property <color> pressed-surface: ControlStyle.pressed;
     out property <color> separator: UiSurface.separator;
-    out property <color> text: UiTheme.primary-text(#1c2940);
-    out property <color> muted: UiTheme.pick(#69788e, #9da1aa);
-    out property <color> muted-text: UiTheme.secondary-text(#5f6b7a);
+    out property <color> text: UiTheme.text;
+    out property <color> muted: UiTheme.muted-text;
+    out property <color> muted-text: UiTheme.muted-text;
     out property <color> accent: UiSurface.focus;
-    out property <color> success: UiTheme.pick(#18835a, #68d69e);
+    out property <color> success: UiTheme.success-text(#1B7A37);
 }
 
 // Instantiate while the anchor is hovered or keyboard-focused.
@@ -26,7 +26,7 @@ export component WorkbenchTooltip inherits Rectangle {
     visible: root.ready;
     width: min(root.width-limit, tip.preferred-width + 20px);
     height: max(28px, tip.preferred-height + 12px);
-    background: #24324a;
+    background: UiTheme.pick(#1D1D1FF2, #1F1F24F5);
     border-radius: UiRadius.control;
     z: 20;
     Timer {
@@ -99,17 +99,17 @@ export component WorkbenchButton inherits FlatSurface {
         : touch.pressed ? ButtonStyle.pressed-border
         : touch.has-hover ? ButtonStyle.hover-border : root.normal-outline-color;
     background: root.destructive
-        ? (touch.pressed ? #912018 : touch.has-hover ? #b42318 : #d92d20)
+        ? (touch.pressed ? UiTheme.danger-pressed : touch.has-hover ? UiTheme.danger-hover : UiTheme.danger-fill)
         : root.soft
         ? (root.primary
             ? (touch.pressed ? ButtonStyle.selected-pressed
-                : touch.has-hover || root.show-focus ? ButtonStyle.selected : UiTheme.pick(#dce7ff, #243655))
+                : touch.has-hover || root.show-focus ? ButtonStyle.selected : ControlStyle.selected)
             : (touch.pressed ? root.pressed-background : touch.has-hover ? root.hover-background : root.normal-background))
         : root.primary
         ? (touch.pressed ? ButtonStyle.selected-pressed : touch.has-hover ? ButtonStyle.selected-hover : ButtonStyle.selected)
         : (touch.pressed ? root.pressed-background : touch.has-hover ? root.hover-background : root.quiet ? transparent : root.normal-background);
     opacity: root.enabled ? 1 : 0.45;
-    animate background, outline-color { duration: 120ms; }
+    animate background, outline-color { duration: 150ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
     forward-focus: button-focus;
     accessible-role: button;
     accessible-label: root.tooltip != "" ? root.tooltip : root.text;
@@ -195,7 +195,7 @@ export component WorkbenchNotice inherits FlatSurface {
     private property <color> foreground: root.error ? UiTheme.danger-text : UiTheme.success-text(#146c49);
     width: min(root.width-limit, max(280px, message.preferred-width + 64px));
     height: 64px;
-    background: root.error ? UiTheme.pick(#fff1f0, #43262b) : UiTheme.pick(#e9f6ef, #233e33);
+    background: root.error ? UiTheme.error-fill(#FDECEC) : UiTheme.success-fill(#EAF8EE);
     outline-color: root.error ? UiSurface.error : UiSurface.edge;
     border-radius: UiRadius.surface;
     accessible-role: AccessibleRole.text;

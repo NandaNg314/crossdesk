@@ -89,7 +89,7 @@ export component FileTransferNotification inherits Window {
             Rectangle {
                 x: 0px; y: 0px;
                 width: parent.width * max(0, min(1, root.entry.progress)); height: parent.height;
-                background: root.failed ? #d92d20 : root.completed ? WorkbenchStyle.success
+                background: root.failed ? UiTheme.status-danger : root.completed ? UiTheme.status-success
                     : root.cancelled ? WorkbenchStyle.muted : WorkbenchStyle.accent;
                 border-radius: 3px;
             }

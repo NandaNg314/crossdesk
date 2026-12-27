@@ -64,11 +64,11 @@ component UpdateBadge inherits WorkbenchButton {
     height: 18px; border-radius: 9px;
     vertical-hit-padding: 4px;
     text-size: 11px;
-    text-color: UiTheme.accent-text(#1d4ed8);
-    normal-background: UiTheme.pick(#dbeafe, #314465);
+    text-color: ControlStyle.selected-text;
+    normal-background: ControlStyle.selected;
     normal-outline-color: self.normal-background;
-    hover-background: UiTheme.pick(#c9e0ff, #314465);
-    pressed-background: UiTheme.pick(#b4d2ff, #3f4e69);
+    hover-background: ControlStyle.selected-hover;
+    pressed-background: ControlStyle.selected-pressed;
     tooltip-above: true;
 }
 
@@ -81,10 +81,10 @@ component ModeSwitch inherits WorkbenchButton {
         + max(left-label-metrics.preferred-width, right-label-metrics.preferred-width)));
     private property <length> label-inset: 4px;
     height: 28px;
-    normal-background: UiTheme.pick(#eeeff0, WorkbenchStyle.field-surface);
-    hover-background: UiTheme.pick(#e9eaeb, ButtonStyle.hover);
-    pressed-background: UiTheme.pick(#e4e5e6, ButtonStyle.pressed);
-    normal-outline-color: UiTheme.pick(#d8dadd, ButtonStyle.border);
+    normal-background: ControlStyle.surface;
+    hover-background: ControlStyle.hover;
+    pressed-background: ControlStyle.pressed;
+    normal-outline-color: UiSurface.edge;
     outline-color: self.outline-focused ? WorkbenchStyle.muted-text : self.normal-outline-color;
     accessible-role: switch;
     accessible-label: root.right-label;
@@ -512,7 +512,7 @@ component PasswordInput inherits FlatSurface {
         font-size: root.text-size;
         vertical-alignment: center;
         selection-foreground-color: white;
-        selection-background-color: UiTheme.pick(#2463c7, ButtonStyle.selected);
+        selection-background-color: UiTheme.accent;
         edited => {
             // Validate the resulting text so typing, paste, and replacement
             // all obey the limit while deletion and selection still work.
@@ -548,7 +548,7 @@ export component MainWindow inherits Window {
     min-height: root.minimum-window-height;
     max-height: root.gallery-mode ? 16384px : root.minimum-window-height;
     no-frame: root.custom-titlebar;
-    background: root.custom-titlebar ? transparent : UiTheme.surface;
+    background: root.custom-titlebar ? transparent : WorkbenchStyle.canvas;
     default-font-size: ImGuiFontStyle.base;
 
     // Fixed role for this window instance; opening DeskHub creates another window.
@@ -1619,8 +1619,8 @@ export component MainWindow inherits Window {
             y: menu-button.y + (menu-button.height - self.height) / 2;
             z: 8;
             width: badge-content.preferred-width; height: 26px;
-            normal-background: UiTheme.warning-fill(#fff1d4); hover-background: UiTheme.pick(#ffe7b5, #52402a); pressed-background: UiTheme.pick(#ffdc98, #644d2f);
-            normal-outline-color: UiTheme.pick(#eab95f, #a27e42); text-color: UiTheme.warning-text(#784308);
+            normal-background: UiTheme.warning-fill(#FFF6E5); hover-background: UiTheme.pick(#FFEBCC, #3D2B10); pressed-background: UiTheme.pick(#FFE0B2, #4D3614);
+            normal-outline-color: UiTheme.pick(#FF9F0A80, #FF9F0A70); text-color: UiTheme.warning-text(#8A5300);
             tooltip: ServerStrings.heading + " · " + GalleryStrings.device-count(root.controllers.length);
             tooltip-suppressed: root.controller-panel-open;
             accessible-expandable: true;
@@ -1662,7 +1662,7 @@ export component MainWindow inherits Window {
             height: 16px;
             border-radius: 8px;
             outline-color: UiSurface.edge;
-            background: #d92d20;
+            background: UiTheme.status-danger;
             z: 9;
             accessible-role: button;
             accessible-label: MessageStrings.messages + " · " + MessageStrings.unread + " " + root.announcement-unread;
@@ -1890,7 +1890,7 @@ export component MainWindow inherits Window {
                         y: parent.height + 6px;
                         width: min(parent.width, edit-hint-text.preferred-width + 20px);
                         height: max(28px, edit-hint-text.preferred-height + 12px);
-                        background: #24324a; border-radius: UiRadius.control; z: 20;
+                        background: UiTheme.pick(#1D1D1FF2, #1F1F24F5); border-radius: UiRadius.control; z: 20;
                         edit-hint-text := Text {
                             x: 10px; y: 6px; width: parent.width - 20px; height: parent.height - 12px;
                             text: local-address-field.edit-hint; font-size: 12px; color: white;
@@ -2016,8 +2016,8 @@ export component MainWindow inherits Window {
                         enabled: !root.connection-pending && !root.lan-connecting;
                         mouse-cursor: default;
                         hover-background: transparent;
-                        pressed-background: UiTheme.pick(#e8e8e8, ButtonStyle.pressed);
-                        text-color: UiTheme.pick(#626262, WorkbenchStyle.muted-text);
+                        pressed-background: ControlStyle.pressed;
+                        text-color: WorkbenchStyle.muted-text;
                         outline-color: self.text-color;
                         accessible-role: switch; accessible-label: UiStrings.view-only;
                         accessible-checked: root.connect-view-only;
@@ -2031,7 +2031,7 @@ export component MainWindow inherits Window {
                         view-switch := MiniToggleSwitch {
                             x: parent.width - self.width - 4px; y: (parent.height - self.height) / 2;
                             checked: root.connect-view-only; interactive: false;
-                            background: self.checked ? view-option.text-color : UiTheme.pick(#dadada, ButtonStyle.border);
+                            background: self.checked ? UiTheme.accent : UiTheme.pick(#C7C7CC, #3A3A42);
                             accessible-role: none;
                         }
                     }
@@ -2158,7 +2158,7 @@ export component MainWindow inherits Window {
                     Rectangle {
                         x: 20px; y: 38px; width: 48px; height: 48px;
                         background: UiTheme.neutral-fill(#f0f4fb); border-radius: UiRadius.surface;
-                        Text { text: FontAwesomeIcons.display; font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 20px; color: UiTheme.pick(#8297b9, #989ca2); horizontal-alignment: center; vertical-alignment: center; }
+                        Text { text: FontAwesomeIcons.display; font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 20px; color: ControlStyle.icon; horizontal-alignment: center; vertical-alignment: center; }
                     }
                     Text {
                         x: 84px; y: 36px; width: parent.width - 104px; height: 24px;
@@ -2431,9 +2431,9 @@ export component MainWindow inherits Window {
                                 view-action := RecentActionButton {
                                     x: 0px; y: 0px;
                                     soft: true;
-                                    normal-background: UiTheme.pick(#eff3f8, ControlStyle.surface);
-                                    hover-background: UiTheme.pick(#e2e9f2, ControlStyle.hover);
-                                    pressed-background: UiTheme.pick(#d2ddea, ControlStyle.pressed);
+                                    normal-background: ControlStyle.surface;
+                                    hover-background: ControlStyle.hover;
+                                    pressed-background: ControlStyle.pressed;
                                     icon-image: @image-url("icons/monitor-play.svg");
                                     tooltip: UiStrings.view-only;
                                     clicked => {
@@ -2444,6 +2444,8 @@ export component MainWindow inherits Window {
                                 }
                                 connect-action := RecentActionButton {
                                     x: view-action.width + 4px; y: 0px;
+                                    // 卡片级快捷连接使用柔和主色胶囊，确保主屏仅保留“连接”单个实心主按钮。
+                                    soft: !connection.connected;
                                     primary: !connection.connected;
                                     destructive: connection.connected;
                                     icon-image: connection.connected ? @image-url("icons/close-white.svg") : @image-url("icons/arrow-right-white.svg");
@@ -2578,7 +2580,7 @@ export component MainWindow inherits Window {
             }
             Rectangle {
                 x: 20px; y: 11px; width: 6px; height: 6px; border-radius: 3px;
-                background: root.lan-mode ? (root.lan-message != "" || root.lan-listener-error != "" ? #d6932b : root.lan-listening ? WorkbenchStyle.success : WorkbenchStyle.muted) : status-bar.online ? WorkbenchStyle.success : root.host-presence == HostPresence.checking || root.signal-tls-error || root.signal-reconnecting || root.server-restarting ? #d6932b : #d65252;
+                background: root.lan-mode ? (root.lan-message != "" || root.lan-listener-error != "" ? UiTheme.status-warning : root.lan-listening ? UiTheme.status-success : WorkbenchStyle.muted) : status-bar.online ? UiTheme.status-success : root.host-presence == HostPresence.checking || root.signal-tls-error || root.signal-reconnecting || root.server-restarting ? UiTheme.status-warning : UiTheme.status-danger;
             }
             HorizontalLayout {
                 y: (parent.height - self.height) / 2;
@@ -2612,7 +2614,7 @@ export component MainWindow inherits Window {
                         }
                         Rectangle {
                             x: 26px; y: 7px; width: 40px; height: 4px;
-                            border-radius: 2px; background: UiTheme.pick(#afc9f7, #536d92);
+                            border-radius: 2px; background: UiTheme.pick(#0071E333, #0A84FF40);
                             Rectangle {
                                 x: 0px; width: parent.width * root.update-download-progress / 100;
                                 height: parent.height; border-radius: 2px;
@@ -3681,7 +3683,7 @@ export component MainWindow inherits Window {
                                         text: permission.granted ? permission.status : permission.action;
                                     }
                                     if !permission.granted: WorkbenchButton {
-                                        width: parent.width; height: parent.height; primary: true;
+                                        width: parent.width; height: parent.height; soft: true; primary: true;
                                         enabled: index == 2 ? root.microphone-installer-available : !root.permission-migration-running;
                                         text: permission-action-metrics.text;
                                         accessible-label: permission.label + ": " + self.text;
@@ -4223,7 +4225,7 @@ export component MainWindow inherits Window {
                 private property <length> pointer-y: root.settings-toggle-hint-y - settings-dialog.absolute-position.y;
                 y: self.pointer-y + 8px + self.height <= parent.height - 8px
                     ? self.pointer-y + 8px : self.pointer-y - self.height - 8px;
-                background: #24324a;
+                background: UiTheme.pick(#1D1D1FF2, #1F1F24F5);
                 border-radius: UiRadius.control; z: 20;
                 settings-toggle-hint-text := Text {
                     x: 10px; y: 6px;
@@ -4254,6 +4256,7 @@ export component MainWindow inherits Window {
                 x: 24px; y: 58px; width: parent.width - 48px; height: parent.height - 120px;
                 content-width: self.visible-width;
                 horizontal-scrollbar-policy: always-off;
+                vertical-scrollbar-policy: as-needed;
                 content-height: guide-content.preferred-height;
                 guide-content := VerticalLayout {
                     width: parent.width; padding: 0px; spacing: 12px;
@@ -4555,7 +4558,7 @@ export component MainWindow inherits Window {
                                     version-link := Text {
                                         width: parent.width; height: parent.height;
                                         text: UiStrings.update-available + ": " + root.latest-version;
-                                        color: version-touch.has-hover ? UiTheme.pick(#254cc0, #b3ceff) : WorkbenchStyle.accent;
+                                        color: version-touch.has-hover ? UiTheme.accent-hover : WorkbenchStyle.accent;
                                         font-size: 13px; font-weight: 500; wrap: word-wrap;
                                         vertical-alignment: center;
                                     }
@@ -4656,7 +4659,7 @@ export component MainWindow inherits Window {
                         clicked => { root.check-for-updates(); }
                         check-button-metrics := Text { visible: false; text: UiStrings.check-for-updates; font-size: 12px; }
                     }
-                    SettingsButton { width: 80px; primary: true; text: UiStrings.ok; clicked => { root.about-open = false; } }
+                    SettingsButton { width: 80px; primary: !root.update-available; text: UiStrings.ok; clicked => { root.about-open = false; } }
                 }
             }
         }
@@ -4707,7 +4710,7 @@ export component MainWindow inherits Window {
                             accessible-action-default => { root.open-website(); }
                             update-website-label := Text {
                                 text: UiStrings.access-website + "https://github.com/NandaNg314/crossdesk/releases";
-                                color: website-touch.has-hover ? UiTheme.pick(#254cc0, #b3ceff) : WorkbenchStyle.accent;
+                                color: website-touch.has-hover ? UiTheme.accent-hover : WorkbenchStyle.accent;
                                 font-size: 13px;
                                 vertical-alignment: center;
                             }
@@ -4948,7 +4951,7 @@ export component MainWindow inherits Window {
                         }
                         Text {
                             text: UiStrings.wayland-notice-message;
-                            color: UiTheme.pick(#6c5a3d, #d5bba0);
+                            color: UiTheme.secondary-text(#6E6E73);
                             font-size: ImGuiFontStyle.base;
                             wrap: word-wrap;
                         }
