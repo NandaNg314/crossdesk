@@ -27,11 +27,11 @@
     "ios-arm64": {
       "version": "1.7.13-11",
       "releaseDate": "2026-12-27",
-      "patch": "1. 原生 iPhone + iPad 通用 arm64 安装包（巨魔 TrollStore 直接覆盖安装，最低 iOS 16.0，Bundle ID org.enking.crossdesk 可与官方版共存）\n2. 深度修复 HakiOS / TB710FU 无 SEP 环境仍报“无法访问本机登录凭据”：IsKeychainUnavailable 放行 errSecParam(-50) 等全部非正常错误；降级目录改为 Application Support → Documents → Library/Caches 三级回退并做真实写/读/删探针；UI 透出 OSStatus；entitlements 含 0000000000. 伪 TeamID 前缀\n3. 新增 H.264 软解与 OpenH264 CPU 终极兜底：移除 iOS 真机硬解硬拦截；VideoToolbox H.264 会话按 default(hw+metal+iosurface) → soft(iosurface) → soft(minimal) 3 级降级，全失败或首帧失败自动切换 OpenH264 (H.264) 软解；CVPixelBufferPoolCreate 同步 3 级降级；正常设备与未来硬解适配后仍默认走硬解\n4. 全面同步 Apple HIG / Linear 视觉规范；通过 Codemagic mac_mini_m2 构建与 verify_app_bundle.py --allow-openh264 校验",
+      "patch": "1. 原生 iPhone + iPad 通用 arm64 安装包（巨魔 TrollStore 直接覆盖安装，最低 iOS 16.0，Bundle ID org.enking.crossdesk 可与官方版共存）\n2. 1:1 复刻 Android UU 远程两态拟物虚拟鼠标（收起圆形毛玻璃徽章 + 展开竖向雕塑机身、4pt 防抖死区左右键、高亮滚轮槽、= 中键拖动手柄、掌托联动拖动、右肩外侧圆形 × 收起钮，自适应手机/iPad 尺寸并记忆展开态）\n3. 全面对齐高帧率（15–240 fps）与自定义最大码率（0–100 Mbps，preset + 自定义弹窗 + 持久化）；CVPixelBufferPool 最小缓冲从 3 提至 6 减轻闪屏竞争\n4. 1:1 复刻 UU 远程 44pt 深色三栏对称键盘顶栏（左侧一键粘贴 + 输入法 / 快捷键 / 电脑键盘 + 右侧圆底 ×）；统一暗色键床与深色玻璃浮球菜单；新增顶部居中深色毛玻璃 HudToast 轻提示\n5. 保留 H.264 VideoToolbox 3 级软解降级 + OpenH264 CPU 兜底（硬解通了自动优先回 VideoToolbox）与 HakiOS 无 SEP 凭据降级修复；通过 Codemagic mac_mini_m2 构建与 verify_app_bundle.py --allow-openh264 校验",
       "filename": "CrossDesk-iOS-v1.7.13-11-unsigned.ipa",
       "url": "https://github.com/NandaNg314/crossdesk/releases/download/v1.7.13-11/CrossDesk-iOS-v1.7.13-11-unsigned.ipa",
-      "size": 11100078,
-      "sha256": "829ddb559f65e02429dee6033d5abcb720b9390ad5ae3f55c02284b5385268c6"
+      "size": 11166736,
+      "sha256": "79ac5cee227744602e8bd19ad4e1d6674be500b5961e7ba4b1dc6a1d191fcf57"
     }
   }
 }
