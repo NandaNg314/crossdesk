@@ -6,6 +6,7 @@ import android.content.res.ColorStateList;
 import android.graphics.*;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.InsetDrawable;
 import android.graphics.drawable.StateListDrawable;
 import android.util.TypedValue;
 import android.view.*;
@@ -111,10 +112,49 @@ final class MobileUi {
         toggle.setTextSize(15);
         toggle.setMinHeight(dp(48));
         toggle.setSwitchPadding(dp(12));
-        toggle.setTrackTintList(new ColorStateList(
-                new int[][]{{android.R.attr.state_checked}, {}},
-                new int[]{primaryFill, dark ? 0xFF2C2C32 : 0xFFD2D2D7}));
-        toggle.setThumbTintList(ColorStateList.valueOf(Color.WHITE));
+        toggle.setSwitchMinWidth(dp(48));
+        toggle.setTrackTintList(null);
+        toggle.setThumbTintList(null);
+        int trackW = dp(52), trackH = dp(26), trackRadius = dp(13);
+        GradientDrawable trackOn = new GradientDrawable();
+        trackOn.setColor(primaryFill);
+        trackOn.setCornerRadius(trackRadius);
+        trackOn.setSize(trackW, trackH);
+        GradientDrawable trackOnDisabled = new GradientDrawable();
+        trackOnDisabled.setColor((primaryFill & 0x00FFFFFF) | 0x73000000);
+        trackOnDisabled.setCornerRadius(trackRadius);
+        trackOnDisabled.setSize(trackW, trackH);
+        GradientDrawable trackOff = new GradientDrawable();
+        // 深色模式用明显高于 #121215 卡片表面的中性灰槽 + 细描边，避免融进底色
+        trackOff.setColor(dark ? 0xFF3A3A42 : 0xFFD1D1D6);
+        trackOff.setStroke(hairlinePx(), dark ? 0x2BFFFFFF : 0x14000000);
+        trackOff.setCornerRadius(trackRadius);
+        trackOff.setSize(trackW, trackH);
+        GradientDrawable trackOffDisabled = new GradientDrawable();
+        trackOffDisabled.setColor(dark ? 0xFF232329 : 0xFFE5E5EA);
+        trackOffDisabled.setStroke(hairlinePx(), dark ? 0x14FFFFFF : 0x0F000000);
+        trackOffDisabled.setCornerRadius(trackRadius);
+        trackOffDisabled.setSize(trackW, trackH);
+        StateListDrawable track = new StateListDrawable();
+        track.addState(new int[]{-android.R.attr.state_enabled, android.R.attr.state_checked}, trackOnDisabled);
+        track.addState(new int[]{-android.R.attr.state_enabled}, trackOffDisabled);
+        track.addState(new int[]{android.R.attr.state_checked}, trackOn);
+        track.addState(new int[]{}, trackOff);
+        toggle.setTrackDrawable(track);
+
+        int thumbSize = dp(22), thumbInset = dp(2);
+        GradientDrawable thumbCircle = new GradientDrawable();
+        thumbCircle.setShape(GradientDrawable.OVAL);
+        thumbCircle.setColor(Color.WHITE);
+        thumbCircle.setStroke(hairlinePx(), dark ? 0x1F000000 : 0x1A000000);
+        thumbCircle.setSize(thumbSize, thumbSize);
+        // 屏蔽 InsetDrawable 的 padding 上报，避免 Switch 把圆形滑块向外偏移抵消留白
+        toggle.setThumbDrawable(new InsetDrawable(thumbCircle, thumbInset) {
+            @Override public boolean getPadding(Rect padding) {
+                padding.set(0, 0, 0, 0);
+                return false;
+            }
+        });
     }
     @android.annotation.SuppressLint("ClickableViewAccessibility")
     static void applyPressFeedback(View view) {

@@ -359,6 +359,13 @@ public final class MainActivity extends Activity implements NativeSession.Listen
                     controls.setSafeHorizontalInsets(bars.left,bars.right);
                     controls.keyboardInsets(Math.max(0,insets.getInsets(WindowInsets.Type.ime()).bottom-bars.bottom),insets.isVisible(WindowInsets.Type.ime()),bars.bottom);
                 }
+            }else if(Build.VERSION.SDK_INT>=30){
+                android.graphics.Insets bars=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
+                android.graphics.Insets gestures=insets.getInsets(WindowInsets.Type.mandatorySystemGestures());
+                android.graphics.Insets ime=insets.getInsets(WindowInsets.Type.ime());
+                int bottom=Math.max(Math.max(bars.bottom,gestures.bottom),ime.bottom);
+                view.setPadding(bars.left,bars.top,bars.right,bottom);
+                if(controls!=null)controls.setSafeHorizontalInsets(bars.left,bars.right);
             }else{
                 int l=insets.getSystemWindowInsetLeft(), r=insets.getSystemWindowInsetRight();
                 view.setPadding(l,insets.getSystemWindowInsetTop(),r,insets.getSystemWindowInsetBottom());
@@ -603,11 +610,12 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             recentFilterButton.setTextColor(ui.ink);
             recentFilterButton.setSingleLine();recentFilterButton.setEllipsize(TextUtils.TruncateAt.END);
             recentFilterButton.setMaxWidth(dp(132));
-            recentFilterButton.setPadding(dp(12),0,dp(10),0);
             recentFilterButton.setGravity(Gravity.CENTER_VERTICAL);
             recentFilterButton.setCompoundDrawablesRelative(null,null,ui.iconDrawable("chevron_down",ui.secondary,14),null);
             recentFilterButton.setCompoundDrawablePadding(dp(4));
             recentFilterButton.setBackground(new InsetDrawable(ui.pillBackground(ui.secondaryFill,ui.line,10),0,dp(5),0,dp(5)));
+            // InsetDrawable 会把 View padding 重置为 inset 值，必须在 setBackground 之后显式补回横向内边距
+            recentFilterButton.setPadding(dp(12),dp(5),dp(10),dp(5));
             MobileUi.applyPressFeedback(recentFilterButton);
             recentFilterButton.setOnClickListener(v->showRecentFilter());
             heading.addView(recentFilterButton,ui.size(-2,44));
@@ -1442,7 +1450,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             speedSeek.setProgress(Math.max(0,Math.min(PointerBallistics.SLIDER_MAX_PROGRESS,Math.round((PointerBallistics.sensitivityPercent(initSens)-PointerBallistics.SLIDER_MIN_PCT)/(float)PointerBallistics.SLIDER_STEP_PCT))));
             speedSeek.setProgressTintList(ColorStateList.valueOf(ui.blue));speedSeek.setThumbTintList(ColorStateList.valueOf(ui.blue));
             speedSeek.setContentDescription(L10n.tr("指针速度"));
-            Runnable syncSpeedReset=()->{int pct=PointerBallistics.SLIDER_MIN_PCT+speedSeek.getProgress()*PointerBallistics.SLIDER_STEP_PCT;boolean diff=pct!=defaultSpeedPct;resetSpeed.setEnabled(diff);resetSpeed.setAlpha(diff?1f:.4f);resetSpeed.setTextColor(diff?ui.blue:ui.secondary);};
+            Runnable syncSpeedReset=()->{int pct=PointerBallistics.SLIDER_MIN_PCT+speedSeek.getProgress()*PointerBallistics.SLIDER_STEP_PCT;boolean diff=pct!=defaultSpeedPct;resetSpeed.setEnabled(diff);resetSpeed.setAlpha(diff?1f:.65f);resetSpeed.setTextColor(diff?ui.blue:ui.secondary);};
             syncSpeedReset.run();
             speedSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
                 public void onProgressChanged(SeekBar s,int p,boolean fromUser){int pct=PointerBallistics.SLIDER_MIN_PCT+p*PointerBallistics.SLIDER_STEP_PCT;speedValue.setText(pct+"%");syncSpeedReset.run();if(fromUser)PointerBallistics.saveSensitivity(preferences,pct/100f);}
@@ -2132,6 +2140,8 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             signalBadge.setText(label);signalBadge.setTextColor(tint);
             GradientDrawable pill=ui.pillBackground(background,ui.line,999);
             signalBadge.setBackground(new InsetDrawable(pill,0,dp(5),0,dp(5)));
+            // InsetDrawable 会覆盖 View padding，需在 setBackground 之后补回胶囊左右内边距
+            signalBadge.setPadding(dp(12),dp(5),dp(12),dp(5));
             signalBadge.setContentDescription(signalError.isEmpty()?label:signalError+L10n.tr("，点击重试"));
         }
         if(identitySummary!=null)identitySummary.setText(!consent?L10n.tr("完成隐私授权后登记本机身份"):!localIdentity.isEmpty()?L10n.format("本机 ID  {0}",localIdentity):!signalError.isEmpty()?signalError:L10n.tr("正在获取本机 ID…"));
