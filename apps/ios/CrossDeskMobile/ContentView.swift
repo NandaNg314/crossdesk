@@ -237,10 +237,7 @@ private struct ConnectionHomeView: View {
     @State private var groupToDelete: (name: String, history: ConnectionHistory)?
 
     @Environment(\.colorScheme) private var colorScheme
-    private var connectionAccent: Color {
-        colorScheme == .dark ? MobileTheme.accent : Color(red: 0.18, green: 0.48, blue: 0.86)
-    }
-    private let connectionAccentEnd = Color(red: 0.12, green: 0.38, blue: 0.78)
+    private var connectionAccent: Color { MobileTheme.accent }
 
     private var trimmedRemoteID: String {
         session.remoteID.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -264,10 +261,10 @@ private struct ConnectionHomeView: View {
         return MobileTheme.warning
     }
 
-    private var signalSymbol: String {
-        if signalIsConnected { return "checkmark.circle.fill" }
-        if signalHasError { return "exclamationmark.triangle.fill" }
-        return "arrow.triangle.2.circlepath"
+    private var signalDotColor: Color {
+        if signalIsConnected { return MobileTheme.statusGreen }
+        if signalHasError { return MobileTheme.statusRed }
+        return MobileTheme.statusOrange
     }
 
     private func recentConnectionColumns(windowWidth: CGFloat) -> [GridItem] {
@@ -468,6 +465,10 @@ private struct ConnectionHomeView: View {
                     .background(MobileTheme.surface,
                                 in: RoundedRectangle(cornerRadius: 10,
                                                      style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .strokeBorder(MobileTheme.hairline, lineWidth: 1)
+                    }
                     .overlay(alignment: .topTrailing) {
                         if appUpdates.updateAvailable {
                             Text("!")
@@ -494,8 +495,10 @@ private struct ConnectionHomeView: View {
     private var signalStatusBadge: some View {
         HStack(spacing: 6) {
             if session.hasNetworkConsent {
-                Image(systemName: signalSymbol)
-                    .font(.caption.weight(.bold))
+                Circle()
+                    .fill(signalDotColor)
+                    .frame(width: 6, height: 6)
+                    .accessibilityHidden(true)
             }
             Text(session.signalStatus)
                 .font(.caption.weight(.semibold))
@@ -557,38 +560,29 @@ private struct ConnectionHomeView: View {
                     connectOrPromptForPassword(for: trimmedRemoteID, viewOnly: session.connectViewOnly)
                 } label: {
                     Text(NSLocalizedString("连接", comment: ""))
-                        .font(.system(size: 16, weight: .bold))
+                        .font(.system(size: 16, weight: .semibold))
                         .lineLimit(1)
                         .minimumScaleFactor(0.65)
                         .frame(width: 96, height: 54)
                         .foregroundStyle(.white)
-                        .background {
-                            if colorScheme == .dark {
-                                Color(uiColor: MobileTheme.primaryFill)
-                            } else {
-                                LinearGradient(colors: [connectionAccent, connectionAccentEnd],
-                                               startPoint: .topLeading, endPoint: .bottomTrailing)
-                            }
-                        }
+                        .background(Color(uiColor: MobileTheme.primaryFill))
                         .clipShape(RoundedRectangle(cornerRadius: 12,
                                                     style: .continuous))
-                        .shadow(color: colorScheme == .dark ? .clear : connectionAccent.opacity(0.24),
-                                radius: 8, y: 4)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressScaleButtonStyle())
                 .disabled(trimmedRemoteID.isEmpty || session.isConnecting)
-                .opacity(trimmedRemoteID.isEmpty || session.isConnecting ? (colorScheme == .dark ? 0.7 : 0.45) : 1)
+                .opacity(trimmedRemoteID.isEmpty || session.isConnecting ? (colorScheme == .dark ? 0.6 : 0.45) : 1)
                 .accessibilityLabel(NSLocalizedString("连接", comment: ""))
             }
         }
         .padding(18)
         .background(MobileTheme.surface,
-                    in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                    in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .stroke(MobileTheme.edge(0.28), lineWidth: 1)
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(MobileTheme.hairline, lineWidth: 1)
         }
-        .shadow(color: .black.opacity(0.055), radius: 14, y: 5)
+        .shadow(color: colorScheme == .dark ? .clear : .black.opacity(0.04), radius: 12, y: 4)
     }
 
     private var recentGroupPicker: some View {
@@ -953,29 +947,19 @@ private struct RecentConnectionCard: View {
     @State private var renaming = false
     @State private var nameDraft = ""
 
-    private var platformColors: [Color] {
+    private var platformSymbol: String {
         switch connection.platform {
-        case .windows:
-            return [Color(red: 0.12, green: 0.38, blue: 0.70),
-                    Color(red: 0.20, green: 0.48, blue: 0.77)]
-        case .linux:
-            return [Color(red: 0.63, green: 0.31, blue: 0.08),
-                    Color(red: 0.73, green: 0.39, blue: 0.12)]
-        case .macos:
-            return [Color(red: 0.43, green: 0.29, blue: 0.68),
-                    Color(red: 0.55, green: 0.39, blue: 0.77)]
-        case .ios:
-            return [Color(red: 0.08, green: 0.43, blue: 0.40),
-                    Color(red: 0.12, green: 0.51, blue: 0.47)]
-        case .unknown, .android, .harmonyos:
-            return [Color(red: 0.35, green: 0.40, blue: 0.46),
-                    Color(red: 0.45, green: 0.49, blue: 0.55)]
+        case .windows: return "display"
+        case .macos: return "laptopcomputer"
+        case .linux: return "terminal"
+        case .ios: return "iphone"
+        case .unknown, .android, .harmonyos: return "desktopcomputer"
         }
     }
 
     var body: some View {
         Button(action: connect) { connectionLabel }
-            .buttonStyle(.plain)
+            .buttonStyle(PressScaleButtonStyle())
             .contextMenu { actions }
             .overlay(alignment: .topTrailing) {
                 // The system animates the menu label. Keep the visible capsule on the card.
@@ -990,10 +974,10 @@ private struct RecentConnectionCard: View {
                     }
             }
             .background(MobileTheme.surface)
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
             .overlay {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(MobileTheme.edge(0.35), lineWidth: 1)
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(MobileTheme.hairline, lineWidth: 1)
                     .allowsHitTesting(false)
             }
             .alert(NSLocalizedString("修改名称", comment: ""), isPresented: $renaming) {
@@ -1013,16 +997,20 @@ private struct RecentConnectionCard: View {
                         .resizable()
                         .scaledToFill()
                 } else {
-                    LinearGradient(colors: platformColors,
-                                   startPoint: .topLeading,
-                                   endPoint: .bottomTrailing)
-                    Text(connection.platform.displayName)
-                        .font(.title3.weight(.semibold))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                        .foregroundStyle(.white)
-                        .padding(8)
-                        .accessibilityLabel(String(format: NSLocalizedString("被控端平台：%1$@", comment: ""), String(describing: connection.platform.displayName)))
+                    MobileTheme.placeholderSurface
+                    VStack(spacing: 6) {
+                        Image(systemName: platformSymbol)
+                            .font(.system(size: 26, weight: .light))
+                            .foregroundStyle(MobileTheme.secondary)
+                            .accessibilityHidden(true)
+                        Text(connection.platform.displayName)
+                            .font(.footnote.weight(.medium))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                            .foregroundStyle(MobileTheme.secondary)
+                    }
+                    .padding(8)
+                    .accessibilityLabel(String(format: NSLocalizedString("被控端平台：%1$@", comment: ""), String(describing: connection.platform.displayName)))
                 }
             }
             .frame(maxWidth: .infinity)
@@ -1052,13 +1040,19 @@ private struct RecentConnectionCard: View {
                             .foregroundStyle(MobileTheme.secondary)
                             .accessibilityLabel(NSLocalizedString("已保存密码", comment: ""))
                     }
+                    if !connection.remoteID.contains(":") {
+                        Circle()
+                            .fill(online ? MobileTheme.statusGreen : MobileTheme.secondary.opacity(0.45))
+                            .frame(width: 6, height: 6)
+                            .accessibilityHidden(true)
+                    }
                     Text(connection.remoteID.contains(":") ? "IP" : online ? NSLocalizedString("在线", comment: "") : NSLocalizedString("离线", comment: ""))
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(online ? MobileTheme.success : MobileTheme.secondary)
                         .accessibilityLabel(connection.remoteID.contains(":") ? "IP" : online ? NSLocalizedString("在线", comment: "") : NSLocalizedString("离线", comment: ""))
                 }
             }
-            .padding(9)
+            .padding(10)
         }
         .contentShape(Rectangle())
     }
@@ -1328,7 +1322,7 @@ private struct DevicePairingView: View {
                 if let info, let fingerprint = info["fingerprint"], let pairing = info["pairing"] {
                     Text(fingerprint.enumerated().map { index, character in
                         (index > 0 && index % 4 == 0 ? " " : "") + String(character)
-                    }.joined()).font(.footnote.monospaced()).textSelection(.enabled)
+                    }.joined()).font(.footnote.monospacedDigit()).textSelection(.enabled)
                     Button(NSLocalizedString("复制配对信息", comment: "")) {
                         UIPasteboard.general.setItems([["public.utf8-plain-text": pairing]], options: [.localOnly: true])
                         copied = true

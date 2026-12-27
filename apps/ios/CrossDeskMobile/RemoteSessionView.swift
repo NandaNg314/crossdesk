@@ -4,14 +4,14 @@ import UIKit
 import UniformTypeIdentifiers
 
 private enum RemoteKeyboardPalette {
-    static let background = Color(uiColor: MobileTheme.adaptive(.systemGray4, 0x232427))
-    static let characterKey = Color(uiColor: MobileTheme.adaptive(.white, 0x43464B))
-    static let specialKey = Color(uiColor: MobileTheme.adaptive(.systemGray2, 0x303236))
-    static let pressedKey = Color(uiColor: MobileTheme.adaptive(.systemGray3, 0x263C63))
-    static let activeKey = Color(uiColor: MobileTheme.adaptive(.white, 0x263C63))
-    static let activeText = Color(uiColor: MobileTheme.adaptive(.black, 0xECEDEF))
+    static let background = Color(uiColor: MobileTheme.dynamic(0xEAEAEF, 0x121215))
+    static let characterKey = Color(uiColor: MobileTheme.dynamic(0xFFFFFF, 0x24242B))
+    static let specialKey = Color(uiColor: MobileTheme.dynamic(0xDCDCE3, 0x1A1A20))
+    static let pressedKey = Color(uiColor: MobileTheme.dynamic(0xD0D0D8, 0x2E2E38))
+    static let activeKey = Color(uiColor: MobileTheme.dynamic(0xE5F1FD, 0x0A84FF, lightAlpha: 1, darkAlpha: 0.24))
+    static let activeText = Color(uiColor: MobileTheme.dynamic(0x0071E3, 0x64B5FF))
     static let keyText = MobileTheme.ink
-    static let keyShadow = Color.black.opacity(0.3)
+    static let keyShadow = Color.black.opacity(0.24)
 }
 
 private enum RemoteKeyboardMetrics {
@@ -1044,7 +1044,7 @@ struct RemoteSessionView: View {
         return PrivacyWarningLayout(videoBottom: bottom, limit: limit, controls: controls) {
             HStack(spacing: 0) {
                 Image(systemName: "eye").font(.system(size: 18))
-                    .foregroundStyle(Color(red: 1, green: 0.77, blue: 0.43)).accessibilityHidden(true)
+                    .foregroundStyle(MobileTheme.statusOrange).accessibilityHidden(true)
                 Text(warning).font(.subheadline).foregroundStyle(.white)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.leading, 10).padding(.vertical, 9)
@@ -1057,10 +1057,10 @@ struct RemoteSessionView: View {
             }
             .padding(.leading, 14)
             .background {
-                RoundedRectangle(cornerRadius: 14).fill(Color(red: 0.14, green: 0.15, blue: 0.17).opacity(0.95))
+                RoundedRectangle(cornerRadius: 14).fill(MobileTheme.glassSurface)
                     .onTapGesture {} // Consume taps on the banner before they reach the remote desktop.
             }
-            .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(.white.opacity(0.16)).allowsHitTesting(false) }
+            .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(MobileTheme.glassHairline).allowsHitTesting(false) }
             .id(warning)
             .onAppear { UIAccessibility.post(notification: .announcement, argument: warning) }
         }
@@ -2139,7 +2139,7 @@ private extension SessionTransfers.Item {
     var statusColor: Color {
         switch state {
         case .completed, .saved:
-            return Color(uiColor: MobileTheme.adaptive(UIColor(red: 0.10, green: 0.49, blue: 0.22, alpha: 1), 0x9AE1BC))
+            return MobileTheme.success
         case .failed: return MobileTheme.error
         case .sending, .receiving: return MobileTheme.accent
         case .queued: return MobileTheme.secondary

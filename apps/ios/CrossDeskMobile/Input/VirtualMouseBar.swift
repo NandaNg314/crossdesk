@@ -2,15 +2,12 @@ import SwiftUI
 import UIKit
 
 private enum MousePalette {
-    static let fillOpacity: CGFloat = 0.55
-    static let activeOpacity: CGFloat = 0.85
-    static let border = MobileTheme.adaptive(
-        UIColor(red: 212 / 255, green: 218 / 255, blue: 226 / 255, alpha: 1), 0x393B40)
-    static let pressed = MobileTheme.adaptive(
-        UIColor(red: 46 / 255, green: 122 / 255, blue: 219 / 255, alpha: 1), 0x3567DB)
-    static let button = MobileTheme.adaptive(UIColor(white: 194 / 255, alpha: 1), 0x727272)
-    static let ink = MobileTheme.adaptive(
-        UIColor(red: 48 / 255, green: 54 / 255, blue: 64 / 255, alpha: 1), 0xFFFFFF)
+    static let fillOpacity: CGFloat = 0.78
+    static let activeOpacity: CGFloat = 0.92
+    static let border = MobileTheme.dynamic(0x000000, 0xFFFFFF, lightAlpha: 0.14, darkAlpha: 0.16)
+    static let pressed = MobileTheme.primaryFill
+    static let button = MobileTheme.dynamic(0xE5E5EA, 0x1E1E24)
+    static let ink = MobileTheme.dynamic(0x1D1D1F, 0xEDEDEF)
 }
 
 /// The arrow tip and the video pixel underneath it share one normalized target.

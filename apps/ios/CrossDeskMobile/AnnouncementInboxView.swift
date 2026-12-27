@@ -9,6 +9,10 @@ struct AnnouncementBadge: View {
             .frame(width: 40, height: 40)
             .background(MobileTheme.surface,
                         in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(MobileTheme.hairline, lineWidth: 1)
+            }
             .overlay(alignment: .topTrailing) {
                 if inbox.state.unread > 0 {
                     Text(inbox.state.unread > 99 ? "99+" : "\(inbox.state.unread)")
@@ -16,7 +20,7 @@ struct AnnouncementBadge: View {
                         .foregroundStyle(.white)
                         .padding(.horizontal, 4)
                         .frame(minWidth: 16, minHeight: 16)
-                        .background(.red, in: Capsule())
+                        .background(MobileTheme.statusRed, in: Capsule())
                         .offset(x: 5, y: -3)
                 }
             }
@@ -73,7 +77,7 @@ struct AnnouncementInboxView: View {
                         AnnouncementSelection(id: item.id, revision: item.revision))) {
                         HStack(alignment: .top, spacing: 10) {
                             Circle()
-                                .fill(item.read ? Color.clear : Color.accentColor)
+                                .fill(item.read ? Color.clear : MobileTheme.accent)
                                 .frame(width: 7, height: 7)
                                 .padding(.top, 7)
                                 .accessibilityHidden(true)

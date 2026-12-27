@@ -78,8 +78,16 @@ final class GamePadSurface: UIView, UIEditMenuInteractionDelegate {
         isOpaque = false
         for button in [done, profiles, add, moveTools] {
             button.tintColor = .white
-            button.backgroundColor = UIColor(white: 0.15, alpha: 0.75)
-            button.layer.cornerRadius = 14
+            if button === done {
+                // 唯一主按钮（#0A84FF）
+                button.backgroundColor = MobileTheme.color(0x0A84FF)
+                button.layer.borderWidth = 0
+            } else {
+                button.backgroundColor = MobileTheme.color(0x121215, alpha: 0.90)
+                button.layer.borderWidth = 0.75
+                button.layer.borderColor = UIColor.white.withAlphaComponent(0.12).cgColor
+            }
+            button.layer.cornerRadius = 12
             addSubview(button)
         }
         done.setImage(UIImage(systemName: "checkmark"), for: .normal)
@@ -101,7 +109,11 @@ final class GamePadSurface: UIView, UIEditMenuInteractionDelegate {
         hint.numberOfLines = 0
         hint.font = .systemFont(ofSize: 12)
         hint.textColor = .white
-        hint.backgroundColor = UIColor(white: 0.15, alpha: 0.7)
+        hint.backgroundColor = MobileTheme.color(0x121215, alpha: 0.90)
+        hint.layer.cornerRadius = 10
+        hint.layer.masksToBounds = true
+        hint.layer.borderWidth = 0.75
+        hint.layer.borderColor = UIColor.white.withAlphaComponent(0.12).cgColor
         addSubview(hint)
         addInteraction(controlMenu)
         updateTools()
@@ -495,7 +507,7 @@ final class GamePadSurface: UIView, UIEditMenuInteractionDelegate {
             let r = c.radius * CGFloat(percent) / CGFloat(c.size)
             let circle = UIBezierPath(ovalIn: CGRect(x: p.x - r, y: p.y - r, width: 2 * r, height: 2 * r))
             (selected ? UIColor(white: 0.12, alpha: 0.88) :
-                (owners[c.id] == nil ? UIColor(white: 0.22, alpha: 0.55) : UIColor.systemBlue.withAlphaComponent(0.65))).setFill()
+                (owners[c.id] == nil ? UIColor(white: 0.22, alpha: 0.55) : MobileTheme.color(0x0A84FF, alpha: 0.65))).setFill()
             circle.fill()
             if selected {
                 UIColor.black.setStroke()
