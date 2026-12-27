@@ -27,11 +27,11 @@
     "ios-arm64": {
       "version": "1.7.13-11",
       "releaseDate": "2026-12-27",
-      "patch": "1. 原生 iPhone + iPad 通用 arm64 安装包（巨魔 TrollStore 直接覆盖安装，最低 iOS 16.0，Bundle ID org.enking.crossdesk 可与官方版共存）\n2. 1:1 复刻 Android UU 远程两态拟物虚拟鼠标（收起圆形毛玻璃徽章 + 展开竖向雕塑机身、4pt 防抖死区左右键、高亮滚轮槽、= 中键拖动手柄、掌托联动拖动、右肩外侧圆形 × 收起钮，自适应手机/iPad 尺寸并记忆展开态）\n3. 全面对齐高帧率（15–240 fps）与自定义最大码率（0–100 Mbps，preset + 自定义弹窗 + 持久化）；CVPixelBufferPool 最小缓冲从 3 提至 6 减轻闪屏竞争\n4. 1:1 复刻 UU 远程 44pt 深色三栏对称键盘顶栏（左侧一键粘贴 + 输入法 / 快捷键 / 电脑键盘 + 右侧圆底 ×）；统一暗色键床与深色玻璃浮球菜单；新增顶部居中深色毛玻璃 HudToast 轻提示\n5. 保留 H.264 VideoToolbox 3 级软解降级 + OpenH264 CPU 兜底（硬解通了自动优先回 VideoToolbox）与 HakiOS 无 SEP 凭据降级修复；通过 Codemagic mac_mini_m2 构建与 verify_app_bundle.py --allow-openh264 校验",
+      "patch": "1. 原生 iPhone + iPad 通用 arm64 安装包（巨魔 TrollStore 直接覆盖安装，最低 iOS 16.0，Build 14，Bundle ID org.enking.crossdesk 可与官方版共存）\n2. 1:1 复刻 Android UU 远程两态拟物虚拟鼠标（Build 14 修复默认刚性耦合：mouseBarFollowsPointer 默认 true，机身紧贴光标左上肩且不扯飞桌面；手势划屏与 virtualPointer 双向同步；展开/收起统一由 RemoteCursorOverlay 渲染光标不丢不重；收起态圆徽章拖动独立记忆位置；提亮深色桌面机身渐变与描边对比度）\n3. 全面对齐高帧率（15–240 fps）与自定义最大码率（0–100 Mbps，preset + 自定义弹窗 + 持久化）；CVPixelBufferPool 最小缓冲从 3 提至 6 减轻闪屏竞争\n4. 1:1 复刻 UU 远程 44pt 深色三栏对称键盘顶栏（左侧一键粘贴 + 输入法 / 快捷键 / 电脑键盘 + 右侧圆底 ×）；统一暗色键床与深色玻璃浮球菜单；新增顶部居中深色毛玻璃 HudToast 轻提示\n5. 保留 H.264 VideoToolbox 3 级软解降级 + OpenH264 CPU 兜底（硬解通了自动优先回 VideoToolbox）与 HakiOS 无 SEP 凭据降级修复；通过 Codemagic mac_mini_m2 构建与 verify_app_bundle.py --allow-openh264 校验",
       "filename": "CrossDesk-iOS-v1.7.13-11-unsigned.ipa",
       "url": "https://github.com/NandaNg314/crossdesk/releases/download/v1.7.13-11/CrossDesk-iOS-v1.7.13-11-unsigned.ipa",
-      "size": 11166736,
-      "sha256": "79ac5cee227744602e8bd19ad4e1d6674be500b5961e7ba4b1dc6a1d191fcf57"
+      "size": 11168829,
+      "sha256": "e4b65fae24591a462f46d566a5528cb5bcd41239194eb011bee3f6f67d71c0a5"
     }
   }
 }
