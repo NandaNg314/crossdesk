@@ -39,7 +39,7 @@ export component HoverTooltip inherits Rectangle {
     in property <TextWrap> wrap: word-wrap;
     width: min(root.available-width, measure.preferred-width + 16px);
     height: contents.preferred-height + 12px;
-    background: #30343bf5;
+    background: UiTheme.pick(#1D1D1FF2, #1F1F24F5);
     border-radius: UiRadius.control;
     measure := Text {
         visible: false; text: root.text; font-size: ImGuiFontStyle.body;
@@ -55,38 +55,38 @@ export global FloatingBarStyle {
     out property <length> corner-radius: UiRadius.menu;
 }
 
-// Fields and selection controls share a muted fill.
+// Fields and selection controls share a neutral fill without slate blue cast.
 export global ControlStyle {
-    out property <color> surface: UiTheme.pick(#dce6f3, #303236);
-    out property <color> hover: UiTheme.pick(#cedef1, #393b40);
-    out property <color> pressed: UiTheme.pick(#bfd2ec, #43464b);
-    out property <color> selected: UiTheme.pick(#bcd4f7, #263c63);
-    out property <color> selected-hover: UiTheme.pick(#adcaf1, #314b78);
-    out property <color> selected-pressed: UiTheme.pick(#99bce8, #3c598b);
-    out property <color> selected-text: UiTheme.pick(#1d4e9e, #d6e5ff);
-    out property <color> disabled: UiTheme.pick(#f0f2f5, #2a2b2f);
-    out property <color> icon: UiTheme.pick(#52657f, #bcbfc6);
-    out property <color> input-surface: UiTheme.pick(#dee7f2, #2d2f33);
-    out property <color> input-focused: UiTheme.pick(#e5ecf5, #292c32);
-    out property <color> input-placeholder: UiTheme.pick(#566a84, #a5a9b2);
+    out property <color> surface: UiTheme.pick(#ECECF0, #1E1E24);
+    out property <color> hover: UiTheme.pick(#E2E2E8, #28282F);
+    out property <color> pressed: UiTheme.pick(#D6D6DE, #32323B);
+    out property <color> selected: UiTheme.pick(#E5F1FD, #0A84FF2E);
+    out property <color> selected-hover: UiTheme.pick(#D6E8FB, #0A84FF40);
+    out property <color> selected-pressed: UiTheme.pick(#C4DFF9, #0A84FF52);
+    out property <color> selected-text: UiTheme.pick(#005BB5, #64B5FF);
+    out property <color> disabled: UiTheme.pick(#F2F2F5, #18181C);
+    out property <color> icon: UiTheme.pick(#52525B, #A1A1AA);
+    out property <color> input-surface: UiTheme.pick(#F2F2F5, #18181D);
+    out property <color> input-focused: UiTheme.pick(white, #1D1D23);
+    out property <color> input-placeholder: UiTheme.pick(#6E6E73, #8E8E96);
     // Tint the standard Fluent editor to match the custom fields.
-    out property <color> input-tint: UiTheme.pick(#235eaa26, #8c96b00b);
-    out property <color> input-focus-tint: UiTheme.pick(#235eaa1e, #779cff13);
+    out property <color> input-tint: UiTheme.pick(#0000000A, #FFFFFF08);
+    out property <color> input-focus-tint: UiTheme.pick(#0071E30F, #0A84FF12);
 }
 
 // Keep the button surface distinct from the field fill.
 export global ButtonStyle {
     out property <color> surface: UiTheme.surface;
-    out property <color> hover: UiTheme.pick(#f0f5ff, #323439);
-    out property <color> pressed: UiTheme.pick(#dfe9fa, #3c3f44);
-    out property <color> border: UiTheme.pick(#b8c7db, #4b4d53);
-    out property <color> hover-border: UiTheme.pick(#7e9fd1, #6d717a);
-    out property <color> pressed-border: UiTheme.pick(#6488bf, #606671);
-    out property <color> disabled-border: UiTheme.pick(#dce2eb, #37393e);
-    out property <color> selected: UiTheme.pick(#3564e3, #3567db);
-    out property <color> selected-hover: UiTheme.pick(#4574f0, #3d6fe4);
-    out property <color> selected-pressed: UiTheme.pick(#254cc0, #2d58bb);
-    out property <color> danger-hover: #b42318;
+    out property <color> hover: UiTheme.pick(#F2F2F5, #1E1E24);
+    out property <color> pressed: UiTheme.pick(#E5E5EA, #28282F);
+    out property <color> border: UiTheme.pick(#00000018, #FFFFFF1A);
+    out property <color> hover-border: UiTheme.pick(#0000002B, #FFFFFF30);
+    out property <color> pressed-border: UiTheme.pick(#00000038, #FFFFFF3D);
+    out property <color> disabled-border: UiTheme.pick(#0000000D, #FFFFFF0F);
+    out property <color> selected: UiTheme.accent;
+    out property <color> selected-hover: UiTheme.accent-hover;
+    out property <color> selected-pressed: UiTheme.accent-pressed;
+    out property <color> danger-hover: UiTheme.danger-hover;
 }
 
 // ImGui loads a 32px font atlas and applies per-window font scales. These
@@ -164,8 +164,8 @@ export component IconButton inherits Rectangle {
 
     width: 30px;
     height: 30px;
-    background: touch.pressed ? (danger ? #d92d20 : root.pressed-background)
-                              : touch.has-hover ? (danger ? #f04438 : root.hover-background)
+    background: touch.pressed ? (danger ? UiTheme.danger-pressed : root.pressed-background)
+                              : touch.has-hover ? (danger ? UiTheme.danger-fill : root.hover-background)
                                                 : root.normal-background;
     border-radius: UiRadius.control;
     opacity: root.enabled ? 1 : 0.4;
@@ -199,7 +199,7 @@ export component IconButton inherits Rectangle {
         y: root.tooltip-above ? -self.height - 3px : root.height + 3px;
         width: tip.preferred-width + 12px;
         height: 24px;
-        background: #22252be8;
+        background: UiTheme.pick(#1D1D1FF2, #1F1F24F5);
         border-radius: UiRadius.control;
         z: 20;
         tip := Text {
@@ -224,8 +224,8 @@ export component ImageButton inherits Rectangle {
 
     width: 30px;
     height: 30px;
-    background: touch.pressed ? (danger ? #d92d20 : ControlStyle.pressed)
-                              : touch.has-hover ? (danger ? #f04438 : ControlStyle.hover)
+    background: touch.pressed ? (danger ? UiTheme.danger-pressed : ControlStyle.pressed)
+                              : touch.has-hover ? (danger ? UiTheme.danger-fill : ControlStyle.hover)
                                                 : transparent;
     border-radius: UiRadius.control;
 
@@ -247,7 +247,7 @@ export component ImageButton inherits Rectangle {
         y: root.height + 3px;
         width: tip.preferred-width + 12px;
         height: 24px;
-        background: #22252be8;
+        background: UiTheme.pick(#1D1D1FF2, #1F1F24F5);
         border-radius: UiRadius.control;
         z: 20;
         tip := Text {
@@ -476,8 +476,8 @@ export component MiniToggleSwitch inherits Rectangle {
 
     width: 29px;
     height: 16px;
-    background: !root.enabled ? (root.checked ? UiTheme.pick(#6e9ddacc, #466aa3cc) : UiTheme.pick(#9a9a9acc, #62656ccc))
-              : root.checked ? UiTheme.pick(#2463c7, ButtonStyle.selected) : UiTheme.pick(#9a9a9a, #62656c);
+    background: !root.enabled ? (root.checked ? UiTheme.pick(#0071E366, #0A84FF66) : UiTheme.pick(#D1D1D6, #27272E))
+              : root.checked ? UiTheme.accent : UiTheme.pick(#C7C7CC, #3A3A42);
     border-radius: 8px;
     Rectangle {
         x: root.checked ? parent.width - self.width - 2px : 2px;
@@ -495,8 +495,11 @@ export component MiniToggleSwitch inherits Rectangle {
 
 export component CompactButton inherits FlatSurface {
     in property <string> text;
+    in property <string> icon;
+    in property <length> icon-size: 11px;
     in property <length> text-size: ImGuiFontStyle.body;
     in property <bool> primary: false;
+    in property <bool> selected: false;
     in property <bool> quiet: false;
     in property <bool> enabled: true;
     callback clicked;
@@ -504,20 +507,30 @@ export component CompactButton inherits FlatSurface {
     width: 34px;
     height: 24px;
     background: !root.enabled ? (root.quiet ? transparent : ControlStyle.disabled)
-              : button-touch.pressed ? (root.primary ? UiTheme.pick(#82b8f2, #49668c) : ButtonStyle.pressed)
-              : button-touch.has-hover ? (root.primary ? UiTheme.pick(#b8d9fb, #3f4e69) : ButtonStyle.hover)
-              : root.primary ? UiTheme.pick(#a8d0fa, #314465) : root.quiet ? transparent : ButtonStyle.surface;
-    outline-enabled: !root.quiet;
+              : button-touch.pressed ? (root.primary ? ButtonStyle.selected-pressed : root.selected ? ControlStyle.selected-pressed : ButtonStyle.pressed)
+              : button-touch.has-hover ? (root.primary ? ButtonStyle.selected-hover : root.selected ? ControlStyle.selected-hover : ButtonStyle.hover)
+              : root.primary ? ButtonStyle.selected : root.selected ? ControlStyle.selected : root.quiet ? transparent : ButtonStyle.surface;
+    outline-enabled: !root.quiet && !root.primary;
     outline-color: !root.enabled ? ButtonStyle.disabled-border
-        : root.primary ? UiSurface.focus
+        : root.selected ? UiSurface.focus
         : button-touch.pressed ? ButtonStyle.pressed-border
         : button-touch.has-hover ? ButtonStyle.hover-border : ButtonStyle.border;
     border-radius: UiRadius.control;
-    animate background, outline-color { duration: 100ms; }
-    Text {
+    animate background, outline-color { duration: 150ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+    if root.icon != "": Text {
+        text: root.icon;
+        color: !root.enabled ? UiTheme.disabled-text : root.primary ? white : root.selected ? ControlStyle.selected-text : UiTheme.text;
+        font-family: "Font Awesome 6 Free";
+        font-weight: 900;
+        font-size: root.icon-size;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    if root.icon == "": Text {
         text: root.text;
-        color: root.enabled ? UiTheme.primary-text(#24272d) : UiTheme.inactive-text(#8e9298);
+        color: !root.enabled ? UiTheme.disabled-text : root.primary ? white : root.selected ? ControlStyle.selected-text : UiTheme.text;
         font-size: root.text-size;
+        font-weight: root.primary || root.selected ? 600 : 400;
         overflow: elide;
         horizontal-alignment: center;
         vertical-alignment: center;
@@ -533,17 +546,17 @@ export component PrimaryButton inherits FlatSurface {
 
     min-width: 72px;
     height: 32px;
-    background: !root.enabled ? UiTheme.pick(#b8c1d1, #52555c)
+    background: !root.enabled ? ControlStyle.disabled
               : touch.pressed ? ButtonStyle.selected-pressed
               : touch.has-hover ? ButtonStyle.selected-hover
               : ButtonStyle.selected;
     outline-enabled: false;
     border-radius: UiRadius.control;
-    animate background { duration: 100ms; }
+    animate background { duration: 150ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
 
     Text {
         text: root.text;
-        color: white;
+        color: root.enabled ? white : UiTheme.disabled-text;
         font-size: root.text-size;
         font-weight: 600;
         horizontal-alignment: center;
@@ -571,11 +584,11 @@ export component SecondaryButton inherits FlatSurface {
         : touch.pressed ? ButtonStyle.pressed-border
         : touch.has-hover ? ButtonStyle.hover-border : ButtonStyle.border;
     border-radius: UiRadius.control;
-    animate background, outline-color { duration: 100ms; }
+    animate background, outline-color { duration: 150ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
 
     Text {
         text: root.text;
-        color: root.enabled ? UiTheme.secondary-text(#303f55) : UiTheme.inactive-text(#949aa5);
+        color: root.enabled ? UiTheme.text : UiTheme.disabled-text;
         font-size: root.text-size;
         font-weight: 500;
         horizontal-alignment: center;
@@ -598,7 +611,7 @@ export component ToggleSwitch inherits Rectangle {
 
     width: 36px;
     height: 20px;
-    background: !root.enabled ? UiTheme.pick(#d0d5dd, #404248) : root.checked ? UiTheme.pick(#2463c7, ButtonStyle.selected) : UiTheme.inactive-text(#98a2b3);
+    background: !root.enabled ? UiTheme.pick(#D1D1D6, #27272E) : root.checked ? UiTheme.accent : UiTheme.pick(#C7C7CC, #3A3A42);
     border-radius: self.height / 2;
 
     Rectangle {
@@ -608,7 +621,7 @@ export component ToggleSwitch inherits Rectangle {
         height: 14px;
         border-radius: 7px;
         background: white;
-        animate x { duration: 100ms; easing: ease-in-out; }
+        animate x { duration: 150ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
     }
 
     TouchArea {
@@ -624,7 +637,7 @@ export component ToggleSwitch inherits Rectangle {
 }
 
 export component SectionTitle inherits Text {
-    color: UiTheme.secondary-text(#00000080);
+    color: UiTheme.muted-text;
     font-size: ImGuiFontStyle.section-title;
     font-weight: 500;
     vertical-alignment: center;

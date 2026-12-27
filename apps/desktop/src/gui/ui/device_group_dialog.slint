@@ -50,7 +50,7 @@ export component DeviceGroupDialog inherits Rectangle {
         group-list := FlatSurface {
             x: 18px; y: 95px; width: parent.width - 36px;
             height: min(5, max(1, root.options.length)) * 32px + 2px;
-            background: UiTheme.pick(#fbfcfd, #202124); outline-color: UiSurface.edge; border-radius: UiRadius.surface;
+            background: UiTheme.neutral-fill(#F2F2F5); outline-color: UiSurface.edge; border-radius: UiRadius.surface;
             clip: true;
             ScrollView {
                 x: 1px; y: 1px; width: parent.width - 2px; height: parent.height - 2px;
@@ -85,7 +85,7 @@ export component DeviceGroupDialog inherits Rectangle {
                             x: parent.width - 56px; y: 3px; width: 26px; height: 26px;
                             icon: FontAwesomeIcons.pen; icon-size: 12px;
                             hover-background: parent.selected ? ControlStyle.selected-pressed : ControlStyle.hover;
-                            pressed-background: parent.selected ? UiTheme.pick(#8ab1e3, #3f4e69) : ControlStyle.pressed;
+                            pressed-background: parent.selected ? ControlStyle.selected-pressed : ControlStyle.pressed;
                             accessible-role: button;
                             accessible-label: GalleryStrings.texts[220] + " " + option.name;
                             accessible-action-default => { self.clicked(); }
@@ -108,7 +108,7 @@ export component DeviceGroupDialog inherits Rectangle {
                 width: parent.width + 2 * UiRadius.surface;
                 height: parent.height + 2 * UiRadius.surface;
                 border-width: UiRadius.surface; border-radius: 2 * UiRadius.surface;
-                border-color: white;
+                border-color: UiTheme.surface;
             }
             FlatSurface {
                 width: parent.width; height: parent.height;

@@ -137,8 +137,8 @@ component StreamNotice inherits FlatSurface {
     private property <length> spinner-space: root.busy ? 24px : 0px;
     preferred-width: message.preferred-width + 24px + root.spinner-space;
     height: message.preferred-height + 20px;
-    background: UiTheme.warning-fill(#fff4d6);
-    outline-color: UiTheme.pick(#e8c56a, #a27e42);
+    background: UiTheme.warning-fill(#FFF6E5);
+    outline-color: UiTheme.pick(#FF9F0A66, #FF9F0A55);
     border-radius: UiRadius.surface;
     message := Text {
         x: 12px; y: 10px;
@@ -186,10 +186,10 @@ component ControlBarButton inherits Rectangle {
     // Share the fill with the slash cutout so every icon stays legible while
     // transitioning between idle, hover and pressed states.
     private property <color> button-fill: root.muted ? ControlStyle.disabled
-        : root.button-pressed ? (root.danger ? #7a271a : root.selected ? ControlStyle.selected-pressed : ControlStyle.pressed)
-        : root.button-hovered ? (root.danger ? (root.selected ? #912018 : ButtonStyle.danger-hover)
+        : root.button-pressed ? (root.danger ? UiTheme.danger-pressed : root.selected ? ControlStyle.selected-pressed : ControlStyle.pressed)
+        : root.button-hovered ? (root.danger ? (root.selected ? UiTheme.danger-pressed : ButtonStyle.danger-hover)
             : root.selected ? ControlStyle.selected-hover : ControlStyle.hover)
-        : root.danger ? (root.selected ? ButtonStyle.danger-hover : #d92d20)
+        : root.danger ? (root.selected ? ButtonStyle.danger-hover : UiTheme.danger-fill)
         : root.selected ? ControlStyle.selected : ControlStyle.surface;
     private property <color> button-foreground: root.muted ? UiTheme.inactive-text(#8a8f96)
         : root.danger ? white : root.selected ? ControlStyle.selected-text : UiTheme.secondary-text(#303f55);
@@ -349,7 +349,7 @@ component SensitivityRow inherits StreamSettingRow {
             // Match the travel of the Fluent slider's 20px handle.
             x: slider.x + 10px; width: slider.width - 20px;
             height: 4px; y: (slider.height - self.height) / 2;
-            background: UiTheme.pick(#d3d3d3, #404248); border-radius: 2px;
+            background: UiTheme.pick(#D1D1D6, #3A3A42); border-radius: 2px;
             pure function position-for(value: float) -> length {
                 return self.width * (value - slider.minimum) / (slider.maximum - slider.minimum);
             }
@@ -367,7 +367,7 @@ component SensitivityRow inherits StreamSettingRow {
                 width: 13px; height: self.width; border-radius: self.width / 2;
                 x: rail.position-for(slider.value) - self.width / 2;
                 y: (parent.height - self.height) / 2;
-                background: white; border-width: 1.5px; border-color: UiTheme.subtle-text(#808080);
+                background: white; border-width: 1.5px; border-color: UiSurface.hover;
             }
         }
         slider := Slider {
@@ -456,7 +456,7 @@ export global WindowsTitlebarTheme {
     in-out property <color> active-text: UiTheme.primary-text(black);
     in-out property <color> inactive-background: UiTheme.surface;
     in-out property <color> inactive-text: UiTheme.secondary-text(#666);
-    in-out property <color> highlight: #0078d4;
+    in-out property <color> highlight: #0071E3;
     in-out property <color> highlight-text: white;
     in-out property <bool> high-contrast;
 
@@ -483,7 +483,7 @@ component DisplayTabs inherits Rectangle {
     private property <bool> high-contrast: root.windows-titlebar && WindowsTitlebarTheme.high-contrast;
     private property <color> caption-text: root.windows-titlebar
         ? WindowsTitlebarTheme.caption-text(root.window-active)
-        : root.multiple ? UiTheme.pick(#48515f, #c1c6d0) : UiTheme.primary-text(#363e45);
+        : root.multiple ? UiTheme.muted-text : UiTheme.text;
     private property <int> hovered-open: -1;
     private property <int> hovered-label: -1;
     private property <int> hovered-tab: root.hovered-open >= 0 ? root.hovered-open : root.hovered-label;
@@ -493,7 +493,7 @@ component DisplayTabs inherits Rectangle {
     callback open(int);
     callback toggle-fullscreen();
     background: root.windows-titlebar ? WindowsTitlebarTheme.caption-background(root.window-active)
-        : root.multiple ? UiTheme.pick(#edf0f5, #1d1f24) : LinuxTitlebarStyle.background;
+        : root.multiple ? UiTheme.canvas : LinuxTitlebarStyle.background;
     private property <length> fullscreen-space: root.show-fullscreen-button ? 28px : 0px;
     preferred-width: strip.preferred-width + 12px + root.fullscreen-space;
     scroll := ScrollView {
@@ -515,7 +515,7 @@ component DisplayTabs inherits Rectangle {
                 private property <bool> hovered: root.hovered-tab == index;
                 private property <bool> highlighted: root.high-contrast && (self.current || self.hovered);
                 private property <color> tab-text: self.highlighted ? WindowsTitlebarTheme.highlight-text
-                    : root.multiple && self.current ? UiTheme.pick(#172236, #f0f4ff) : root.caption-text;
+                    : root.multiple && self.current ? UiTheme.text : root.caption-text;
                 // Measure the heavier face once so switching displays never moves a hit target.
                 measure := Text {
                     visible: false; text: short-label; font-size: 13px; font-weight: 600;
@@ -528,13 +528,13 @@ component DisplayTabs inherits Rectangle {
                 border-bottom-left-radius: root.multiple ? 7px : 0px;
                 border-bottom-right-radius: root.multiple ? 7px : 0px;
                 background: self.highlighted ? WindowsTitlebarTheme.highlight
-                    : root.single-windows-tab ? UiTheme.pick(#ebebeb, #393b40)
+                    : root.single-windows-tab ? ControlStyle.surface
                     : !root.multiple ? root.caption-text.with-alpha(0.08)
-                    : self.current ? UiTheme.pick(white, #363b46)
-                    : self.hovered && root.windows-titlebar ? UiTheme.pick(#e0e5ed, #2b2e36)
+                    : self.current ? UiTheme.pick(white, #1E1E24)
+                    : self.hovered && root.windows-titlebar ? ControlStyle.hover
                     : self.hovered ? root.caption-text.with-alpha(0.08) : transparent;
                 border-width: self.current && (root.multiple || root.high-contrast) ? 1px : 0px;
-                border-color: root.high-contrast ? self.tab-text : UiTheme.pick(#0d183712, #ffffff10);
+                border-color: root.high-contrast ? self.tab-text : UiSurface.edge;
                 animate background {
                     duration: 140ms;
                     easing: ease-out;
@@ -579,7 +579,7 @@ component DisplayTabs inherits Rectangle {
                     border-color: parent.tab-text;
                     background: self.hovered && !root.high-contrast ? parent.tab-text.with-alpha(0.12) : transparent;
                     private property <color> icon-color: root.high-contrast || self.hovered ? parent.tab-text
-                        : parent.current ? UiTheme.pick(#537be0, #aec6ee) : parent.tab-text.with-alpha(0.75);
+                        : parent.current ? UiTheme.accent : parent.tab-text.with-alpha(0.75);
                     private property <bool> show-icon: root.high-contrast || parent.current || parent.hovered;
                     accessible-role: button;
                     accessible-enabled: root.can-open;
@@ -660,7 +660,7 @@ component WindowsCaptionButton inherits Rectangle {
     preferred-width: 0px;
     background: !touch.has-hover ? transparent
         : WindowsTitlebarTheme.high-contrast ? WindowsTitlebarTheme.highlight
-        : root.close-button ? (touch.pressed ? #c84031 : #c42b1c)
+        : root.close-button ? (touch.pressed ? UiTheme.danger-pressed : UiTheme.danger-fill)
         : root.foreground.with-alpha(touch.pressed ? 0.06 : 0.1);
     accessible-role: button;
     accessible-label: root.label;
@@ -816,7 +816,7 @@ component DisplayFullscreenExit inherits Rectangle {
     Rectangle {
         x: (parent.width - self.width) / 2; y: -1px;
         width: 28px; height: 4px;
-        background: UiTheme.pick(#b8c7db, #52555c); border-color: ControlStyle.icon; border-width: 1px;
+        background: UiTheme.pick(#D1D1D6, #3A3A42); border-color: UiSurface.hover; border-width: 1px;
         border-bottom-left-radius: 2px; border-bottom-right-radius: 2px;
     }
     panel := Rectangle {
@@ -3242,6 +3242,8 @@ export component StreamWindow inherits Window {
                 }
                 ScrollView {
                     x: 10px; y: 32px; width: parent.width - 20px; height: parent.height - 42px;
+                    horizontal-scrollbar-policy: always-off;
+                    vertical-scrollbar-policy: as-needed;
                     VerticalLayout {
                         // Slint's ScrollView draws its vertical scrollbar over
                         // the viewport. Reserve a gutter so transfer content
@@ -3253,7 +3255,7 @@ export component StreamWindow inherits Window {
                             HorizontalLayout { height: 18px; Text { text: entry.name; color: UiTheme.text; font-size: ImGuiFontStyle.body; overflow: elide; } Text { width: 80px; text: entry.status; color: UiTheme.secondary-text(#5c6470); font-size: ImGuiFontStyle.body; horizontal-alignment: right; } }
                             Rectangle {
                                 height: 7px;
-                                background: UiTheme.pick(#dfe3e8, #404248);
+                                background: UiSurface.separator;
                                 border-radius: 3px;
 
                                 Rectangle {
@@ -3261,7 +3263,7 @@ export component StreamWindow inherits Window {
                                     y: 0px;
                                     width: parent.width * max(0, min(1, entry.progress));
                                     height: parent.height;
-                                    background: UiTheme.pick(#2463c7, UiSurface.focus);
+                                    background: UiTheme.accent;
                                     border-radius: 3px;
                                 }
                             }
@@ -3302,7 +3304,7 @@ export component StreamWindow inherits Window {
             y: root.titlebar-height;
             width: parent.width;
             height: parent.height - self.y;
-            background: #13171e;
+            background: #09090B;
             TouchArea { }
             Text {
                 x: 24px; width: parent.width - 48px;

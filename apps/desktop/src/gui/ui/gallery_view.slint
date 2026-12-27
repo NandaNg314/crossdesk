@@ -408,7 +408,7 @@ export component GalleryView inherits Rectangle {
         selection-toggle := GalleryToolbarButton {
             x: parent.width - self.width; y: 0px;
             horizontal-padding: root.toolbar-button-padding;
-            primary: root.batch;
+            selected: root.batch;
             alternate-text: GalleryStrings.texts[163];
             text: root.batch ? GalleryStrings.texts[164] : GalleryStrings.texts[163];
             clicked => { root.batch = !root.batch; root.action("selection", ""); }
@@ -531,10 +531,10 @@ export component GalleryView inherits Rectangle {
                 x: root.card-inset; y: self.x;
                 width: parent.width - self.x * 2;
                 height: root.card-preview-height;
-                background: tile.online ? #24272d : DeviceCardStyle.offline-preview;
+                background: tile.online ? #18181C : DeviceCardStyle.offline-preview;
                 if tile.has-frame && tile.online: GalleryFrame { width: parent.width; height: parent.height; device: tile; opacity: tile.stale ? 0.45 : 1; }
                 if !root.simplified && (!tile.has-frame || !tile.connected || tile.stale): Text {
-                    text: tile.status; color: tile.online ? #ffffff : DeviceCardStyle.offline-placeholder; font-size: 12px;
+                    text: tile.status; color: tile.online ? #EDEDEF : DeviceCardStyle.offline-placeholder; font-size: 12px;
                     horizontal-alignment: center; vertical-alignment: center;
                     wrap: word-wrap;
                 }
@@ -606,7 +606,7 @@ export component GalleryView inherits Rectangle {
             x: mod(root.drag-target, root.columns) * root.card-width + 1px;
             y: floor(root.drag-target / root.columns) * root.card-height + 1px;
             width: root.card-width - 2px; height: root.card-height - 2px;
-            background: #76aeea26; outline-color: UiSurface.focus;
+            background: UiTheme.accent.with-alpha(0.16); outline-color: UiSurface.focus;
         }
         if root.count == 0: Text {
             text: root.simplified
@@ -629,7 +629,7 @@ export component GalleryView inherits Rectangle {
             Rectangle {
                 width: min(focus-state.preferred-width + 16px, 110px); height: 22px;
                 border-radius: UiRadius.control;
-                background: root.controlling ? UiTheme.accent-fill(#e7f1fd) : UiTheme.pick(#f0f2f5, #2a2b2f);
+                background: root.controlling ? UiTheme.accent-fill(#E8F2FC) : UiTheme.neutral-fill(#F2F2F5);
                 focus-state := Text {
                     x: 8px; width: parent.width - 16px; height: parent.height;
                     text: root.group-controlling ? GalleryStrings.texts[171]
@@ -641,7 +641,7 @@ export component GalleryView inherits Rectangle {
             }
             GalleryToolbarButton {
                 horizontal-padding: root.toolbar-button-padding;
-                primary: root.group-controlling;
+                selected: root.group-controlling;
                 enabled: root.group-controlling || (root.focused.connected && root.focused.has-frame && !root.focused.stale);
                 text: root.group-controlling ? GalleryStrings.texts[174] : GalleryStrings.texts[175];
                 alternate-text: root.group-controlling ? GalleryStrings.texts[175] : GalleryStrings.texts[174];
@@ -659,7 +659,7 @@ export component GalleryView inherits Rectangle {
             outline-color: root.controlling ? UiSurface.focus : UiSurface.edge;
             video := Rectangle {
                 x: 4px; y: 4px; width: parent.width - 8px; height: parent.height - 8px;
-                background: root.focused.online ? #24272d : DeviceCardStyle.offline-preview;
+                background: root.focused.online ? #18181C : DeviceCardStyle.offline-preview;
                 if root.focused.has-frame && root.focused.online: GalleryFrame {
                     width: parent.width; height: parent.height; device: root.focused; controlling: root.controlling;
                     opacity: root.focused.stale || !root.focused.connected ? 0.4 : 1;
@@ -748,10 +748,10 @@ export component GalleryView inherits Rectangle {
                         accessible-action-default => { root.action("focus", tile.id); }
                         changed details => { if rail-touch.has-hover { rail-touch.show-details(); } }
                         Rectangle {
-                            x: 5px; y: 5px; width: root.rail-preview-width; height: root.rail-preview-height; background: tile.online ? #24272d : DeviceCardStyle.offline-preview;
+                            x: 5px; y: 5px; width: root.rail-preview-width; height: root.rail-preview-height; background: tile.online ? #18181C : DeviceCardStyle.offline-preview;
                             if tile.has-frame && tile.online: GalleryFrame { width: parent.width; height: parent.height; device: tile; opacity: tile.stale || !tile.connected ? 0.4 : 1; }
                             if !root.simplified && (!tile.has-frame || tile.stale || !tile.connected): Text {
-                                text: tile.status; color: tile.online ? #e2e6ed : DeviceCardStyle.offline-placeholder; font-size: 10px; overflow: elide;
+                                text: tile.status; color: tile.online ? #EDEDEF : DeviceCardStyle.offline-placeholder; font-size: 10px; overflow: elide;
                                 horizontal-alignment: center; vertical-alignment: center;
                             }
                         }
@@ -789,7 +789,7 @@ export component GalleryView inherits Rectangle {
             }
             Rectangle {
                 x: (parent.width - self.width) / 2; y: 4px; width: 36px; height: 3px; border-radius: 1.5px;
-                background: focus-divider.highlighted ? #6dabea : UiTheme.pick(#bcc4ce, #52555c);
+                background: focus-divider.highlighted ? UiTheme.accent : UiTheme.pick(#D1D1D6, #3A3A42);
             }
             divider-focus := FocusScope {
                 width: parent.width; height: parent.height;
@@ -843,7 +843,7 @@ export component GalleryView inherits Rectangle {
         }
     }
     Rectangle {
-        y: parent.height - 44px; height: 44px; background: UiTheme.pick(#fafbfc, #202124);
+        y: parent.height - 44px; height: 44px; background: UiTheme.panel;
         SurfaceSeparator { y: 0px; width: parent.width; height: 1px; outline-color: UiSurface.separator; }
     }
     // Connection status and pagination remain available in every selection state.
@@ -872,9 +872,9 @@ export component GalleryView inherits Rectangle {
         }
         pager := HorizontalLayout {
             x: parent.width - self.width; y: 0px; width: 112px; height: 24px; spacing: 6px;
-            previous-page := GalleryButton { primary: root.drag-page-direction < 0; width: 24px; text: "‹"; text-size: 16px; enabled: root.page > 0; clicked => { root.action("page", "previous"); } }
-            Text { text: (root.page + 1) + " / " + root.pages; min-width: 0px; overflow: elide; horizontal-alignment: center; vertical-alignment: center; }
-            next-page := GalleryButton { primary: root.drag-page-direction > 0; width: 24px; text: "›"; text-size: 16px; enabled: root.page + 1 < root.pages; clicked => { root.action("page", "next"); } }
+            previous-page := GalleryButton { selected: root.drag-page-direction < 0; width: 24px; icon: FontAwesomeIcons.angle-left; icon-size: 11px; enabled: root.page > 0; clicked => { root.action("page", "previous"); } }
+            Text { text: (root.page + 1) + " / " + root.pages; color: UiTheme.text; min-width: 0px; overflow: elide; horizontal-alignment: center; vertical-alignment: center; }
+            next-page := GalleryButton { selected: root.drag-page-direction > 0; width: 24px; icon: FontAwesomeIcons.angle-right; icon-size: 11px; enabled: root.page + 1 < root.pages; clicked => { root.action("page", "next"); } }
         }
     }
     // Paint the fullscreen tooltip above the grid/rail, below modal overlays.
@@ -883,7 +883,7 @@ export component GalleryView inherits Rectangle {
         y: toolbar.y; width: root.view-controls-width; height: toolbar.height; spacing: 6px;
         compact-toggle := GalleryToolbarButton {
             horizontal-padding: root.toolbar-button-padding;
-            primary: root.simplified;
+            selected: root.simplified;
             alternate-text: GalleryStrings.texts[182];
             text: root.simplified ? GalleryStrings.texts[182]
                 : GalleryStrings.texts[183];
@@ -903,10 +903,11 @@ export component GalleryView inherits Rectangle {
         private property <bool> active: root.drag-page-direction == (edge == 0 ? -1 : 1);
         x: edge == 0 ? 0px : parent.width - self.width; y: 0px;
         width: root.drag-edge-width; height: parent.height; z: 8;
-        background: self.active ? #76aeea38 : #76aeea14;
+        background: self.active ? UiTheme.accent.with-alpha(0.22) : UiTheme.accent.with-alpha(0.08);
         Text {
-            text: edge == 0 ? "‹" : "›"; font-size: 24px;
-            color: parent.active ? UiTheme.accent-text(#357bc0) : UiTheme.pick(#7ba2c9, #989ca2);
+            text: edge == 0 ? FontAwesomeIcons.angle-left : FontAwesomeIcons.angle-right;
+            font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 20px;
+            color: parent.active ? UiTheme.accent : UiTheme.muted-text;
             horizontal-alignment: center; vertical-alignment: center;
         }
     }
@@ -917,7 +918,7 @@ export component GalleryView inherits Rectangle {
         background: UiTheme.surface; outline-color: UiSurface.focus; border-radius: UiRadius.surface;
         Rectangle {
             x: 8px; y: 9px; width: 64px; height: 36px;
-            background: root.dragged-tile.online ? #24272d : DeviceCardStyle.offline-preview;
+            background: root.dragged-tile.online ? #18181C : DeviceCardStyle.offline-preview;
             if root.dragged-tile.has-frame && root.dragged-tile.online: Image {
                 x: 0px; y: 0px; width: parent.width; height: parent.height;
                 source: root.dragged-tile.frame; image-fit: contain;
@@ -945,7 +946,7 @@ export component GalleryView inherits Rectangle {
         x: clamp(root.device-tooltip-x, 8px, parent.width - self.width - 8px);
         y: clamp(root.device-tooltip-y + self.height > footer.y ? root.device-tooltip-y - self.height - 8px : root.device-tooltip-y, 4px, parent.height - self.height - 4px);
         width: min(320px, parent.width - 16px); height: device-tooltip-label.preferred-height + 16px;
-        background: #22252bf2; outline-color: UiSurface.edge; border-radius: UiRadius.control;
+        background: UiTheme.pick(#1D1D1FF2, #1F1F24F5); outline-color: UiSurface.edge; border-radius: UiRadius.control;
         device-tooltip-label := Text {
             x: 8px; y: 8px; width: parent.width - 16px;
             text: root.device-tooltip-text; color: white; font-size: 11px; wrap: word-wrap;
@@ -1023,6 +1024,8 @@ export component GalleryView inherits Rectangle {
                     x: 1px; y: 1px; width: parent.width - 2px; height: parent.height - 2px;
                     content-width: self.width - 12px;
                     content-height: max(self.height, root.recent-devices.length * 44px);
+                    horizontal-scrollbar-policy: always-off;
+                    vertical-scrollbar-policy: as-needed;
                     for device[index] in root.recent-devices: Rectangle {
                         y: index * 44px; width: recent-list.content-width; height: 44px;
                         background: device.added ? ControlStyle.disabled
@@ -1031,7 +1034,7 @@ export component GalleryView inherits Rectangle {
                         ImGuiCheckBox { x: 8px; y: 11px; enabled: !device.added; checked: device.added || device.selected; }
                         Text { x: 36px; y: 3px; width: parent.width - 126px; height: 20px; text: device.name; color: device.added ? UiTheme.inactive-text(#92969e) : UiTheme.primary-text(#24272d); font-size: 12px; overflow: elide; vertical-alignment: center; }
                         Text { x: 36px; y: 23px; width: parent.width - 126px; height: 16px; text: device.endpoint == "" ? device.id : device.endpoint; overflow: elide; font-size: 11px; color: device.added ? UiTheme.inactive-text(#92969e) : UiTheme.subtle-text(#808080); }
-                        Rectangle { x: parent.width - 74px; y: 19px; width: 6px; height: 6px; border-radius: 3px; background: !device.added && device.online ? #21b567 : UiTheme.inactive-text(#92969e); }
+                        Rectangle { x: parent.width - 74px; y: 19px; width: 6px; height: 6px; border-radius: 3px; background: !device.added && device.online ? UiTheme.status-success : UiTheme.inactive-text(#92969e); }
                         Text {
                             x: parent.width - 61px; y: 12px; width: 57px; height: 20px;
                             text: device.added ? GalleryStrings.texts[200] : device.online ? GalleryStrings.texts[166] : device.endpoint != "" ? GalleryStrings.texts[100] : GalleryStrings.texts[167];
@@ -1046,7 +1049,7 @@ export component GalleryView inherits Rectangle {
                     width: parent.width + 2 * UiRadius.surface;
                     height: parent.height + 2 * UiRadius.surface;
                     border-width: UiRadius.surface; border-radius: 2 * UiRadius.surface;
-                    border-color: white;
+                    border-color: UiTheme.surface;
                 }
                 FlatSurface {
                     width: parent.width; height: parent.height;
@@ -1080,11 +1083,13 @@ export component GalleryView inherits Rectangle {
             confirmation-list := FlatSurface {
                 x: 20px; y: 58px; width: parent.width - 40px;
                 height: clamp(root.selected-devices.length * 52px + 2px, 54px, 210px);
-                background: UiTheme.pick(#fcfdfe, #202124); outline-color: UiSurface.edge; border-radius: UiRadius.surface; clip: true;
+                background: UiTheme.neutral-fill(#F2F2F5); outline-color: UiSurface.edge; border-radius: UiRadius.surface; clip: true;
                 confirmation-scroll := ScrollView {
                     x: 1px; y: 1px; width: parent.width - 2px; height: parent.height - 2px;
                     content-width: self.width - 12px;
                     content-height: max(self.height, root.selected-devices.length * 52px);
+                    horizontal-scrollbar-policy: always-off;
+                    vertical-scrollbar-policy: as-needed;
                     for device[index] in root.selected-devices: Rectangle {
                         y: index * 52px; width: confirmation-scroll.content-width; height: 52px;
                         Text { x: 12px; y: 8px; width: parent.width - 32px - connection-badge.width; height: 18px; text: device.name; color: UiTheme.primary-text(#303740); font-size: 12px; font-weight: 600; overflow: elide; vertical-alignment: center; }
@@ -1092,8 +1097,8 @@ export component GalleryView inherits Rectangle {
                         connection-badge := Rectangle {
                             x: parent.width - self.width - 12px; y: 16px;
                             width: GalleryStrings.language == 0 ? 68px : 104px; height: 20px; border-radius: 10px;
-                            background: device.connected ? UiTheme.success-fill(#eaf6ee) : UiTheme.pick(#f0f2f5, #2a2b2f);
-                            Rectangle { x: 9px; y: 7px; width: 6px; height: 6px; border-radius: 3px; background: device.connected ? #27a762 : UiTheme.inactive-text(#a0a6b0); }
+                            background: device.connected ? UiTheme.success-fill(#EAF8EE) : UiTheme.neutral-fill(#F2F2F5);
+                            Rectangle { x: 9px; y: 7px; width: 6px; height: 6px; border-radius: 3px; background: device.connected ? UiTheme.status-success : UiTheme.inactive-text(#a0a6b0); }
                             Text { x: 21px; width: parent.width - 27px; height: parent.height; text: device.connected ? GalleryStrings.texts[202] : GalleryStrings.texts[203]; color: device.connected ? UiTheme.success-text(#348259) : UiTheme.subtle-text(#858d98); font-size: 10px; vertical-alignment: center; }
                         }
                         if index + 1 < root.selected-devices.length: SurfaceSeparator { x: 12px; y: parent.height - 1px; width: parent.width - 24px; height: 1px; outline-color: UiSurface.separator; }

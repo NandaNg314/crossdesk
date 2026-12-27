@@ -5,7 +5,7 @@ export global LinuxTitlebarStyle {
     in property <bool> native-move;
     out property <length> height: 32px;
     out property <length> corner-radius: 12px;
-    out property <color> background: UiTheme.pick(#f6f5f4, #232427);
+    out property <color> background: UiTheme.panel;
     public pure function controls-width(can-maximize: bool) -> length {
         return can-maximize ? 120px : 80px;
     }
@@ -22,9 +22,9 @@ component CaptionButton inherits Rectangle {
     height: 24px;
     y: 4px;
     border-radius: self.width / 2;
-    background: touch.pressed ? (root.close-button ? #b2161d : UiTheme.pick(#c0bfbc, #3f4e69))
-              : touch.has-hover ? (root.close-button ? #e01b24 : UiTheme.pick(#deddda, #30343c))
-              : root.window-active ? UiTheme.pick(#e6e6e6, #404248) : transparent;
+    background: touch.pressed ? (root.close-button ? UiTheme.danger-pressed : UiTheme.pick(#D6D6DE, #32323B))
+              : touch.has-hover ? (root.close-button ? UiTheme.danger-hover : UiTheme.pick(#E2E2E8, #28282F))
+              : root.window-active ? UiTheme.pick(#ECECF0, #1E1E24) : transparent;
     accessible-role: button;
     accessible-action-default => { root.clicked(); }
     @children
