@@ -149,10 +149,10 @@ final class VirtualMouseBar extends FrameLayout {
 
         // 1. Collapsed floating mini mouse badge
         collapsedButton = new FrameLayout(ui.context);
-        GradientDrawable orbBg = ui.background(0xC41D1F27, collapsedSizeDp / 2);
-        orbBg.setStroke(Math.max(1, ui.dp(1f)), 0x38FFFFFF);
+        GradientDrawable orbBg = SessionControls.glassShape(
+                ui, SessionControls.GLASS_SURFACE_88, SessionControls.GLASS_HAIRLINE_STRONG, collapsedSizeDp / 2);
         collapsedButton.setBackground(orbBg);
-        collapsedButton.setElevation(ui.dp(6));
+        collapsedButton.setElevation(ui.dp(8));
         collapsedButton.setContentDescription(L10n.tr("展开虚拟鼠标"));
         collapsedButton.addView(new CollapsedMouseGlyph(ui.context),
                 new LayoutParams(ui.dp(collapsedSizeDp * 0.5f), ui.dp(collapsedSizeDp * 0.59f), Gravity.CENTER));
@@ -219,15 +219,15 @@ final class VirtualMouseBar extends FrameLayout {
 
         // Exterior circular close ("x") button cleanly outside the right shoulder (zero overlap with Right-Click)
         FrameLayout collapseBtn = new FrameLayout(ui.context);
-        GradientDrawable closeBg = ui.background(0xC622252D, closeBadgeDp / 2);
-        closeBg.setStroke(Math.max(1, ui.dp(0.9f)), 0x45FFFFFF);
+        GradientDrawable closeBg = SessionControls.glassShape(
+                ui, SessionControls.GLASS_SURFACE_92, SessionControls.GLASS_HAIRLINE_STRONG, closeBadgeDp / 2);
         collapseBtn.setBackground(closeBg);
         collapseBtn.setElevation(ui.dp(10));
         collapseBtn.setContentDescription(L10n.tr("收起虚拟鼠标"));
         collapseBtn.setClickable(true);
         collapseBtn.setFocusable(false);
         int closeIconPx = Math.max(ui.dp(9), Math.round(ui.dp(closeBadgeDp * 0.5f)));
-        collapseBtn.addView(ui.icon("close", 0xFFF2F4F8),
+        collapseBtn.addView(ui.icon("close", SessionControls.GLASS_TEXT_PRIMARY),
                 new LayoutParams(closeIconPx, closeIconPx, Gravity.CENTER));
         collapseBtn.setOnClickListener(v -> {
             v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
@@ -809,12 +809,12 @@ final class VirtualMouseBar extends FrameLayout {
             float r = body.width() * 0.48f;
 
             paint.setStyle(Paint.Style.FILL);
-            paint.setColor(Color.WHITE);
+            paint.setColor(SessionControls.GLASS_TEXT_PRIMARY);
             c.drawRoundRect(body, r, r, paint);
 
             // Top button split + scroll wheel slot cutout
             float cx = w * 0.5f;
-            paint.setColor(0xFF1D1F27);
+            paint.setColor(0xFF121215);
             paint.setStyle(Paint.Style.STROKE);
             paint.setStrokeWidth(Math.max(1.4f, w * 0.065f));
             c.drawLine(cx, body.top, cx, body.top + body.height() * 0.42f, paint);
@@ -885,13 +885,13 @@ final class VirtualMouseBar extends FrameLayout {
 
             float s = w / Math.max(1f, 98f * density);
             float u = density * s;
-            float stroke = Math.max(1.2f * density, 1.9f * u);
-            float seamStroke = Math.max(1.0f * density, 1.45f * u);
+            float stroke = Math.max(1.1f * density, 1.7f * u);
+            float seamStroke = Math.max(1.0f * density, 1.35f * u);
             float inset = stroke * 0.5f + 0.5f * u;
             bodyRect.set(inset, inset, w - inset, h - inset);
 
-            float rTop = 37f * u;
-            float rBot = 40f * u;
+            float rTop = 36f * u;
+            float rBot = 39f * u;
             float[] radii = {rTop, rTop, rTop, rTop, rBot, rBot, rBot, rBot};
             bodyPath.reset();
             bodyPath.addRoundRect(bodyRect, radii, Path.Direction.CW);
@@ -899,10 +899,10 @@ final class VirtualMouseBar extends FrameLayout {
             if (bodyGradient == null || cachedHeight != (int) h) {
                 cachedHeight = (int) h;
                 bodyGradient = new LinearGradient(0f, 0f, 0f, h,
-                        0xF0E8EEF9, 0xE8D5DFEF, Shader.TileMode.CLAMP);
+                        0xEB1B1B20, 0xEB121215, Shader.TileMode.CLAMP);
             }
 
-            // 1. Frosted cool-white/ice-blue body fill
+            // 1. Dark glass body fill (#121215 ~92% surface)
             paint.setStyle(Paint.Style.FILL);
             paint.setShader(bodyGradient);
             canvas.drawPath(bodyPath, paint);
@@ -917,37 +917,37 @@ final class VirtualMouseBar extends FrameLayout {
                 canvas.clipPath(bodyPath);
                 paint.setStyle(Paint.Style.FILL);
                 if (leftPressed) {
-                    paint.setColor(0x885B9CFF);
+                    paint.setColor(0x660A84FF);
                     clipRect.set(0f, 0f, cx, seamY);
                     canvas.drawRect(clipRect, paint);
                 }
                 if (rightPressed) {
-                    paint.setColor(0x885B9CFF);
+                    paint.setColor(0x660A84FF);
                     clipRect.set(cx, 0f, w, seamY);
                     canvas.drawRect(clipRect, paint);
                 }
                 if (palmActive) {
-                    paint.setColor(0x325B9CFF);
+                    paint.setColor(0x280A84FF);
                     clipRect.set(0f, seamY, w, h);
                     canvas.drawRect(clipRect, paint);
                 }
                 canvas.restoreToCount(save);
             }
 
-            // 3. Internal button & palm seam lines
+            // 3. Internal button & palm hairline seams
             int seamSave = canvas.save();
             canvas.clipPath(bodyPath);
             paint.setStyle(Paint.Style.STROKE);
             paint.setStrokeWidth(seamStroke);
-            paint.setColor(0xFF9AA3B3);
+            paint.setColor(0x22FFFFFF);
             canvas.drawLine(bodyRect.left, seamY, bodyRect.right, seamY, paint);
             canvas.drawLine(cx, bodyRect.top, cx, seamY, paint);
             canvas.restoreToCount(seamSave);
 
-            // 4. Outer slate-silver border + subtle inner rim highlight
+            // 4. Outer glass hairline rim
             paint.setStyle(Paint.Style.STROKE);
             paint.setStrokeWidth(stroke);
-            paint.setColor(0xFF7B8596);
+            paint.setColor(0x36FFFFFF);
             canvas.drawPath(bodyPath, paint);
 
             // 5. Center Scroll Wheel stadium pill (scaled proportionally)
@@ -958,38 +958,41 @@ final class VirtualMouseBar extends FrameLayout {
             float wheelR = wheelW * 0.5f;
 
             paint.setStyle(Paint.Style.FILL);
-            paint.setColor(wheelActive ? 0xFFDCE9FF : 0xFFF4F7FD);
+            paint.setColor(wheelActive ? 0x330A84FF : SessionControls.GLASS_CONTROL);
             canvas.drawRoundRect(wheelRect, wheelR, wheelR, paint);
 
             paint.setStyle(Paint.Style.STROKE);
             paint.setStrokeWidth(seamStroke);
-            paint.setColor(wheelActive ? 0xFF2E7ADB : 0xFF8891A2);
+            paint.setColor(wheelActive ? SessionControls.GLASS_ACCENT : 0x26FFFFFF);
             canvas.drawRoundRect(wheelRect, wheelR, wheelR, paint);
 
-            // Solid upward & downward triangles + center pivot dot inside wheel
-            paint.setStyle(Paint.Style.FILL);
-            float triHalfW = 3.0f * u;
-            float triH = 3.8f * u;
+            // Linear upward & downward chevrons + center pivot dot inside wheel
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            paint.setStrokeJoin(Paint.Join.ROUND);
+            paint.setStrokeWidth(Math.max(1.1f * density, 1.55f * u));
+            float chevHalfW = 3.2f * u;
+            float chevH = 3.0f * u;
 
-            float upTipY = wheelRect.top + 6.4f * u;
-            paint.setColor(wheelActive && wheelDir > 0 ? 0xFF2E7ADB : 0xFF768092);
+            float upTipY = wheelRect.top + 6.8f * u;
+            paint.setColor(wheelActive && wheelDir > 0 ? SessionControls.GLASS_ACCENT : SessionControls.GLASS_ICON_MUTED);
             triPath.reset();
-            triPath.moveTo(cx, upTipY);
-            triPath.lineTo(cx - triHalfW, upTipY + triH);
-            triPath.lineTo(cx + triHalfW, upTipY + triH);
-            triPath.close();
+            triPath.moveTo(cx - chevHalfW, upTipY + chevH);
+            triPath.lineTo(cx, upTipY);
+            triPath.lineTo(cx + chevHalfW, upTipY + chevH);
             canvas.drawPath(triPath, paint);
 
-            paint.setColor(0xFF9AA3B3);
-            canvas.drawCircle(cx, wheelRect.centerY(), Math.max(0.9f * density, 1.35f * u), paint);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(0x55FFFFFF);
+            canvas.drawCircle(cx, wheelRect.centerY(), Math.max(0.9f * density, 1.3f * u), paint);
 
-            float downTipY = wheelRect.bottom - 6.4f * u;
-            paint.setColor(wheelActive && wheelDir < 0 ? 0xFF2E7ADB : 0xFF768092);
+            paint.setStyle(Paint.Style.STROKE);
+            float downTipY = wheelRect.bottom - 6.8f * u;
+            paint.setColor(wheelActive && wheelDir < 0 ? SessionControls.GLASS_ACCENT : SessionControls.GLASS_ICON_MUTED);
             triPath.reset();
-            triPath.moveTo(cx, downTipY);
-            triPath.lineTo(cx - triHalfW, downTipY - triH);
-            triPath.lineTo(cx + triHalfW, downTipY - triH);
-            triPath.close();
+            triPath.moveTo(cx - chevHalfW, downTipY - chevH);
+            triPath.lineTo(cx, downTipY);
+            triPath.lineTo(cx + chevHalfW, downTipY - chevH);
             canvas.drawPath(triPath, paint);
 
             // 6. Center Middle ("=") pill straddling the horizontal seam
@@ -999,18 +1002,18 @@ final class VirtualMouseBar extends FrameLayout {
             float midR = 7.5f * u;
 
             paint.setStyle(Paint.Style.FILL);
-            paint.setColor(middlePressed ? 0xFF2E7ADB : 0xFFF4F7FD);
+            paint.setColor(middlePressed ? SessionControls.GLASS_ACCENT : SessionControls.GLASS_CONTROL);
             canvas.drawRoundRect(midRect, midR, midR, paint);
 
             paint.setStyle(Paint.Style.STROKE);
             paint.setStrokeWidth(seamStroke);
-            paint.setColor(middlePressed ? 0xFF1F61C7 : 0xFF8891A2);
+            paint.setColor(middlePressed ? SessionControls.GLASS_ACCENT : 0x26FFFFFF);
             canvas.drawRoundRect(midRect, midR, midR, paint);
 
             // Dual parallel "=" strokes
             paint.setStrokeCap(Paint.Cap.ROUND);
             paint.setStrokeWidth(Math.max(1.1f * density, 1.65f * u));
-            paint.setColor(middlePressed ? Color.WHITE : 0xFF768092);
+            paint.setColor(middlePressed ? Color.WHITE : SessionControls.GLASS_TEXT_PRIMARY);
             float eqHalfW = 3.5f * u;
             float eqGap = 1.9f * u;
             canvas.drawLine(cx - eqHalfW, seamY - eqGap, cx + eqHalfW, seamY - eqGap, paint);

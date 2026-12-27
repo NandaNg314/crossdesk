@@ -6,16 +6,21 @@ import android.content.SharedPreferences;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.Typeface;
 import android.text.InputFilter;
 import android.text.InputType;
+import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
-import android.widget.Button;
+import android.view.ViewGroup;
+import android.widget.ArrayAdapter;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.TextView;
 import android.widget.Toast;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -29,17 +34,21 @@ import org.json.JSONObject;
 final class GamePadView extends FrameLayout {
     private static final int STICK = 1, LOOK = 2;
     private static final float TAP_SLOP_DP = 6;
-    private static final String[] ARROWS = {"↑", "←", "↓", "→"};
+    private static final String[] STICK_DIRECTION_ICONS = {
+        "chevron_up", "chevron_left", "chevron_down", "chevron_right"
+    };
     private final java.util.LinkedHashMap<Integer,String> keys = new java.util.LinkedHashMap<>();
     private final NativeSession session;
     private final RemoteVideoView video;
     private final BooleanSupplier inputEnabled;
     private final Runnable editingChanged;
     private final SharedPreferences prefs;
+    private final MobileUi ui;
     private final float density;
     private final Pad pad;
     private final LinearLayout tools;
-    private final Button profiles;
+    private final LinearLayout profilesButton;
+    private final TextView profileLabel;
     private final List<Control> controls = new ArrayList<>();
     private final List<String> names = new ArrayList<>();
     private int active, directions, minSize, maxSize, selectedId;
@@ -66,18 +75,60 @@ final class GamePadView extends FrameLayout {
         this.video = video;
         this.inputEnabled = inputEnabled;
         this.editingChanged = editingChanged;
+        ui = new MobileUi(context);
         density = getResources().getDisplayMetrics().density;
         prefs = context.getSharedPreferences("game_controls", Context.MODE_PRIVATE);
         pad = new Pad(context);
         addView(pad, new LayoutParams(-1, -1));
         tools = new LinearLayout(context);
         tools.setLayoutDirection(LAYOUT_DIRECTION_LTR);
-        tool("✓", () -> setEditing(false)).setContentDescription(L10n.tr("完成"));
-        profiles = tool("", this::chooseProfile);
-        profiles.setMaxWidth(dp(150));
-        tool("+", () -> keyDialog("add", 0).show()).setContentDescription(L10n.tr("添加控件"));
-        tool("⇅", this::moveTools).setContentDescription(L10n.tr("上下切换编辑栏"));
-        LayoutParams pos = new LayoutParams(-2, dp(44), Gravity.TOP | Gravity.LEFT);
+        tools.setGravity(Gravity.CENTER_VERTICAL);
+        tools.setPadding(dp(6), dp(6), dp(6), dp(6));
+        tools.setBackground(SessionControls.glassShape(
+                density, SessionControls.GLASS_SURFACE_92, SessionControls.GLASS_HAIRLINE, 14));
+        tools.setElevation(dp(10));
+
+        // 唯一主按钮（#0A84FF）配单色线性对勾矢量图标
+        toolIcon("check", Color.WHITE, SessionControls.GLASS_ACCENT, Color.TRANSPARENT,
+                L10n.tr("完成"), () -> setEditing(false), true);
+
+        profilesButton = new LinearLayout(context);
+        profilesButton.setOrientation(LinearLayout.HORIZONTAL);
+        profilesButton.setGravity(Gravity.CENTER_VERTICAL);
+        profilesButton.setMinimumWidth(dp(44));
+        profilesButton.setMinimumHeight(dp(44));
+        profilesButton.setPadding(dp(12), 0, dp(10), 0);
+        profilesButton.setBackground(SessionControls.glassShape(
+                density, SessionControls.GLASS_CONTROL, SessionControls.GLASS_HAIRLINE, 10));
+        profilesButton.setClickable(true);
+        profilesButton.setFocusable(true);
+        profilesButton.setOnClickListener(v -> chooseProfile());
+        SessionControls.bindPressScale(profilesButton);
+
+        profileLabel = new TextView(context);
+        profileLabel.setTextColor(SessionControls.GLASS_TEXT_PRIMARY);
+        profileLabel.setTextSize(13);
+        profileLabel.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        profileLabel.setIncludeFontPadding(false);
+        profileLabel.setSingleLine(true);
+        profileLabel.setEllipsize(TextUtils.TruncateAt.END);
+        profileLabel.setMaxWidth(dp(150));
+        profilesButton.addView(profileLabel, new LinearLayout.LayoutParams(-2, -2));
+
+        LinearLayout.LayoutParams chevLp = new LinearLayout.LayoutParams(dp(14), dp(14));
+        chevLp.leftMargin = dp(6);
+        profilesButton.addView(ui.icon("chevron_down", SessionControls.GLASS_ICON_MUTED), chevLp);
+
+        LinearLayout.LayoutParams profLp = new LinearLayout.LayoutParams(-2, dp(44));
+        profLp.rightMargin = dp(6);
+        tools.addView(profilesButton, profLp);
+
+        toolIcon("plus", SessionControls.GLASS_TEXT_PRIMARY,
+                SessionControls.GLASS_CONTROL, SessionControls.GLASS_HAIRLINE,
+                L10n.tr("添加控件"), () -> keyDialog("add", 0).show(), true);
+        toolDrawable(R.drawable.ic_session_swap_vert, L10n.tr("上下切换编辑栏"), this::moveTools, false);
+
+        LayoutParams pos = new LayoutParams(-2, dp(56), Gravity.TOP | Gravity.LEFT);
         pos.setMargins(dp(12), dp(12), dp(12), dp(12));
         addView(tools, pos);
         updateTools();
@@ -85,22 +136,38 @@ final class GamePadView extends FrameLayout {
     private int dp(float value) {
         return Math.round(value * density);
     }
-    private Button tool(String text, Runnable action) {
-        Button b = new Button(getContext());
-        b.setText(text);
-        b.setTextColor(Color.WHITE);
-        b.setBackgroundColor(0xb0404448);
-        b.setMinWidth(dp(44));
-        b.setMinimumWidth(dp(44));
-        b.setPadding(dp(8), 0, dp(8), 0);
-        b.setAllCaps(false);
-        b.setSingleLine();
-        b.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -1);
-        lp.rightMargin = dp(4);
-        tools.addView(b, lp);
-        b.setOnClickListener(v -> action.run());
-        return b;
+    private FrameLayout toolIcon(String iconName, int iconColor, int bgColor, int strokeColor,
+                                 String description, Runnable action, boolean trailingGap) {
+        FrameLayout box = new FrameLayout(getContext());
+        box.setBackground(SessionControls.glassShape(density, bgColor, strokeColor, 10));
+        box.setContentDescription(description);
+        box.setClickable(true);
+        box.setFocusable(true);
+        box.addView(ui.icon(iconName, iconColor), new FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER));
+        box.setOnClickListener(v -> action.run());
+        SessionControls.bindPressScale(box);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(44), dp(44));
+        if (trailingGap) lp.rightMargin = dp(6);
+        tools.addView(box, lp);
+        return box;
+    }
+    private FrameLayout toolDrawable(int drawableRes, String description, Runnable action, boolean trailingGap) {
+        FrameLayout box = new FrameLayout(getContext());
+        box.setBackground(SessionControls.glassShape(
+                density, SessionControls.GLASS_CONTROL, SessionControls.GLASS_HAIRLINE, 10));
+        box.setContentDescription(description);
+        box.setClickable(true);
+        box.setFocusable(true);
+        ImageView iv = new ImageView(getContext());
+        iv.setImageResource(drawableRes);
+        iv.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        box.addView(iv, new FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER));
+        box.setOnClickListener(v -> action.run());
+        SessionControls.bindPressScale(box);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(44), dp(44));
+        if (trailingGap) lp.rightMargin = dp(6);
+        tools.addView(box, lp);
+        return box;
     }
     private void moveTools() {
         LayoutParams pos = (LayoutParams) tools.getLayoutParams();
@@ -111,7 +178,9 @@ final class GamePadView extends FrameLayout {
     private void updateTools() {
         tools.setVisibility(editing ? VISIBLE : GONE);
         int index = names.isEmpty() ? -1 : Math.max(0, Math.min(names.size() - 1, active));
-        profiles.setText(index < 0 ? "" : names.get(index) + " ▾");
+        String title = index < 0 ? "" : names.get(index);
+        profileLabel.setText(title);
+        profilesButton.setContentDescription(title.isEmpty() ? L10n.tr("布局方案") : title);
     }
     boolean isEditing() { return editing; }
     void setEditing(boolean value) {
@@ -205,22 +274,66 @@ final class GamePadView extends FrameLayout {
     private void chooseProfile() {
         if (names.isEmpty()) return;
         int current = Math.max(0, Math.min(names.size() - 1, active));
+        int profileCount = names.size();
         List<String> rows = new ArrayList<>(names);
-        rows.set(current, "✓ " + rows.get(current));
         if (canCopy)
             rows.add(L10n.tr("复制布局"));
         rows.add(L10n.tr("重命名"));
-        if (names.size() > 1)
+        int deleteIdx = -1;
+        if (profileCount > 1) {
+            deleteIdx = rows.size();
             rows.add(L10n.tr("删除"));
+        }
+        final int finalDeleteIdx = deleteIdx;
+        ArrayAdapter<String> adapter = new ArrayAdapter<String>(getContext(), 0, rows) {
+            @Override public View getView(int position, View convertView, ViewGroup parent) {
+                LinearLayout row = new LinearLayout(getContext());
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setMinimumHeight(dp(48));
+                row.setPadding(dp(20), dp(10), dp(20), dp(10));
+
+                boolean isProfile = position < profileCount;
+                boolean isCurrent = isProfile && position == current;
+                boolean isDelete = position == finalDeleteIdx;
+
+                if (isProfile) {
+                    View dot = new View(getContext());
+                    if (isCurrent) {
+                        dot.setBackground(SessionControls.glassShape(
+                                density, SessionControls.GLASS_ACCENT, Color.TRANSPARENT, 3));
+                    }
+                    LinearLayout.LayoutParams dotLp = new LinearLayout.LayoutParams(dp(6), dp(6));
+                    dotLp.rightMargin = dp(10);
+                    row.addView(dot, dotLp);
+                }
+
+                TextView label = new TextView(getContext());
+                label.setText(rows.get(position));
+                label.setTextSize(15);
+                label.setSingleLine(true);
+                label.setEllipsize(TextUtils.TruncateAt.END);
+                label.setTextColor(isDelete ? ui.red : isCurrent ? ui.blue : ui.ink);
+                if (isCurrent) label.setTypeface(null, Typeface.BOLD);
+                row.addView(label, new LinearLayout.LayoutParams(0, -2, 1f));
+
+                if (isCurrent) {
+                    LinearLayout.LayoutParams checkLp = new LinearLayout.LayoutParams(dp(16), dp(16));
+                    checkLp.leftMargin = dp(8);
+                    row.addView(ui.icon("check", ui.blue), checkLp);
+                }
+                return row;
+            }
+        };
         new AlertDialog.Builder(getContext())
             .setTitle(L10n.tr("布局方案"))
-            .setItems(rows.toArray(new String[0]),
+            .setAdapter(adapter,
                 (d, i) -> {
-                    if (i < names.size())
+                    if (i < profileCount)
                         change("select", i, 0);
-                    else if (canCopy && i == names.size())
+                    else if (canCopy && i == profileCount)
                         nameProfile(true);
-                    else if (i == names.size() + (canCopy ? 1 : 0))
+                    else if (i == profileCount + (canCopy ? 1 : 0))
                         nameProfile(false);
                     else
                         new AlertDialog.Builder(getContext())
@@ -295,10 +408,30 @@ final class GamePadView extends FrameLayout {
         if (c.id == STICK) {
             String[] labels = new String[4];
             for (int i = 0; i < 4; i++)
-                labels[i] = ARROWS[i] + "   " + keyName((directions >>> (8 * i)) & 255);
+                labels[i] = keyName((directions >>> (8 * i)) & 255);
+            ArrayAdapter<String> dirAdapter = new ArrayAdapter<String>(getContext(), 0, labels) {
+                @Override public View getView(int position, View convertView, ViewGroup parent) {
+                    LinearLayout row = new LinearLayout(getContext());
+                    row.setOrientation(LinearLayout.HORIZONTAL);
+                    row.setGravity(Gravity.CENTER_VERTICAL);
+                    row.setMinimumHeight(dp(48));
+                    row.setPadding(dp(20), dp(10), dp(20), dp(10));
+                    LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(dp(18), dp(18));
+                    iconLp.rightMargin = dp(12);
+                    row.addView(ui.icon(STICK_DIRECTION_ICONS[position], ui.secondary), iconLp);
+                    TextView tv = new TextView(getContext());
+                    tv.setText(labels[position]);
+                    tv.setTextSize(15);
+                    tv.setTextColor(ui.ink);
+                    tv.setSingleLine(true);
+                    tv.setEllipsize(TextUtils.TruncateAt.END);
+                    row.addView(tv, new LinearLayout.LayoutParams(0, -2, 1f));
+                    return row;
+                }
+            };
             menu = new AlertDialog.Builder(getContext()).setTitle(L10n.tr("方向摇杆"))
                        .setNegativeButton(L10n.tr("删除"), (d, i) -> change("remove", STICK, 0))
-                       .setItems(labels, (d, i) -> keyDialog("direction", i).show());
+                       .setAdapter(dirAdapter, (d, i) -> keyDialog("direction", i).show());
         } else {
             menu = keyDialog("bind", c.id);
         }
@@ -334,7 +467,7 @@ final class GamePadView extends FrameLayout {
     @Override
     protected void onSizeChanged(int w, int h, int oldW, int oldH) {
         super.onSizeChanged(w, h, oldW, oldH);
-        profiles.setMaxWidth(Math.max(dp(44), Math.min(dp(150), w - dp(172))));
+        profileLabel.setMaxWidth(Math.max(dp(44), Math.min(dp(160), w - dp(224))));
         release();
         change("", 0, 0);
     }
@@ -589,24 +722,25 @@ final class GamePadView extends FrameLayout {
                 float r = c.radius * percent / c.size, scale = percent / 100f;
                 float x = moved && c == drag ? dragX : c.x, y = moved && c == drag ? dragY : c.y;
                 paint.setStyle(Paint.Style.FILL);
-                paint.setColor(selected ? 0xe0202020 : owners.indexOfKey(c.id) >= 0 ? 0xbe335d79 : 0x88404448);
+                paint.setColor(selected ? 0xE6182842
+                        : owners.indexOfKey(c.id) >= 0 ? 0xCC0A84FF : 0xCC121215);
                 canvas.drawCircle(x, y, r, paint);
                 paint.setStyle(Paint.Style.STROKE);
                 if (selected) {
-                    paint.setStrokeWidth(6);
-                    paint.setColor(Color.BLACK);
+                    paint.setStrokeWidth(4.5f);
+                    paint.setColor(0x88000000);
                     canvas.drawCircle(x, y, r, paint);
                 }
-                paint.setStrokeWidth(selected ? 3 : 1);
-                paint.setColor(selected ? 0xffffd341 : 0xbbffffff);
+                paint.setStrokeWidth(selected ? 2.5f : 1.1f);
+                paint.setColor(selected ? SessionControls.GLASS_ACCENT : 0x45FFFFFF);
                 canvas.drawCircle(x, y, r, paint);
                 paint.setStyle(Paint.Style.FILL);
                 if (c.id == STICK) {
-                    paint.setColor(0xaaeeeeee);
+                    paint.setColor(0xCCEDEDEF);
                     canvas.drawCircle(x + stickX * 32 * scale, y + stickY * 32 * scale, 17 * scale, paint);
                 } else {
                     String label = keyName(c.key);
-                    paint.setColor(Color.WHITE);
+                    paint.setColor(SessionControls.GLASS_TEXT_PRIMARY);
                     paint.setTextSize((label.length() > 6 ? 9 : 13) * scale);
                     paint.setTextAlign(Paint.Align.CENTER);
                     canvas.drawText(label, x, y - (paint.ascent() + paint.descent()) / 2, paint);
@@ -616,16 +750,23 @@ final class GamePadView extends FrameLayout {
             if (c != null) {
                 int percent = pinchSize > 0 ? pinchSize : c.size;
                 float x = moved && c == drag ? dragX : c.x, y = moved && c == drag ? dragY : c.y;
-                float left = Math.max(0, Math.min(getWidth() / density - 48, x - 24));
+                float left = Math.max(0, Math.min(getWidth() / density - 52, x - 26));
                 float radius = c.size > 0 ? c.radius * percent / c.size : c.radius;
-                float top = y - radius - 20;
-                if (top < 0) top = Math.min(getHeight() / density - 20, y + radius);
-                paint.setColor(Color.BLACK);
-                canvas.drawRoundRect(left, top, left + 48, top + 20, 6, 6, paint);
-                paint.setColor(0xffffd341);
+                float top = y - radius - 24;
+                if (top < 0) top = Math.min(getHeight() / density - 22, y + radius + 4);
+                paint.setStyle(Paint.Style.FILL);
+                paint.setColor(SessionControls.GLASS_SURFACE_92);
+                canvas.drawRoundRect(left, top, left + 52, top + 22, 8, 8, paint);
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeWidth(1f);
+                paint.setColor(SessionControls.GLASS_HAIRLINE_STRONG);
+                canvas.drawRoundRect(left, top, left + 52, top + 22, 8, 8, paint);
+                paint.setStyle(Paint.Style.FILL);
+                paint.setFontFeatureSettings("tnum");
+                paint.setColor(SessionControls.GLASS_ACCENT);
                 paint.setTextAlign(Paint.Align.CENTER);
-                paint.setTextSize(13);
-                canvas.drawText(percent + "%", left + 24, top + 10 - (paint.ascent() + paint.descent()) / 2, paint);
+                paint.setTextSize(12);
+                canvas.drawText(percent + "%", left + 26, top + 11 - (paint.ascent() + paint.descent()) / 2, paint);
             }
             canvas.restore();
         }
