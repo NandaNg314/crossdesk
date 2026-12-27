@@ -2,10 +2,12 @@ package cn.crossdesk.mobile;
 
 import android.app.Activity;
 import android.app.Dialog;
+import android.content.res.ColorStateList;
 import android.view.Gravity;
 import android.view.Window;
 import android.widget.CheckBox;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
 /** Explicit agreement is required; refusal dismisses only the current visit. */
@@ -17,18 +19,19 @@ final class PrivacyConsentDialog extends Dialog {
     }
     PrivacyConsentDialog(Activity activity,MobileUi ui,PrivacyPolicyDocument policy,Runnable accepted){
         super(activity);this.activity=activity;this.ui=ui;requestWindowFeature(Window.FEATURE_NO_TITLE);setCancelable(false);setCanceledOnTouchOutside(false);
-        LinearLayout sheet=ui.column();sheet.setBackground(ui.background(ui.surface,20));sheet.setClipToOutline(true);
+        LinearLayout sheet=ui.column();ui.card(sheet,20);
         TextView title=ui.text(L10n.tr("隐私政策"),17,true);title.setGravity(Gravity.CENTER);sheet.addView(title,ui.size(-1,56));ui.divider(sheet);
-        sheet.addView(policy.view(ui),new LinearLayout.LayoutParams(-1,0,1));ui.divider(sheet);
-        LinearLayout actions=ui.column();actions.setPadding(ui.dp(20),ui.dp(12),ui.dp(20),ui.dp(12));sheet.addView(actions);
-        CheckBox hasReadPolicy=new CheckBox(activity);hasReadPolicy.setText(L10n.tr("我已阅读并同意《隐私政策》"));hasReadPolicy.setTextColor(ui.ink);hasReadPolicy.setTextSize(14);hasReadPolicy.setMinHeight(ui.dp(44));actions.addView(hasReadPolicy,ui.size(-1,-2));ui.gap(actions,12);
+        ScrollView policyView=policy.view(ui);ui.hideScrollbars(policyView);
+        sheet.addView(policyView,new LinearLayout.LayoutParams(-1,0,1));ui.divider(sheet);
+        LinearLayout actions=ui.column();actions.setPadding(ui.dp(20),ui.dp(14),ui.dp(20),ui.dp(16));sheet.addView(actions);
+        CheckBox hasReadPolicy=new CheckBox(activity);hasReadPolicy.setText(L10n.tr("我已阅读并同意《隐私政策》"));hasReadPolicy.setTextColor(ui.ink);hasReadPolicy.setTextSize(14);hasReadPolicy.setMinHeight(ui.dp(44));hasReadPolicy.setButtonTintList(ColorStateList.valueOf(ui.blue));actions.addView(hasReadPolicy,ui.size(-1,-2));ui.gap(actions,12);
         TextView agree=ui.primary(L10n.tr("同意并继续"),()->{
             if(!hasReadPolicy.isChecked()||!policy.available)return;
             dismiss();accepted.run();
         });agree.setEnabled(false);agree.setAlpha(.45f);actions.addView(agree,ui.size(-1,48));
         hasReadPolicy.setOnCheckedChangeListener((button,checked)->{boolean enabled=checked&&policy.available;agree.setEnabled(enabled);agree.setAlpha(enabled?1:.45f);});
-        ui.gap(actions,12);actions.addView(ui.action(L10n.tr("暂不同意"),ui.secondary,this::dismiss),ui.size(-1,44));
-        setContentView(sheet);Window window=getWindow();if(window!=null){window.setBackgroundDrawableResource(android.R.color.transparent);window.setDimAmount(.22f);}
+        ui.gap(actions,10);actions.addView(ui.secondaryButton(L10n.tr("暂不同意"),this::dismiss),ui.size(-1,44));
+        setContentView(sheet);Window window=getWindow();if(window!=null){window.setBackgroundDrawableResource(android.R.color.transparent);window.setDimAmount(.32f);}
     }
     @Override public void show(){
         super.show();updateSize();

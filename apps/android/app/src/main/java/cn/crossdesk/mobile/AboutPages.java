@@ -2,13 +2,13 @@ package cn.crossdesk.mobile;
 
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.content.res.ColorStateList;
 import android.net.Uri;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
-import android.widget.Toast;
 import java.util.List;
 
 /** Mirrors the iOS About / component / source / document navigation. */
@@ -69,14 +69,20 @@ final class AboutPages {
         updateStatus=ui.text("",13,false);updateStatus.setPadding(ui.dp(16),ui.dp(8),ui.dp(16),ui.dp(8));version.addView(updateStatus);
         updateProgress = new ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal);
         updateProgress.setPadding(ui.dp(16), 0, ui.dp(16), 0);
+        updateProgress.setProgressTintList(ColorStateList.valueOf(ui.blue));
+        updateProgress.setProgressBackgroundTintList(ColorStateList.valueOf(ui.control));
         version.addView(updateProgress, new LinearLayout.LayoutParams(-1, ui.dp(12)));
         downloadButton = ui.action(L10n.tr("下载并安装更新"), ui.blue, activity::downloadAppUpdate);
         version.addView(downloadButton);
-        cancelDownload = ui.action(L10n.tr("取消"), ui.blue, installer::cancelDownload);
+        cancelDownload = ui.action(L10n.tr("取消"), ui.secondary, installer::cancelDownload);
         version.addView(cancelDownload);
-        checkButton=ui.action(L10n.tr("检查更新"),ui.blue,activity::checkAppUpdates);version.addView(checkButton);renderUpdates();ui.gap(content,28);
+        ui.divider(version);
+        checkButton=ui.action(L10n.tr("检查更新"),ui.blue,activity::checkAppUpdates);version.addView(checkButton);renderUpdates();
+        ui.divider(version);
         actionLink(version,L10n.tr("复制诊断 ID"),()->activity.copyDiagnostics(false));
+        ui.divider(version);
         actionLink(version,L10n.tr("复制最近故障信息"),()->activity.copyDiagnostics(true));
+        ui.gap(content,20);
         if(catalog==null){unavailable(content);return;}
         LinearLayout links=activity.section(content,"");
         activity.link(links,L10n.tr("软件许可"),"",()->component(catalog.find("crossdesk"),this::show));ui.divider(links);
@@ -135,8 +141,8 @@ final class AboutPages {
             LinearLayout row=ui.row();row.setPadding(ui.dp(16),ui.dp(12),ui.dp(12),ui.dp(12));
             LinearLayout labels=ui.column();labels.addView(ui.text(item.name,16,false));ui.gap(labels,4);
             TextView license=ui.text(item.license,12,false);license.setTextColor(ui.secondary);labels.addView(license);
-            row.addView(labels,new LinearLayout.LayoutParams(0,-2,1));TextView chevron=ui.text(" ›",23,false);chevron.setTextColor(ui.mutedIcon);row.addView(chevron);
-            row.setContentDescription(item.name+"，"+item.license);row.setClickable(true);row.setFocusable(true);row.setOnClickListener(v->component(item,this::components));list.addView(row);
+            row.addView(labels,new LinearLayout.LayoutParams(0,-2,1));row.addView(ui.icon("chevron_right",ui.mutedIcon),ui.size(16,16));
+            row.setContentDescription(item.name+"，"+item.license);row.setClickable(true);row.setFocusable(true);MobileUi.applyPressFeedback(row);row.setOnClickListener(v->component(item,this::components));list.addView(row);
         }
         activity.footer(content,L10n.tr("各组件遵循所列开源许可证，其授予的权利不受本应用普通使用条款限制。查看源码需要网络连接。"));
     }
@@ -185,7 +191,7 @@ final class AboutPages {
     private void value(LinearLayout parent,String label,String value){
         LinearLayout row=ui.row();row.setPadding(ui.dp(16),ui.dp(14),ui.dp(16),ui.dp(14));
         TextView key=ui.text(label,16,false);key.setPadding(0,0,ui.dp(16),0);row.addView(key);
-        TextView content=ui.text(value,16,false);content.setTextColor(ui.secondary);content.setGravity(Gravity.END);content.setTextIsSelectable(true);row.addView(content,new LinearLayout.LayoutParams(0,-2,1));parent.addView(row);
+        TextView content=ui.text(value,16,false);content.setTextColor(ui.secondary);content.setGravity(Gravity.END);content.setTextIsSelectable(true);ui.tabular(content);row.addView(content,new LinearLayout.LayoutParams(0,-2,1));parent.addView(row);
     }
     private void paragraph(LinearLayout parent,String text,int color){TextView view=ui.text(text,13,false);view.setTextColor(color);view.setPadding(ui.dp(16),ui.dp(12),ui.dp(16),ui.dp(12));view.setLineSpacing(ui.dp(3),1);parent.addView(view);}
     private void external(LinearLayout parent,String title,String url){
@@ -194,10 +200,10 @@ final class AboutPages {
     private void actionLink(LinearLayout parent,String title,Runnable action){TextView link=ui.action(title,ui.blue,action);link.setTypeface(android.graphics.Typeface.DEFAULT);link.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);link.setPadding(ui.dp(16),ui.dp(12),ui.dp(16),ui.dp(12));parent.addView(link);}
     private void open(String url){
         Uri uri=Uri.parse(url);if(!"https".equals(uri.getScheme())&&!"http".equals(uri.getScheme()))return;
-        try{activity.startActivity(new Intent(Intent.ACTION_VIEW,uri).addCategory(Intent.CATEGORY_BROWSABLE));}catch(ActivityNotFoundException error){Toast.makeText(activity,L10n.tr("未找到可打开链接的浏览器"),Toast.LENGTH_SHORT).show();}
+        try{activity.startActivity(new Intent(Intent.ACTION_VIEW,uri).addCategory(Intent.CATEGORY_BROWSABLE));}catch(ActivityNotFoundException error){HudToast.show(activity,L10n.tr("未找到可打开链接的浏览器"));}
     }
     private void unavailable(LinearLayout content){
-        content.setGravity(Gravity.CENTER);ui.gap(content,32);TextView icon=ui.text("▤",36,false);icon.setTextColor(ui.secondary);content.addView(icon);ui.gap(content,12);
+        content.setGravity(Gravity.CENTER);ui.gap(content,32);content.addView(ui.icon("document",ui.mutedIcon),ui.size(36,36));ui.gap(content,12);
         content.addView(ui.text(L10n.tr("无法读取开源许可"),17,true));TextView message=ui.text(L10n.tr("应用中的许可文件缺失或损坏，请重新安装应用。"),14,false);message.setGravity(Gravity.CENTER);message.setTextColor(ui.secondary);content.addView(message);
     }
 }

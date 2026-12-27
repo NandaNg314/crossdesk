@@ -13,7 +13,6 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
-import android.widget.Toast;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -63,8 +62,7 @@ final class AppUpdateInstaller {
             try {
                 activity.startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                         Uri.fromParts("package", activity.getPackageName(), null)));
-                Toast.makeText(activity, L10n.tr("请允许 CrossDesk 安装未知应用，然后返回重试。"),
-                        Toast.LENGTH_LONG).show();
+                HudToast.show(activity, L10n.tr("请允许 CrossDesk 安装未知应用，然后返回重试。"));
             } catch (ActivityNotFoundException | SecurityException error) {
                 setStatus(Status.INSTALL_FAILED);
             }

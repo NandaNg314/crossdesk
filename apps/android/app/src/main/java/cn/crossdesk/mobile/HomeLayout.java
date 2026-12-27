@@ -15,6 +15,7 @@ final class HomeLayout extends ScrollView {
     HomeLayout(MobileUi ui){
         super(ui.context);this.ui=ui;
         setOverScrollMode(View.OVER_SCROLL_NEVER);
+        ui.hideScrollbars(this);
         setFillViewport(true);setClipChildren(false);setClipToPadding(false);
         panels=new LinearLayout(ui.context){
             @Override protected void onMeasure(int widthSpec,int heightSpec){
@@ -22,7 +23,7 @@ final class HomeLayout extends ScrollView {
                 super.onMeasure(widthSpec,MeasureSpec.makeMeasureSpec(panelHeight,MeasureSpec.EXACTLY));
             }
         };panels.setGravity(Gravity.TOP);
-        panels.setPadding(ui.dp(20),ui.dp(24),ui.dp(20),ui.dp(12));
+        panels.setPadding(ui.dp(16),ui.dp(12),ui.dp(16),ui.dp(16));
         panels.setClipChildren(false);panels.setClipToPadding(false);
         addView(panels,new LayoutParams(-1,-1));
     }

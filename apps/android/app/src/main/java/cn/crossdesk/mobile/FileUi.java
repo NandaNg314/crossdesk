@@ -59,9 +59,12 @@ final class FileUi {
         int iconSize = compact ? 17 : 20;
         LinearLayout button = ui.row();
         button.setGravity(Gravity.CENTER);
-        int pad = ui.dp(compact ? 2 : 4);
+        int pad = ui.dp(compact ? 2 : 6);
         button.setPadding(pad, 0, pad, 0);
-        button.setBackground(new RippleDrawable(ColorStateList.valueOf(tint(color)), ui.background(fill, 12), null));
+        android.graphics.drawable.GradientDrawable bg = ui.background(fill, 12);
+        if (fill != Color.TRANSPARENT && fill != ui.primaryFill) bg.setStroke(ui.hairlinePx(), ui.line);
+        button.setBackground(new RippleDrawable(ColorStateList.valueOf(tint(color)), bg, null));
+        MobileUi.applyPressFeedback(button);
         button.addView(ui.icon(icon, color), ui.size(iconSize, iconSize));
         TextView text = ui.text(label, 14, true);
         text.setPaddingRelative(ui.dp(compact ? 4 : 6), 0, 0, 0);

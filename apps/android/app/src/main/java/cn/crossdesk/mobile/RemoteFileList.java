@@ -34,7 +34,7 @@ final class RemoteFileList extends BaseAdapter {
         this.session = session;
         this.showTransfers = showTransfers;
         locationBar = ui.row();
-        locationBar.setBackground(ui.background(ui.input, 10));
+        locationBar.setBackground(ui.pillBackground(ui.input, ui.line, 10));
         locationBar.setPadding(ui.dp(10), 0, ui.dp(10), 0);
         locationBar.addView(ui.icon("display", ui.secondary), ui.size(17, 17));
         location = ui.text("", 13, false);
@@ -48,22 +48,22 @@ final class RemoteFileList extends BaseAdapter {
         nav("drive", L10n.tr("磁盘"), () -> open("@roots", null));
         nav("up", L10n.tr("上级目录"), () -> open(parent, null));
         navigation.addView(ui.iconButton("refresh", L10n.tr("刷新"),
-                () -> open(session.remoteDirectory, null)), ui.size(40, 40));
+                () -> open(session.remoteDirectory, null)), ui.size(44, 44));
         menu.addView(navigation);
         ui.divider(menu);
         ui.gap(menu, 6);
         feedback = ui.action("", ui.blue, this::reload);
         feedback.setTextSize(13);
-        feedback.setMinHeight(ui.dp(36));
+        feedback.setMinHeight(ui.dp(44));
         feedback.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         menu.addView(feedback);
         list = new ListView(ui.context);
+        ui.hideScrollbars(list);
         list.setDivider(null);
         list.setAdapter(this);
         list.setOnItemClickListener((view, row, position, id) -> select(getItem(position)));
         list.setOnItemLongClickListener((view, row, position, id) -> {
-            android.widget.Toast.makeText(ui.context, getItem(position).optString("name"),
-                    android.widget.Toast.LENGTH_SHORT).show();
+            HudToast.show(ui.context, getItem(position).optString("name"));
             return true;
         });
         menu.addView(list, new LinearLayout.LayoutParams(-1, 0, 1));
@@ -71,8 +71,10 @@ final class RemoteFileList extends BaseAdapter {
         footer.setPadding(ui.dp(4), ui.dp(8), 0, 0);
         LinearLayout summary = ui.column();
         count = ui.text("", 14, true);
+        ui.tabular(count);
         total = ui.text("", 12, false);
         total.setTextColor(ui.secondary);
+        ui.tabular(total);
         summary.addView(count);
         ui.gap(summary, 2);
         summary.addView(total);
@@ -234,6 +236,7 @@ final class RemoteFileList extends BaseAdapter {
             name.setSingleLine();
             name.setEllipsize(TextUtils.TruncateAt.MIDDLE);
             size.setTextColor(ui.secondary);
+            ui.tabular(size);
             size.setPaddingRelative(0, 0, ui.dp(10), 0);
             ring.setStroke(ui.dp(1.5f), ui.mutedIcon);
             check.setPadding(ui.dp(2), ui.dp(2), ui.dp(2), ui.dp(2));
