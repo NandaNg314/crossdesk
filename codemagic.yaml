@@ -82,6 +82,25 @@ workflows:
           trap 'rm -rf "$STAGE"' EXIT
           mkdir -p "$STAGE/Payload" "$IPA_DIR"
           cp -R "$APP_PATH" "$STAGE/Payload/"
+
+          # 为巨魔/无 SEP 设备补齐 application-identifier 与 keychain-access-groups entitlement
+          cat > "$STAGE/entitlements.plist" <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>application-identifier</key>
+            <string>org.enking.crossdesk</string>
+            <key>keychain-access-groups</key>
+            <array>
+              <string>org.enking.crossdesk</string>
+            </array>
+          </dict>
+          </plist>
+          PLIST
+          codesign --force --sign - --entitlements "$STAGE/entitlements.plist" --timestamp=none "$STAGE/Payload/CrossDeskMobile.app"
+          codesign -d --entitlements - "$STAGE/Payload/CrossDeskMobile.app" 2>&1 | head -n 30
+
           ditto -c -k --norsrc --keepParent "$STAGE/Payload" "$IPA_PATH"
 
           ls -lh "$IPA_PATH"

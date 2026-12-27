@@ -2,6 +2,7 @@ import AVFoundation
 import Combine
 import CoreImage
 import CoreVideo
+import CryptoKit
 import Foundation
 import Network
 import Security
@@ -300,6 +301,7 @@ private enum RecentConnectionStore {
 
 private enum ConnectionCredentialStore {
     private static let service = "cn.crossdesk.mobile.saved-password"
+    private static let fallbackLock = NSLock()
 
     static func password(for account: String) throws -> String? {
         var attributes = query(for: account)
@@ -307,12 +309,16 @@ private enum ConnectionCredentialStore {
         attributes[kSecMatchLimit as String] = kSecMatchLimitOne
         var result: CFTypeRef?
         let status = SecItemCopyMatching(attributes as CFDictionary, &result)
-        if status == errSecItemNotFound { return nil }
-        guard status == errSecSuccess, let data = result as? Data,
-              let value = String(data: data, encoding: .utf8) else {
-            throw NSError(domain: NSOSStatusErrorDomain, code: Int(status))
+        if status == errSecSuccess, let data = result as? Data,
+           let value = String(data: data, encoding: .utf8) {
+            return value
         }
-        return value
+        // Keychain 不可用（如无 SEP 或缺少 entitlement）或未命中时回退私有沙盒文件。
+        if let data = readFallback(for: account),
+           let value = String(data: data, encoding: .utf8) {
+            return value
+        }
+        return nil
     }
 
     private static func query(for account: String) -> [String: Any] {
@@ -323,19 +329,85 @@ private enum ConnectionCredentialStore {
 
     @discardableResult
     static func save(password: String, for account: String) -> Bool {
+        let data = Data(password.utf8)
         let query = query(for: account)
-        let value = [kSecValueData as String: Data(password.utf8)]
-        let status = SecItemUpdate(query as CFDictionary, value as CFDictionary)
-        if status != errSecItemNotFound { return status == errSecSuccess }
-        var attributes = query.merging(value) { _, new in new }
-        attributes[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        return SecItemAdd(attributes as CFDictionary, nil) == errSecSuccess
+        let value = [kSecValueData as String: data]
+        var status = SecItemUpdate(query as CFDictionary, value as CFDictionary)
+        if status == errSecItemNotFound {
+            var attributes = query.merging(value) { _, new in new }
+            attributes[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            status = SecItemAdd(attributes as CFDictionary, nil)
+        }
+        if status == errSecSuccess {
+            _ = deleteFallback(for: account)
+            return true
+        }
+        return writeFallback(data, for: account)
     }
 
     @discardableResult
     static func removePassword(for account: String) -> Bool {
-        let status = SecItemDelete(query(for: account) as CFDictionary)
-        return status == errSecSuccess || status == errSecItemNotFound
+        _ = SecItemDelete(query(for: account) as CFDictionary)
+        return deleteFallback(for: account)
+    }
+
+    private static func fallbackURL(for account: String) -> URL? {
+        let fm = FileManager.default
+        guard let base = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+                ?? fm.urls(for: .documentDirectory, in: .userDomainMask).first else {
+            return nil
+        }
+        let dir = base.appendingPathComponent("CrossDeskMobile", isDirectory: true)
+            .appendingPathComponent(".cred_fallback", isDirectory: true)
+        if !fm.fileExists(atPath: dir.path) {
+            do {
+                try fm.createDirectory(at: dir, withIntermediateDirectories: true,
+                                       attributes: [.posixPermissions: 0o700])
+            } catch {
+                return nil
+            }
+        }
+        var dirURL = dir
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? dirURL.setResourceValues(values)
+        let digest = SHA256.hash(data: Data("\(service)\0\(account)".utf8))
+        let hex = digest.map { String(format: "%02x", $0) }.joined()
+        return dir.appendingPathComponent("\(hex).bin", isDirectory: false)
+    }
+
+    private static func writeFallback(_ data: Data, for account: String) -> Bool {
+        fallbackLock.lock()
+        defer { fallbackLock.unlock() }
+        guard let url = fallbackURL(for: account) else { return false }
+        do {
+            // 不使用硬件文件保护，避免无 SEP 设备写入失败。
+            try data.write(to: url, options: .atomic)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+            var fileURL = url
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            try? fileURL.setResourceValues(values)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    private static func readFallback(for account: String) -> Data? {
+        fallbackLock.lock()
+        defer { fallbackLock.unlock() }
+        guard let url = fallbackURL(for: account) else { return nil }
+        return try? Data(contentsOf: url)
+    }
+
+    private static func deleteFallback(for account: String) -> Bool {
+        fallbackLock.lock()
+        defer { fallbackLock.unlock() }
+        guard let url = fallbackURL(for: account) else { return false }
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: url.path) else { return true }
+        return (try? fm.removeItem(at: url)) != nil
     }
 
 }

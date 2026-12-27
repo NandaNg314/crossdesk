@@ -1,6 +1,7 @@
 #import "CrossDeskRTCBridge.h"
 #import "MicrophoneInput.h"
 
+#import <CommonCrypto/CommonDigest.h>
 #import <CoreMedia/CoreMedia.h>
 #import <Security/Security.h>
 #import <UIKit/UIKit.h>
@@ -165,10 +166,97 @@ NSString *IdentityCredentialAccount(NSString *host, NSInteger port) {
   return [NSString stringWithFormat:@"CrossDeskIdentity.%@.%ld", host, (long)port];
 }
 
+// Keychain 不可用（如无 SEP 或缺少 entitlement 的设备）时自动降级到 App 私有沙盒文件。
+std::mutex &FallbackCredentialMutex() {
+  static std::mutex mutex;
+  return mutex;
+}
+
+bool IsKeychainUnavailable(OSStatus status) {
+  return status != errSecSuccess && status != errSecItemNotFound &&
+         status != errSecDuplicateItem && status != errSecParam &&
+         status != errSecDecode;
+}
+
+NSString *FallbackCredentialDirectory() {
+  NSString *base = NSSearchPathForDirectoriesInDomains(
+      NSApplicationSupportDirectory, NSUserDomainMask, YES).firstObject;
+  if (base.length == 0) {
+    base = NSSearchPathForDirectoriesInDomains(
+        NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+  }
+  if (base.length == 0) return nil;
+  NSString *dir = [[base stringByAppendingPathComponent:@"CrossDeskMobile"]
+      stringByAppendingPathComponent:@".cred_fallback"];
+  NSFileManager *fm = [NSFileManager defaultManager];
+  NSError *error = nil;
+  if (![fm fileExistsAtPath:dir]) {
+    if (![fm createDirectoryAtPath:dir
+        withIntermediateDirectories:YES
+                       attributes:@{NSFilePosixPermissions: @0700}
+                            error:&error]) {
+      return nil;
+    }
+  }
+  NSURL *dirURL = [NSURL fileURLWithPath:dir isDirectory:YES];
+  [dirURL setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:nil];
+  return dir;
+}
+
+NSString *FallbackCredentialPath(NSString *service, NSString *account) {
+  NSString *dir = FallbackCredentialDirectory();
+  if (dir.length == 0 || service.length == 0 || account.length == 0) return nil;
+  NSString *composite = [NSString stringWithFormat:@"%@\0%@", service, account];
+  NSData *input = [composite dataUsingEncoding:NSUTF8StringEncoding];
+  unsigned char digest[CC_SHA256_DIGEST_LENGTH];
+  CC_SHA256(input.bytes, static_cast<CC_LONG>(input.length), digest);
+  NSMutableString *hex = [NSMutableString stringWithCapacity:CC_SHA256_DIGEST_LENGTH * 2 + 4];
+  for (int i = 0; i < CC_SHA256_DIGEST_LENGTH; ++i) {
+    [hex appendFormat:@"%02x", digest[i]];
+  }
+  [hex appendString:@".bin"];
+  return [dir stringByAppendingPathComponent:hex];
+}
+
+bool FallbackCredentialWrite(NSString *service, NSString *account, NSData *data) {
+  if (!data || data.length == 0) return false;
+  std::lock_guard<std::mutex> lock(FallbackCredentialMutex());
+  NSString *path = FallbackCredentialPath(service, account);
+  if (path.length == 0) return false;
+  // 不启用硬件文件保护选项，确保无 SEP 环境写入成功。
+  if (![data writeToFile:path options:NSDataWritingAtomic error:nil]) return false;
+  [[NSFileManager defaultManager] setAttributes:@{NSFilePosixPermissions: @0600}
+                                   ofItemAtPath:path
+                                          error:nil];
+  NSURL *fileURL = [NSURL fileURLWithPath:path isDirectory:NO];
+  [fileURL setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:nil];
+  return true;
+}
+
+NSData *FallbackCredentialRead(NSString *service, NSString *account) {
+  std::lock_guard<std::mutex> lock(FallbackCredentialMutex());
+  NSString *path = FallbackCredentialPath(service, account);
+  if (path.length == 0) return nil;
+  return [NSData dataWithContentsOfFile:path];
+}
+
+bool FallbackCredentialDelete(NSString *service, NSString *account) {
+  std::lock_guard<std::mutex> lock(FallbackCredentialMutex());
+  NSString *path = FallbackCredentialPath(service, account);
+  if (path.length == 0) return false;
+  NSFileManager *fm = [NSFileManager defaultManager];
+  if (![fm fileExistsAtPath:path]) return true;
+  return [fm removeItemAtPath:path error:nil];
+}
+
+static NSString *const kIdentityService = @"cn.crossdesk.mobile.signaling-identity";
+static NSString *const kDeviceTrustService = @"cn.crossdesk.mobile.device-trust";
+static NSString *const kDeviceTrustAccount = @"v1";
+
 NSMutableDictionary *IdentityCredentialQuery(NSString *account) {
   return [@{
     (__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
-    (__bridge id)kSecAttrService: @"cn.crossdesk.mobile.signaling-identity",
+    (__bridge id)kSecAttrService: kIdentityService,
     (__bridge id)kSecAttrAccount: account,
     (__bridge id)kSecAttrSynchronizable: @NO,
   } mutableCopy];
@@ -181,9 +269,10 @@ bool IsReusableIdentityValue(NSString *value) {
 
 OSStatus SaveIdentityCredential(NSString *account, NSString *value) {
   if (!IsReusableIdentityValue(value)) return errSecParam;
+  NSData *data = [value dataUsingEncoding:NSUTF8StringEncoding];
   NSMutableDictionary *query = IdentityCredentialQuery(account);
   NSDictionary *attributes = @{
-    (__bridge id)kSecValueData: [value dataUsingEncoding:NSUTF8StringEncoding],
+    (__bridge id)kSecValueData: data,
     (__bridge id)kSecAttrAccessible:
         (__bridge id)kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
   };
@@ -200,7 +289,14 @@ OSStatus SaveIdentityCredential(NSString *account, NSString *value) {
     }
   }
   if (status == errSecSuccess) {
+    FallbackCredentialDelete(kIdentityService, account);
     [[NSUserDefaults standardUserDefaults] removeObjectForKey:account];
+    return errSecSuccess;
+  }
+  if (IsKeychainUnavailable(status) &&
+      FallbackCredentialWrite(kIdentityService, account, data)) {
+    [[NSUserDefaults standardUserDefaults] removeObjectForKey:account];
+    return errSecSuccess;
   }
   return status;
 }
@@ -223,7 +319,20 @@ OSStatus LoadIdentityCredential(NSString *account, NSString **value) {
     [defaults removeObjectForKey:account];
     return errSecSuccess;
   }
-  if (status != errSecItemNotFound) return status;
+  if (status != errSecItemNotFound && !IsKeychainUnavailable(status)) return status;
+
+  NSData *fallback = FallbackCredentialRead(kIdentityService, account);
+  if (fallback.length > 0) {
+    NSString *stored = [[NSString alloc] initWithData:fallback encoding:NSUTF8StringEncoding];
+    if (IsReusableIdentityValue(stored)) {
+      if (status == errSecItemNotFound) {
+        SaveIdentityCredential(account, stored);
+      }
+      *value = stored;
+      return errSecSuccess;
+    }
+    FallbackCredentialDelete(kIdentityService, account);
+  }
 
   NSString *legacy = [defaults objectForKey:account];
   if (!legacy) return errSecItemNotFound;
@@ -232,9 +341,9 @@ OSStatus LoadIdentityCredential(NSString *account, NSString **value) {
     [defaults removeObjectForKey:account];
     return errSecItemNotFound;
   }
-  status = SaveIdentityCredential(account, legacy);
-  if (status == errSecSuccess) *value = legacy;
-  return status;
+  OSStatus save_status = SaveIdentityCredential(account, legacy);
+  if (save_status == errSecSuccess) *value = legacy;
+  return save_status;
 }
 
 OSStatus MigrateLegacyIdentityCredentials() {
@@ -251,7 +360,9 @@ OSStatus MigrateLegacyIdentityCredentials() {
 
 OSStatus RemoveIdentityCredential(NSString *account) {
   OSStatus status = SecItemDelete((__bridge CFDictionaryRef)IdentityCredentialQuery(account));
-  if (status == errSecSuccess || status == errSecItemNotFound) {
+  bool fallback_removed = FallbackCredentialDelete(kIdentityService, account);
+  if ((status == errSecSuccess || status == errSecItemNotFound ||
+       IsKeychainUnavailable(status)) && fallback_removed) {
     [[NSUserDefaults standardUserDefaults] removeObjectForKey:account];
     return errSecSuccess;
   }
@@ -264,8 +375,8 @@ std::unique_ptr<DeviceTrustIdentity> LoadDeviceTrustIdentity() {
   std::lock_guard<std::mutex> lock(mutex);
   NSDictionary *query = @{
     (__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
-    (__bridge id)kSecAttrService: @"cn.crossdesk.mobile.device-trust",
-    (__bridge id)kSecAttrAccount: @"v1",
+    (__bridge id)kSecAttrService: kDeviceTrustService,
+    (__bridge id)kSecAttrAccount: kDeviceTrustAccount,
     (__bridge id)kSecAttrSynchronizable: @NO,
   };
   for (int attempt = 0; attempt < 2; ++attempt) {
@@ -276,25 +387,68 @@ std::unique_ptr<DeviceTrustIdentity> LoadDeviceTrustIdentity() {
     OSStatus status = SecItemCopyMatching((__bridge CFDictionaryRef)read, &result);
     id object = CFBridgingRelease(result);
     std::string seed;
+    bool from_fallback = false;
     struct Clean { std::string& value; ~Clean() { DeviceTrustIdentity::ClearSecret(value); } } clean{seed};
     if (status == errSecSuccess && [object isKindOfClass:NSData.class]) {
       NSData *data = object;
       seed.assign(static_cast<const char *>(data.bytes), data.length);
-    } else if (status == errSecItemNotFound &&
-        ![NSUserDefaults.standardUserDefaults boolForKey:@"CrossDeskDeviceTrustInitialized.v1"]) {
-      seed = DeviceTrustIdentity::GeneratePrivateKey();
-      NSMutableDictionary *item = [query mutableCopy];
-      item[(__bridge id)kSecValueData] = [NSData dataWithBytes:seed.data() length:seed.size()];
-      item[(__bridge id)kSecAttrAccessible] = (__bridge id)kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly;
-      status = SecItemAdd((__bridge CFDictionaryRef)item, nullptr);
-      if (status == errSecDuplicateItem) continue;
-      if (status != errSecSuccess) throw std::runtime_error("Device signing identity save failed");
+    } else if (status == errSecItemNotFound) {
+      NSData *fallback = FallbackCredentialRead(kDeviceTrustService, kDeviceTrustAccount);
+      if (fallback.length > 0) {
+        seed.assign(static_cast<const char *>(fallback.bytes), fallback.length);
+        from_fallback = true;
+      } else if (![NSUserDefaults.standardUserDefaults boolForKey:@"CrossDeskDeviceTrustInitialized.v1"]) {
+        seed = DeviceTrustIdentity::GeneratePrivateKey();
+        NSData *seedData = [NSData dataWithBytes:seed.data() length:seed.size()];
+        NSMutableDictionary *item = [query mutableCopy];
+        item[(__bridge id)kSecValueData] = seedData;
+        item[(__bridge id)kSecAttrAccessible] = (__bridge id)kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly;
+        status = SecItemAdd((__bridge CFDictionaryRef)item, nullptr);
+        if (status == errSecDuplicateItem) continue;
+        if (status != errSecSuccess) {
+          if (!IsKeychainUnavailable(status) ||
+              !FallbackCredentialWrite(kDeviceTrustService, kDeviceTrustAccount, seedData)) {
+            throw std::runtime_error("Device signing identity save failed");
+          }
+          from_fallback = true;
+        }
+      } else {
+        throw std::runtime_error("Device signing identity unavailable");
+      }
+    } else if (IsKeychainUnavailable(status)) {
+      NSData *fallback = FallbackCredentialRead(kDeviceTrustService, kDeviceTrustAccount);
+      if (fallback.length > 0) {
+        seed.assign(static_cast<const char *>(fallback.bytes), fallback.length);
+        from_fallback = true;
+      } else {
+        seed = DeviceTrustIdentity::GeneratePrivateKey();
+        NSData *seedData = [NSData dataWithBytes:seed.data() length:seed.size()];
+        if (!FallbackCredentialWrite(kDeviceTrustService, kDeviceTrustAccount, seedData)) {
+          throw std::runtime_error("Device signing identity save failed");
+        }
+        from_fallback = true;
+      }
     } else {
       throw std::runtime_error("Device signing identity unavailable");
     }
-    auto identity = std::make_unique<DeviceTrustIdentity>(seed);
-    [NSUserDefaults.standardUserDefaults setBool:YES forKey:@"CrossDeskDeviceTrustInitialized.v1"];
-    return identity;
+    try {
+      auto identity = std::make_unique<DeviceTrustIdentity>(seed);
+      [NSUserDefaults.standardUserDefaults setBool:YES forKey:@"CrossDeskDeviceTrustInitialized.v1"];
+      return identity;
+    } catch (const std::exception&) {
+      if (from_fallback && attempt == 0) {
+        FallbackCredentialDelete(kDeviceTrustService, kDeviceTrustAccount);
+        seed = DeviceTrustIdentity::GeneratePrivateKey();
+        NSData *seedData = [NSData dataWithBytes:seed.data() length:seed.size()];
+        if (!FallbackCredentialWrite(kDeviceTrustService, kDeviceTrustAccount, seedData)) {
+          throw std::runtime_error("Device signing identity save failed");
+        }
+        auto identity = std::make_unique<DeviceTrustIdentity>(seed);
+        [NSUserDefaults.standardUserDefaults setBool:YES forKey:@"CrossDeskDeviceTrustInitialized.v1"];
+        return identity;
+      }
+      throw;
+    }
   }
   throw std::runtime_error("Device signing identity unavailable");
 }
