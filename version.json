@@ -23,6 +23,15 @@
       "url": "https://github.com/NandaNg314/crossdesk/releases/download/v1.7.13-11/CrossDesk-Android-v1.7.13-11-release-signed.apk",
       "size": 29303116,
       "sha256": "426b9336059af204bfc2e06b8b94d988f72dbcc207b21e02306689b756d52208"
+    },
+    "ios-arm64": {
+      "version": "1.7.13-11",
+      "releaseDate": "2026-12-27",
+      "patch": "1. 原生 iPhone + iPad 通用 arm64 未签名安装包（巨魔 TrollStore 直接安装，最低 iOS 16.0，Bundle ID org.enking.crossdesk 可与官方版共存）\n2. 全面同步 Apple HIG / Linear 视觉规范：浅色 #F5F5F7 / 深色 #09090B，纯色主色 #0071E3 / #0A84FF 去渐变，内凹槽分段控制器与高对比度开关\n3. 首页改克制 Bento 卡片 + 单色 SF Symbol 图标 + 6pt 在线圆点；键盘、隐私横幅、虚拟鼠标与游戏手柄编辑栏对齐深色玻璃表面\n4. 通过 Codemagic mac_mini_m2 云端构建与 verify_app_bundle.py 校验",
+      "filename": "CrossDesk-iOS-v1.7.13-11-unsigned.ipa",
+      "url": "https://github.com/NandaNg314/crossdesk/releases/download/v1.7.13-11/CrossDesk-iOS-v1.7.13-11-unsigned.ipa",
+      "size": 10827181,
+      "sha256": "cbdb8887d6cab7eef08787157c1c222a708e739083cfc5d50c2c3c54bc85e945"
     }
   }
 }
