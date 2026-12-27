@@ -82,6 +82,76 @@ final class SessionControls extends FrameLayout implements RemoteVideoView.Deskt
 
     static final String SWAP_MAC_CTRL_CMD_KEY = "swapMacCtrlCmd";
     static final String AUTO_KEYBOARD = "autoKeyboard";
+
+    // 会话内浮层统一深色玻璃视觉 Token（Apple HIG / Linear 深色规范）
+    static final int GLASS_SURFACE_92 = 0xEB121215;
+    static final int GLASS_SURFACE_88 = 0xE0121215;
+    static final int GLASS_SURFACE_COLLAPSED = 0xCC121215;
+    static final int GLASS_CARD = 0xFF1A1A1F;
+    static final int GLASS_CARD_ALT = 0xFF202026;
+    static final int GLASS_CONTROL = 0xFF25252C;
+    static final int GLASS_CONTROL_PRESSED = 0xFF32323B;
+    static final int GLASS_GROOVE = 0x10FFFFFF;
+    static final int GLASS_SEGMENT_ACTIVE = 0xFF2C2C33;
+    static final int GLASS_HAIRLINE = 0x12FFFFFF;
+    static final int GLASS_HAIRLINE_STRONG = 0x24FFFFFF;
+    static final int GLASS_TEXT_PRIMARY = 0xFFEDEDEF;
+    static final int GLASS_TEXT_SECONDARY = 0xFF9A9AA2;
+    static final int GLASS_ICON_MUTED = 0xFFB8B8C0;
+    static final int GLASS_ACCENT = 0xFF0A84FF;
+    static final int GLASS_ACCENT_SOFT = 0x220A84FF;
+    static final int GLASS_ACCENT_STROKE = 0x550A84FF;
+    static final int GLASS_GREEN = 0xFF30D158;
+    static final int GLASS_ORANGE = 0xFFFF9F0A;
+    static final int GLASS_RED = 0xFFFF453A;
+    static final int GLASS_RED_SOFT = 0x1FFF453A;
+    static final int GLASS_RED_STROKE = 0x40FF453A;
+    static final PathInterpolator MOTION_CURVE = new PathInterpolator(0.22f, 1f, 0.36f, 1f);
+    static final long PRESS_DURATION_MS = 150L;
+    static final float PRESS_SCALE = 0.98f;
+
+    static GradientDrawable glassShape(MobileUi ui, int fill, int stroke, int radiusDp) {
+        GradientDrawable shape = ui.background(fill, radiusDp);
+        if (stroke != Color.TRANSPARENT) {
+            shape.setStroke(Math.max(1, ui.dp(0.75f)), stroke);
+        }
+        return shape;
+    }
+
+    static GradientDrawable glassShape(float density, int fill, int stroke, float radiusDp) {
+        GradientDrawable shape = new GradientDrawable();
+        shape.setColor(fill);
+        shape.setCornerRadius(radiusDp * density);
+        if (stroke != Color.TRANSPARENT) {
+            shape.setStroke(Math.max(1, Math.round(0.75f * density)), stroke);
+        }
+        return shape;
+    }
+
+    static void animatePressScale(View view, boolean pressed) {
+        float target = pressed ? PRESS_SCALE : 1f;
+        view.animate()
+                .scaleX(target)
+                .scaleY(target)
+                .setDuration(PRESS_DURATION_MS)
+                .setInterpolator(MOTION_CURVE)
+                .start();
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    static void bindPressScale(View view) {
+        view.setOnTouchListener((v, event) -> {
+            if (!v.isEnabled() || !v.isClickable()) return false;
+            int action = event.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN) {
+                animatePressScale(v, true);
+            } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                animatePressScale(v, false);
+            }
+            return false;
+        });
+    }
+
     private boolean macHost, knownHost;
 
     private final MobileUi ui;
@@ -188,14 +258,15 @@ final class SessionControls extends FrameLayout implements RemoteVideoView.Deskt
         waiting = ui.column();
         waiting.setMinimumWidth(ui.dp(200));
         waiting.setGravity(Gravity.CENTER);
-        waiting.setPadding(ui.dp(20), ui.dp(20), ui.dp(20), ui.dp(20));
-        waiting.setBackground(ui.background(0xB0202024, 14));
+        waiting.setPadding(ui.dp(22), ui.dp(20), ui.dp(22), ui.dp(20));
+        waiting.setBackground(glassShape(ui, GLASS_SURFACE_92, GLASS_HAIRLINE, 16));
+        waiting.setElevation(ui.dp(12));
         ProgressBar progress = new ProgressBar(context);
-        progress.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(Color.WHITE));
+        progress.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(GLASS_TEXT_PRIMARY));
         waiting.addView(progress, ui.size(28, 28));
         ui.gap(waiting, 12);
         TextView message = ui.text(L10n.tr("等待远端画面…"), 14, false);
-        message.setTextColor(Color.WHITE);
+        message.setTextColor(GLASS_TEXT_PRIMARY);
         message.setGravity(Gravity.CENTER);
         waiting.addView(message);
         addView(waiting, new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.CENTER));
@@ -203,19 +274,20 @@ final class SessionControls extends FrameLayout implements RemoteVideoView.Deskt
         // Edge Quick-Action Dock
         edgeDock = ui.column();
         edgeDock.setGravity(Gravity.CENTER_HORIZONTAL);
-        edgeDock.setElevation(ui.dp(9));
+        edgeDock.setElevation(ui.dp(10));
         edgeDock.setOnGenericMotionListener(CONSUME_MOUSE_BUTTONS);
 
         dockCollapseBtn = new FrameLayout(context);
         dockCollapseBtn.setClickable(true);
         dockCollapseBtn.setFocusable(false);
         dockCollapseBtn.setOnGenericMotionListener(CONSUME_MOUSE_BUTTONS);
-        dockCollapseIcon = ui.icon("chevron_right", 0xFFD1D1D6);
-        dockCollapseBtn.addView(dockCollapseIcon, new LayoutParams(ui.dp(14), ui.dp(14), Gravity.CENTER));
+        dockCollapseIcon = ui.icon("chevron_right", GLASS_ICON_MUTED);
+        dockCollapseBtn.addView(dockCollapseIcon, new LayoutParams(ui.dp(16), ui.dp(16), Gravity.CENTER));
         attachDockDragAndTap(dockCollapseBtn, this::toggleDockCollapsed);
-        edgeDock.addView(dockCollapseBtn, new LinearLayout.LayoutParams(ui.dp(42), ui.dp(20)));
+        edgeDock.addView(dockCollapseBtn, new LinearLayout.LayoutParams(ui.dp(48), ui.dp(44)));
 
         dockButtonsBox = ui.column();
+        dockButtonsBox.setPadding(ui.dp(2), 0, ui.dp(2), ui.dp(4));
         dockButtonsBox.addView(createDockAction("controls", L10n.tr("操作"), this::openDrawer));
         dockButtonsBox.addView(createDockAction("keyboard", L10n.tr("键盘"), this::toggleKeyboard));
         dockButtonsBox.addView(createDockAction("desktop", L10n.tr("显示桌面"), actions::showDesktop));
@@ -263,15 +335,19 @@ final class SessionControls extends FrameLayout implements RemoteVideoView.Deskt
     private View createDockAction(String iconName, String title, Runnable action) {
         LinearLayout item = ui.column();
         item.setGravity(Gravity.CENTER);
-        item.setPadding(ui.dp(3), ui.dp(3), ui.dp(3), ui.dp(3));
-        item.addView(ui.icon(iconName, 0xFFF5F5F7), ui.size(16, 16));
-        ui.gap(item, 2);
+        item.setMinimumWidth(ui.dp(44));
+        item.setMinimumHeight(ui.dp(44));
+        item.setPadding(ui.dp(2), ui.dp(4), ui.dp(2), ui.dp(4));
+        item.addView(ui.icon(iconName, GLASS_TEXT_PRIMARY), ui.size(18, 18));
+        ui.gap(item, 3);
         TextView label = ui.text(title, 9, false);
-        label.setTextColor(0xFFE5E5EA);
+        label.setTextColor(GLASS_TEXT_SECONDARY);
         label.setSingleLine(true);
+        label.setEllipsize(android.text.TextUtils.TruncateAt.END);
         label.setGravity(Gravity.CENTER);
         label.setAutoSizeTextTypeUniformWithConfiguration(7, 9, 1, TypedValue.COMPLEX_UNIT_SP);
-        item.addView(label, new LinearLayout.LayoutParams(ui.dp(38), ui.dp(12)));
+        item.addView(label, new LinearLayout.LayoutParams(ui.dp(40), ui.dp(12)));
+        item.setLayoutParams(new LinearLayout.LayoutParams(ui.dp(44), ui.dp(44)));
         item.setContentDescription(title);
         item.setOnGenericMotionListener(CONSUME_MOUSE_BUTTONS);
         attachDockDragAndTap(item, action);
@@ -293,20 +369,20 @@ final class SessionControls extends FrameLayout implements RemoteVideoView.Deskt
 
     private void styleEdgeDock() {
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(dockCollapsed ? 0xA818181D : 0xC418181D);
-        float r = ui.dp(dockCollapsed ? 10 : 12);
+        bg.setColor(dockCollapsed ? GLASS_SURFACE_COLLAPSED : GLASS_SURFACE_88);
+        float r = ui.dp(dockCollapsed ? 12 : 14);
         if (dockRight) {
             bg.setCornerRadii(new float[]{r, r, 0, 0, 0, 0, r, r});
         } else {
             bg.setCornerRadii(new float[]{0, 0, r, r, r, r, 0, 0});
         }
-        bg.setStroke(Math.max(1, ui.dp(0.8f)), 0x26FFFFFF);
+        bg.setStroke(Math.max(1, ui.dp(0.75f)), GLASS_HAIRLINE);
         edgeDock.setBackground(bg);
 
         dockButtonsBox.setVisibility(dockCollapsed ? GONE : VISIBLE);
         LinearLayout.LayoutParams handleLp = (LinearLayout.LayoutParams) dockCollapseBtn.getLayoutParams();
-        handleLp.width = ui.dp(dockCollapsed ? 20 : 42);
-        handleLp.height = ui.dp(dockCollapsed ? 46 : 20);
+        handleLp.width = ui.dp(dockCollapsed ? 24 : 48);
+        handleLp.height = ui.dp(dockCollapsed ? 52 : 44);
         dockCollapseBtn.setLayoutParams(handleLp);
 
         String chevron = dockCollapsed
@@ -336,13 +412,17 @@ final class SessionControls extends FrameLayout implements RemoteVideoView.Deskt
                         startDockX = edgeDock.getTranslationX();
                         startDockY = edgeDock.getTranslationY();
                         moved = false;
+                        animatePressScale(v, true);
                         return true;
                     case MotionEvent.ACTION_MOVE:
                         if (event.getPointerId(0) != pointer) break;
                         float dx = event.getRawX() - startRawX;
                         float dy = event.getRawY() - startRawY;
                         if (!moved && Math.hypot(dx, dy) <= slop) break;
-                        moved = true;
+                        if (!moved) {
+                            moved = true;
+                            animatePressScale(v, false);
+                        }
                         int w = getWidth();
                         int h = getHeight();
                         if (w > 0 && h > 0) {
@@ -357,6 +437,7 @@ final class SessionControls extends FrameLayout implements RemoteVideoView.Deskt
                     case MotionEvent.ACTION_POINTER_UP:
                         if (event.getPointerId(event.getActionIndex()) == pointer) {
                             pointer = -1;
+                            animatePressScale(v, false);
                             if (!moved) {
                                 v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
                                 v.performClick();
@@ -367,6 +448,7 @@ final class SessionControls extends FrameLayout implements RemoteVideoView.Deskt
                         break;
                     case MotionEvent.ACTION_CANCEL:
                         pointer = -1;
+                        animatePressScale(v, false);
                         if (moved) snapDockToNearestEdge();
                         break;
                 }
@@ -518,32 +600,41 @@ final class SessionControls extends FrameLayout implements RemoteVideoView.Deskt
 
         filePanel = ui.column();
         filePanel.setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12));
-        ui.card(filePanel, 18);
+        ui.card(filePanel, 16);
         filePanel.setElevation(ui.dp(12));
         filePanel.setClickable(true);
         filePanel.setOnGenericMotionListener(CONSUME_MOUSE_BUTTONS);
 
         LinearLayout header = ui.row();
         if ("browser".equals(filePanelPage)) {
-            header.addView(ui.iconButton("back", L10n.tr("文件传输"), () -> openFilePanel("files")), ui.size(32, 34));
+            View backBtn = ui.iconButton("back", L10n.tr("文件传输"), () -> openFilePanel("files"));
+            bindPressScale(backBtn);
+            header.addView(backBtn, ui.size(44, 44));
         }
-        TextView title = ui.text(L10n.tr("browser".equals(filePanelPage) ? "远端文件" : "文件传输"), 17, true);
+        TextView title = ui.text(L10n.tr("browser".equals(filePanelPage) ? "远端文件" : "文件传输"), 16, true);
+        title.setSingleLine(true);
+        title.setEllipsize(android.text.TextUtils.TruncateAt.END);
         header.addView(title, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1));
-        header.addView(ui.iconButton("close", L10n.tr("关闭"), this::closeFilePanel), ui.size(32, 34));
+        View closeBtn = ui.iconButton("close", L10n.tr("关闭"), this::closeFilePanel);
+        bindPressScale(closeBtn);
+        header.addView(closeBtn, ui.size(44, 44));
         filePanel.addView(header);
-        ui.gap(filePanel, 9);
+        ui.gap(filePanel, 8);
 
         if ("browser".equals(filePanelPage)) {
             remoteList = new RemoteFileList(ui, filePanel, gameSession, () -> openFilePanel("files"));
         } else {
             if (!gameSession.isViewOnly()) {
                 LinearLayout buttons = ui.row();
-                buttons.addView(FileUi.button(ui, "upload", L10n.tr("发送文件"), ui.blue,
-                        FileUi.tint(ui.blue), actions::sendFile), new LinearLayout.LayoutParams(0, ui.dp(48), 1));
+                View sendBtn = FileUi.button(ui, "upload", L10n.tr("发送文件"), Color.WHITE,
+                        ui.primaryFill, actions::sendFile);
+                bindPressScale(sendBtn);
+                buttons.addView(sendBtn, new LinearLayout.LayoutParams(0, ui.dp(48), 1));
                 buttons.addView(new View(getContext()), ui.size(10, 1));
-                int teal = FileUi.teal(ui);
-                buttons.addView(FileUi.button(ui, "display", L10n.tr("远端文件"), teal,
-                        FileUi.tint(teal), () -> openFilePanel("browser")), new LinearLayout.LayoutParams(0, ui.dp(48), 1));
+                View browseBtn = FileUi.button(ui, "display", L10n.tr("远端文件"), ui.ink,
+                        ui.control, () -> openFilePanel("browser"));
+                bindPressScale(browseBtn);
+                buttons.addView(browseBtn, new LinearLayout.LayoutParams(0, ui.dp(48), 1));
                 filePanel.addView(buttons);
                 ui.gap(filePanel, 8);
             }
@@ -682,13 +773,16 @@ final class SessionControls extends FrameLayout implements RemoteVideoView.Deskt
 
     void showViewOnlyNotice() {
         hideViewOnlyNotice();
-        TextView notice = ui.text(L10n.tr("当前处于仅观看模式"), 20, false);
+        TextView notice = ui.text(L10n.tr("当前处于仅观看模式"), 14, true);
         notice.setGravity(Gravity.CENTER);
-        notice.setTextColor(Color.WHITE);
-        notice.setBackground(ui.background(0xB0202024, 14));
-        notice.setPadding(ui.dp(20), ui.dp(12), ui.dp(20), ui.dp(12));
+        notice.setTextColor(GLASS_TEXT_PRIMARY);
+        notice.setMaxLines(2);
+        notice.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        notice.setBackground(glassShape(ui, GLASS_SURFACE_92, GLASS_HAIRLINE, 22));
+        notice.setElevation(ui.dp(10));
+        notice.setPadding(ui.dp(18), ui.dp(10), ui.dp(18), ui.dp(10));
         LayoutParams layout = new LayoutParams(-2, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
-        layout.setMargins(ui.dp(16), ui.dp(64), ui.dp(16), 0);
+        layout.setMargins(ui.dp(16), ui.dp(56), ui.dp(16), 0);
         addView(notice, layout);
         viewOnlyNotice = notice;
         notice.postDelayed(this::hideViewOnlyNotice, 3000);
@@ -1171,7 +1265,7 @@ final class SessionControls extends FrameLayout implements RemoteVideoView.Deskt
 
     private int drawerWidth(int viewportWidth) {
         if (viewportWidth <= 0) return ui.dp(320);
-        return Math.min(viewportWidth, Math.min(ui.dp(344), Math.max(ui.dp(160), viewportWidth - ui.dp(12))));
+        return Math.min(viewportWidth, Math.min(ui.dp(344), Math.max(ui.dp(160), viewportWidth - ui.dp(24))));
     }
 
     void constrainPanels() {

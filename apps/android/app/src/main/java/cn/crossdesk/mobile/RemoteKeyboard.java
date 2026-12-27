@@ -44,11 +44,11 @@ final class RemoteKeyboard extends LinearLayout {
     private static final String[] SUBPAGE_TITLES = {"主键盘", "功能符号", "中文标点", "小键盘"};
 
     private static final int COLOR_HEADER_BG = 0xFF23262E;
-    private static final int COLOR_KEYS_BG = 0xFF1B1E25;
-    private static final int COLOR_KEY_NORMAL = 0xFF30343E;
-    private static final int COLOR_KEY_FUNCTION = 0xFF262A33;
-    private static final int COLOR_ACCENT_BLUE = 0xFF3B82F6;
-    private static final int COLOR_TAB_TEXT = 0xFFD8DCE4;
+    private static final int COLOR_KEYS_BG = 0xFF121215;
+    private static final int COLOR_KEY_NORMAL = 0xFF24242B;
+    private static final int COLOR_KEY_FUNCTION = 0xFF1A1A20;
+    private static final int COLOR_ACCENT_BLUE = SessionControls.GLASS_ACCENT;
+    private static final int COLOR_TAB_TEXT = SessionControls.GLASS_TEXT_PRIMARY;
     private static final long AUTO_CLOSE_IME_DELAY_MS = 600L;
 
     private final MobileUi ui;
@@ -118,7 +118,7 @@ final class RemoteKeyboard extends LinearLayout {
         header.addView(editor, 0, new FrameLayout.LayoutParams(ui.dp(1), ui.dp(1), Gravity.TOP | Gravity.START));
 
         View topLine = new View(context);
-        topLine.setBackgroundColor(0x1AFFFFFF);
+        topLine.setBackgroundColor(SessionControls.GLASS_HAIRLINE);
         header.addView(topLine, new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, 1, Gravity.TOP));
 
         toolbar = ui.row();
@@ -192,9 +192,12 @@ final class RemoteKeyboard extends LinearLayout {
         resetShortcutBtn = smallButton(L10n.tr("还原"), shortcutPanel::promptResetDefaults);
         doneShortcutBtn = smallButton(L10n.tr("完成"), () -> shortcutPanel.setEditing(false));
         for (TextView btn : new TextView[]{addShortcutBtn, editShortcutBtn, resetShortcutBtn, doneShortcutBtn}) {
-            btn.setTextSize(11);
-            LayoutParams lp = new LayoutParams(LayoutParams.WRAP_CONTENT, ui.dp(26));
-            lp.leftMargin = ui.dp(4);
+            btn.setTextSize(12);
+            btn.setMinWidth(ui.dp(44));
+            btn.setMinHeight(ui.dp(44));
+            btn.setPadding(ui.dp(12), 0, ui.dp(12), 0);
+            LayoutParams lp = new LayoutParams(LayoutParams.WRAP_CONTENT, ui.dp(44));
+            lp.leftMargin = ui.dp(6);
             shortcutActionsBox.addView(btn, lp);
         }
 
@@ -214,7 +217,7 @@ final class RemoteKeyboard extends LinearLayout {
     }
     boolean isComputer() { return computer; }
 
-    private int foreground() { return dark() ? Color.WHITE : 0xFF202124; }
+    private int foreground() { return dark() ? SessionControls.GLASS_TEXT_PRIMARY : 0xFF202124; }
 
     private TextView smallButton(String label, Runnable action) {
         TextView view = ui.action(label, foreground(), action);
@@ -227,6 +230,7 @@ final class RemoteKeyboard extends LinearLayout {
         view.setEllipsize(android.text.TextUtils.TruncateAt.END);
         view.setAutoSizeTextTypeUniformWithConfiguration(8, 12, 1, TypedValue.COMPLEX_UNIT_SP);
         view.setPadding(ui.dp(8), 0, ui.dp(8), 0);
+        SessionControls.bindPressScale(view);
         view.setOnClickListener(v -> {
             feedback(v);
             action.run();
@@ -245,6 +249,7 @@ final class RemoteKeyboard extends LinearLayout {
             if (action == MotionEvent.ACTION_DOWN) {
                 stopRepeat();
                 v.setPressed(true);
+                SessionControls.animatePressScale(v, true);
                 feedback(v);
                 stepAction.run();
                 Runnable tick = new Runnable() {
@@ -263,6 +268,7 @@ final class RemoteKeyboard extends LinearLayout {
             }
             if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
                 v.setPressed(false);
+                SessionControls.animatePressScale(v, false);
                 stopRepeat();
                 return true;
             }
@@ -546,14 +552,16 @@ final class RemoteKeyboard extends LinearLayout {
             resetShortcutBtn.setVisibility(ed ? VISIBLE : GONE);
             doneShortcutBtn.setVisibility(ed ? VISIBLE : GONE);
 
-            int chipBg = 0xFF2B2E36;
-            addShortcutBtn.setBackground(ui.background(chipBg, 7));
+            addShortcutBtn.setBackground(SessionControls.glassShape(
+                    ui, SessionControls.GLASS_CONTROL, SessionControls.GLASS_HAIRLINE, 8));
             addShortcutBtn.setTextColor(foreground());
-            editShortcutBtn.setBackground(ui.background(chipBg, 7));
+            editShortcutBtn.setBackground(SessionControls.glassShape(
+                    ui, SessionControls.GLASS_CONTROL, SessionControls.GLASS_HAIRLINE, 8));
             editShortcutBtn.setTextColor(foreground());
-            resetShortcutBtn.setBackground(ui.background(chipBg, 7));
+            resetShortcutBtn.setBackground(SessionControls.glassShape(
+                    ui, SessionControls.GLASS_CONTROL, SessionControls.GLASS_HAIRLINE, 8));
             resetShortcutBtn.setTextColor(foreground());
-            doneShortcutBtn.setBackground(ui.background(COLOR_ACCENT_BLUE, 7));
+            doneShortcutBtn.setBackground(ui.background(COLOR_ACCENT_BLUE, 8));
             doneShortcutBtn.setTextColor(Color.WHITE);
         }
 
@@ -566,8 +574,11 @@ final class RemoteKeyboard extends LinearLayout {
     private void styleSubPageButtons(TextView[] btns) {
         for (int i = 0; i < btns.length; i++) {
             boolean active = pcSubPage == i;
-            btns[i].setTextColor(active ? Color.WHITE : COLOR_TAB_TEXT);
-            btns[i].setBackground(ui.background(active ? COLOR_ACCENT_BLUE : COLOR_KEY_FUNCTION, 7));
+            btns[i].setTextColor(active ? SessionControls.GLASS_TEXT_PRIMARY : SessionControls.GLASS_TEXT_SECONDARY);
+            btns[i].setTypeface(Typeface.create("sans-serif-medium", active ? Typeface.BOLD : Typeface.NORMAL));
+            btns[i].setBackground(active
+                    ? SessionControls.glassShape(ui, SessionControls.GLASS_SEGMENT_ACTIVE, SessionControls.GLASS_HAIRLINE_STRONG, 7)
+                    : null);
         }
     }
 
@@ -582,26 +593,29 @@ final class RemoteKeyboard extends LinearLayout {
         keys.removeAllViews();
 
         if (activeTab == TAB_SHORTCUTS) {
-            keys.addView(shortcutActionsBox, new LayoutParams(LayoutParams.MATCH_PARENT, ui.dp(32)));
+            keys.addView(shortcutActionsBox, new LayoutParams(LayoutParams.MATCH_PARENT, ui.dp(44)));
             keys.addView(shortcutPanel.create(width), new LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f));
             return;
         }
 
         boolean isDark = dark();
-        // Symmetric 30dp sub-page strip always on the first row of the key area.
+        // Symmetric 30dp sub-page strip styled as recessed groove segmented control.
         LinearLayout subBar = ui.row();
         subBar.setPadding(ui.dp(3), ui.dp(2), ui.dp(3), ui.dp(2));
+        subBar.setBackground(SessionControls.glassShape(ui, SessionControls.GLASS_GROOVE, SessionControls.GLASS_HAIRLINE, 9));
         TextView[] localBtns = new TextView[4];
         for (int i = 0; i < 4; i++) {
             final int subIdx = i;
             TextView btn = smallButton(L10n.tr(SUBPAGE_TITLES[i]), () -> selectSubPage(subIdx));
             localBtns[i] = btn;
-            LayoutParams lp = new LayoutParams(0, ui.dp(26), 1f);
+            LayoutParams lp = new LayoutParams(0, ui.dp(24), 1f);
             if (i > 0) lp.leftMargin = ui.dp(3);
             subBar.addView(btn, lp);
         }
         styleSubPageButtons(localBtns);
-        keys.addView(subBar, new LayoutParams(LayoutParams.MATCH_PARENT, ui.dp(30)));
+        LayoutParams subBarLp = new LayoutParams(LayoutParams.MATCH_PARENT, ui.dp(30));
+        subBarLp.setMargins(ui.dp(3), ui.dp(2), ui.dp(3), ui.dp(2));
+        keys.addView(subBar, subBarLp);
 
         // Persistent Modifier Row: [组合键] | [中/英] | [Ctrl] | [Shift] | [Alt] | [Win]
         keys.addView(buildPersistentModifierRow(isDark),
@@ -642,8 +656,10 @@ final class RemoteKeyboard extends LinearLayout {
         });
         stickyBtn.setTextSize(11);
         stickyBtn.setPadding(ui.dp(7), 0, ui.dp(7), 0);
-        stickyBtn.setBackground(ui.background(stickyComboMode ? COLOR_ACCENT_BLUE : COLOR_KEY_FUNCTION, 7));
-        stickyBtn.setTextColor(stickyComboMode ? Color.WHITE : foreground());
+        stickyBtn.setBackground(stickyComboMode
+                ? SessionControls.glassShape(ui, SessionControls.GLASS_ACCENT_SOFT, SessionControls.GLASS_ACCENT_STROKE, 7)
+                : SessionControls.glassShape(ui, COLOR_KEY_FUNCTION, SessionControls.GLASS_HAIRLINE, 7));
+        stickyBtn.setTextColor(stickyComboMode ? COLOR_ACCENT_BLUE : foreground());
         LayoutParams stickyLp = new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT);
         stickyLp.setMargins(ui.dp(2), ui.dp(1), ui.dp(2), ui.dp(1));
         row.addView(stickyBtn, stickyLp);
@@ -651,7 +667,7 @@ final class RemoteKeyboard extends LinearLayout {
         TextView langBtn = smallButton(L10n.tr("中/英"), this::toggleRemoteIme);
         langBtn.setTextSize(11);
         langBtn.setPadding(ui.dp(7), 0, ui.dp(7), 0);
-        langBtn.setBackground(ui.background(COLOR_KEY_FUNCTION, 7));
+        langBtn.setBackground(SessionControls.glassShape(ui, COLOR_KEY_FUNCTION, SessionControls.GLASS_HAIRLINE, 7));
         langBtn.setTextColor(foreground());
         LayoutParams langLp = new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT);
         langLp.setMargins(ui.dp(2), ui.dp(1), ui.dp(2), ui.dp(1));
@@ -667,8 +683,10 @@ final class RemoteKeyboard extends LinearLayout {
             boolean active = isModifierActive(modCode);
             TextView modBtn = smallButton(KeyCatalog.modifierName(modCode, hostPlatform), () -> toggleModifier(modCode));
             modBtn.setTextSize(12);
-            modBtn.setBackground(ui.background(active ? COLOR_ACCENT_BLUE : COLOR_KEY_NORMAL, 7));
-            modBtn.setTextColor(active ? Color.WHITE : foreground());
+            modBtn.setBackground(active
+                    ? SessionControls.glassShape(ui, SessionControls.GLASS_ACCENT_SOFT, SessionControls.GLASS_ACCENT_STROKE, 7)
+                    : SessionControls.glassShape(ui, COLOR_KEY_NORMAL, SessionControls.GLASS_HAIRLINE, 7));
+            modBtn.setTextColor(active ? COLOR_ACCENT_BLUE : foreground());
             LayoutParams lp = new LayoutParams(0, LayoutParams.MATCH_PARENT, 1f);
             lp.setMargins(ui.dp(2), ui.dp(1), ui.dp(2), ui.dp(1));
             row.addView(modBtn, lp);
@@ -967,6 +985,7 @@ final class RemoteKeyboard extends LinearLayout {
             key.setPadding(ui.dp(2), 0, ui.dp(2), 0);
             key.setSingleLine(true);
             key.setGravity(Gravity.CENTER);
+            key.setFontFeatureSettings("tnum");
             if (shown.length() > 1) {
                 key.setTextSize(11);
                 key.setAutoSizeTextTypeUniformWithConfiguration(8, 12, 1, TypedValue.COMPLEX_UNIT_SP);
@@ -980,10 +999,13 @@ final class RemoteKeyboard extends LinearLayout {
                     : spec.special ? COLOR_KEY_FUNCTION
                     : COLOR_KEY_NORMAL;
             if (spec.vk == -99) key.setTextColor(Color.WHITE);
-            int pressedColor = 0xFF4A5060;
+            int pressedColor = SessionControls.GLASS_CONTROL_PRESSED;
             StateListDrawable bg = new StateListDrawable();
-            bg.addState(new int[]{android.R.attr.state_pressed}, ui.background(pressedColor, 7));
-            bg.addState(new int[]{}, ui.background(normalColor, 7));
+            bg.addState(new int[]{android.R.attr.state_pressed},
+                    SessionControls.glassShape(ui, pressedColor, SessionControls.GLASS_HAIRLINE_STRONG, 7));
+            bg.addState(new int[]{},
+                    SessionControls.glassShape(ui, normalColor,
+                            spec.vk == -99 ? Color.TRANSPARENT : SessionControls.GLASS_HAIRLINE, 7));
             key.setBackground(bg);
 
             LayoutParams lp = new LayoutParams(0, LayoutParams.MATCH_PARENT, spec.weight);

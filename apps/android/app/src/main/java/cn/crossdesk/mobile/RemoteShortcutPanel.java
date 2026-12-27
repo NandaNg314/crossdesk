@@ -96,25 +96,24 @@ final class RemoteShortcutPanel {
 
         if (items.isEmpty()) {
             TextView empty = ui.text(L10n.tr("暂无快捷键，点击右上角“+ 添加”或“还原”"), 13, false);
-            empty.setTextColor(dark() ? 0xFF98989F : ui.secondary);
+            empty.setTextColor(SessionControls.GLASS_TEXT_SECONDARY);
             empty.setGravity(Gravity.CENTER);
             grid.addView(empty, new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, ui.dp(120)));
             return scroll;
         }
 
-        boolean isDark = dark();
-        int cardBgColor = 0xFF272B35;
-        int cardStrokeColor = 0x1FFFFFFF;
-        int comboColor = isDark ? 0xFFF5F5F7 : ui.ink;
-        int labelColor = isDark ? 0xFF9EA3AE : ui.secondary;
+        int cardBgColor = SessionControls.GLASS_CARD_ALT;
+        int cardStrokeColor = SessionControls.GLASS_HAIRLINE;
+        int comboColor = SessionControls.GLASS_TEXT_PRIMARY;
+        int labelColor = SessionControls.GLASS_TEXT_SECONDARY;
 
         for (int i = 0; i < items.size(); i += cols) {
             LinearLayout row = ui.row();
             for (int c = 0; c < cols; c++) {
                 int idx = i + c;
                 LinearLayout.LayoutParams cellLp = new LinearLayout.LayoutParams(
-                        0, ui.dp(editing ? 64 : 54), 1f);
+                        0, ui.dp(editing ? 68 : 56), 1f);
                 cellLp.setMargins(ui.dp(3), ui.dp(3), ui.dp(3), ui.dp(3));
                 if (idx >= items.size()) {
                     row.addView(new View(context), cellLp);
@@ -122,20 +121,23 @@ final class RemoteShortcutPanel {
                 }
                 RemoteShortcuts.Item item = items.get(idx);
                 FrameLayout cardWrap = new FrameLayout(context);
-                GradientDrawable bg = ui.background(cardBgColor, 10);
-                bg.setStroke(Math.max(1, ui.dp(0.75f)), editing ? 0x552E7ADB : cardStrokeColor);
+                GradientDrawable bg = SessionControls.glassShape(
+                        ui, cardBgColor, editing ? SessionControls.GLASS_ACCENT_STROKE : cardStrokeColor, 12);
                 cardWrap.setBackground(bg);
+                SessionControls.bindPressScale(cardWrap);
 
                 LinearLayout content = ui.column();
                 content.setGravity(Gravity.CENTER);
-                content.setPadding(ui.dp(5), ui.dp(4), ui.dp(5), ui.dp(editing ? 18 : 4));
+                content.setPadding(ui.dp(5), ui.dp(4), ui.dp(5), ui.dp(editing ? 20 : 4));
 
                 TextView comboView = new TextView(context);
                 comboView.setText(item.chord(platform));
                 comboView.setTextColor(comboColor);
                 comboView.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+                comboView.setFontFeatureSettings("tnum");
                 comboView.setGravity(Gravity.CENTER);
                 comboView.setSingleLine(true);
+                comboView.setEllipsize(TextUtils.TruncateAt.END);
                 comboView.setIncludeFontPadding(false);
                 comboView.setAutoSizeTextTypeUniformWithConfiguration(8, 12, 1, TypedValue.COMPLEX_UNIT_SP);
                 content.addView(comboView, new LinearLayout.LayoutParams(
@@ -166,19 +168,20 @@ final class RemoteShortcutPanel {
                     });
                     // Top-right red (-) delete badge
                     FrameLayout delBadge = new FrameLayout(context);
-                    delBadge.setBackground(ui.background(MobileUi.DANGER_FILL, 9));
+                    delBadge.setBackground(ui.background(SessionControls.GLASS_RED, 10));
                     delBadge.setContentDescription(L10n.tr("删除") + " " + item.title());
                     delBadge.addView(ui.icon("minus", Color.WHITE),
-                            new FrameLayout.LayoutParams(ui.dp(11), ui.dp(11), Gravity.CENTER));
+                            new FrameLayout.LayoutParams(ui.dp(12), ui.dp(12), Gravity.CENTER));
                     delBadge.setClickable(true);
                     delBadge.setFocusable(true);
+                    SessionControls.bindPressScale(delBadge);
                     delBadge.setOnClickListener(v -> {
                         v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
                         store.deleteItem(item.id);
                         changed.run();
                     });
                     FrameLayout.LayoutParams badgeLp = new FrameLayout.LayoutParams(
-                            ui.dp(18), ui.dp(18), Gravity.TOP | Gravity.END);
+                            ui.dp(20), ui.dp(20), Gravity.TOP | Gravity.END);
                     badgeLp.setMargins(0, ui.dp(2), ui.dp(2), 0);
                     cardWrap.addView(delBadge, badgeLp);
 
@@ -193,10 +196,10 @@ final class RemoteShortcutPanel {
                         store.moveItem(item.id, 1, platform);
                         changed.run();
                     });
-                    moveBar.addView(moveLeft, new LinearLayout.LayoutParams(0, ui.dp(18), 1f));
-                    moveBar.addView(moveRight, new LinearLayout.LayoutParams(0, ui.dp(18), 1f));
+                    moveBar.addView(moveLeft, new LinearLayout.LayoutParams(0, ui.dp(20), 1f));
+                    moveBar.addView(moveRight, new LinearLayout.LayoutParams(0, ui.dp(20), 1f));
                     cardWrap.addView(moveBar, new FrameLayout.LayoutParams(
-                            FrameLayout.LayoutParams.MATCH_PARENT, ui.dp(18), Gravity.BOTTOM));
+                            FrameLayout.LayoutParams.MATCH_PARENT, ui.dp(20), Gravity.BOTTOM));
                 } else {
                     cardWrap.setOnClickListener(v -> {
                         v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
@@ -221,10 +224,11 @@ final class RemoteShortcutPanel {
         box.setContentDescription(left ? L10n.tr("前移") : L10n.tr("后移"));
         box.setEnabled(enabled);
         box.setAlpha(enabled ? 0.9f : 0.25f);
-        box.addView(ui.icon(left ? "chevron_left" : "chevron_right", dark() ? 0xFFD1D5DB : ui.secondary),
-                new FrameLayout.LayoutParams(ui.dp(12), ui.dp(12), Gravity.CENTER));
+        box.addView(ui.icon(left ? "chevron_left" : "chevron_right", SessionControls.GLASS_ICON_MUTED),
+                new FrameLayout.LayoutParams(ui.dp(13), ui.dp(13), Gravity.CENTER));
         if (enabled) {
             box.setClickable(true);
+            SessionControls.bindPressScale(box);
             box.setOnClickListener(v -> {
                 v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
                 click.run();
@@ -286,8 +290,12 @@ final class RemoteShortcutPanel {
 
         TextView keyPickerBtn = ui.action("", ui.ink, null);
         keyPickerBtn.setTextSize(13);
-        keyPickerBtn.setMinHeight(ui.dp(40));
+        keyPickerBtn.setMinHeight(ui.dp(44));
+        keyPickerBtn.setSingleLine(true);
+        keyPickerBtn.setEllipsize(TextUtils.TruncateAt.END);
+        keyPickerBtn.setPadding(ui.dp(10), 0, ui.dp(10), 0);
         keyPickerBtn.setBackground(ui.background(ui.control, 10));
+        SessionControls.bindPressScale(keyPickerBtn);
 
         Runnable updatePreview = () -> {
             List<Integer> mods = new ArrayList<>();
@@ -318,14 +326,16 @@ final class RemoteShortcutPanel {
             chosenKey[0] = entry.code;
             updatePreview.run();
         }));
-        keyRow.addView(keyPickerBtn, new LinearLayout.LayoutParams(0, ui.dp(40), 1f));
+        keyRow.addView(keyPickerBtn, new LinearLayout.LayoutParams(0, ui.dp(44), 1f));
         TextView modOnlyBtn = ui.action(L10n.tr("仅修饰键"), ui.secondary, () -> {
             chosenKey[0] = 0;
             updatePreview.run();
         });
         modOnlyBtn.setTextSize(12);
-        modOnlyBtn.setMinHeight(ui.dp(40));
+        modOnlyBtn.setMinHeight(ui.dp(44));
+        modOnlyBtn.setSingleLine(true);
         modOnlyBtn.setPadding(ui.dp(10), 0, ui.dp(10), 0);
+        SessionControls.bindPressScale(modOnlyBtn);
         keyRow.addView(modOnlyBtn);
 
         body.addView(nameInput, ui.size(-1, 46));
@@ -340,6 +350,7 @@ final class RemoteShortcutPanel {
         updatePreview.run();
 
         ScrollView scroll = new ScrollView(context);
+        scroll.setVerticalScrollBarEnabled(false);
         scroll.addView(body);
 
         AlertDialog dialog = new AlertDialog.Builder(context)
@@ -378,14 +389,15 @@ final class RemoteShortcutPanel {
         LinearLayout catRow = ui.row();
         catScroll.addView(catRow);
         root.addView(catScroll, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, ui.dp(36)));
+                LinearLayout.LayoutParams.MATCH_PARENT, ui.dp(44)));
         ui.gap(root, 8);
 
         ScrollView keyScroll = new ScrollView(context);
+        keyScroll.setVerticalScrollBarEnabled(false);
         LinearLayout keyGrid = ui.column();
         keyScroll.addView(keyGrid);
         root.addView(keyScroll, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, ui.dp(230)));
+                LinearLayout.LayoutParams.MATCH_PARENT, ui.dp(240)));
 
         String[] cats = KeyCatalog.categoryTitles();
         TextView[] catTabs = new TextView[cats.length];
@@ -394,7 +406,7 @@ final class RemoteShortcutPanel {
             for (int i = 0; i < catTabs.length; i++) {
                 boolean active = i == catIndex;
                 catTabs[i].setTextColor(active ? Color.WHITE : ui.ink);
-                catTabs[i].setBackground(ui.background(active ? ui.primaryFill : ui.control, 8));
+                catTabs[i].setBackground(ui.background(active ? ui.primaryFill : ui.control, 10));
             }
             keyGrid.removeAllViews();
             List<KeyCatalog.Entry> items = KeyCatalog.byCategory(catIndex);
@@ -403,7 +415,7 @@ final class RemoteShortcutPanel {
                 LinearLayout row = ui.row();
                 for (int j = 0; j < cols; j++) {
                     int idx = i + j;
-                    LinearLayout.LayoutParams cell = new LinearLayout.LayoutParams(0, ui.dp(38), 1f);
+                    LinearLayout.LayoutParams cell = new LinearLayout.LayoutParams(0, ui.dp(44), 1f);
                     if (j > 0) cell.leftMargin = ui.dp(6);
                     if (idx >= items.size()) {
                         row.addView(new View(context), cell);
@@ -419,9 +431,11 @@ final class RemoteShortcutPanel {
                                 picked.accept(entry);
                             });
                     btn.setTextSize(12);
-                    btn.setMinHeight(0);
+                    btn.setMinHeight(ui.dp(44));
                     btn.setSingleLine(true);
-                    btn.setBackground(ui.background(active ? ui.primaryFill : ui.control, 8));
+                    btn.setEllipsize(TextUtils.TruncateAt.END);
+                    btn.setBackground(ui.background(active ? ui.primaryFill : ui.control, 10));
+                    SessionControls.bindPressScale(btn);
                     row.addView(btn, cell);
                 }
                 LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
@@ -442,10 +456,12 @@ final class RemoteShortcutPanel {
             final int cat = i;
             TextView tab = ui.action(cats[i], ui.ink, () -> selectCat.accept(cat));
             tab.setTextSize(12);
-            tab.setMinHeight(0);
-            tab.setPadding(ui.dp(10), 0, ui.dp(10), 0);
+            tab.setMinHeight(ui.dp(40));
+            tab.setSingleLine(true);
+            tab.setPadding(ui.dp(12), 0, ui.dp(12), 0);
+            SessionControls.bindPressScale(tab);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT, ui.dp(30));
+                    LinearLayout.LayoutParams.WRAP_CONTENT, ui.dp(40));
             if (i > 0) lp.leftMargin = ui.dp(6);
             catTabs[i] = tab;
             catRow.addView(tab, lp);

@@ -17,6 +17,7 @@ import android.view.HapticFeedbackConstants;
 import android.view.View;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
@@ -45,11 +46,11 @@ final class SideControlDrawer extends LinearLayout {
         boolean clipboardSyncEnabled();
     }
 
-    private static final int SURFACE_BG = 0xF2151519;
-    private static final int CARD_BG = 0xFF212127;
-    private static final int CARD_BORDER = 0x1FFFFFFF;
-    private static final int TEXT_PRIMARY = 0xFFF5F5F7;
-    private static final int TEXT_SECONDARY = 0xFF98989F;
+    private static final int SURFACE_BG = SessionControls.GLASS_SURFACE_92;
+    private static final int CARD_BG = SessionControls.GLASS_CARD;
+    private static final int CARD_BORDER = SessionControls.GLASS_HAIRLINE;
+    private static final int TEXT_PRIMARY = SessionControls.GLASS_TEXT_PRIMARY;
+    private static final int TEXT_SECONDARY = SessionControls.GLASS_TEXT_SECONDARY;
 
     private final MobileUi ui;
     private final FloatingKeymapStore keymapStore;
@@ -76,7 +77,8 @@ final class SideControlDrawer extends LinearLayout {
     private final LinearLayout body;
 
     // Live sub-page refs
-    private TextView videoFeedback, resolutionButton, resolutionFeedback;
+    private TextView videoFeedback, resolutionLabel, resolutionFeedback;
+    private View resolutionRow;
     private final List<VideoSegmentRow> videoRows = new ArrayList<>();
     private TextView privacyFeedbackLabel, privacyValueLabel;
     private View privacyRowView;
@@ -84,6 +86,7 @@ final class SideControlDrawer extends LinearLayout {
     private TextView[][] trafficCells;
     private LinearLayout[] trafficRows;
     private TextView[] networkDetails;
+    private MobileUi.Icon modeChevron;
     private boolean endpointsExpanded;
     private View encryptionLock, encryptionOpen;
     private static final int CONNECTION_MODE = 4, LOCAL_ENDPOINT = 5, REMOTE_ENDPOINT = 6, ENCRYPTION = 7;
@@ -100,16 +103,16 @@ final class SideControlDrawer extends LinearLayout {
         setOrientation(VERTICAL);
         GradientDrawable shell = new GradientDrawable();
         shell.setColor(SURFACE_BG);
-        float r = ui.dp(20);
+        float r = ui.dp(16);
         shell.setCornerRadii(new float[]{r, r, 0, 0, 0, 0, r, r});
-        shell.setStroke(Math.max(1, ui.dp(0.8f)), 0x26FFFFFF);
+        shell.setStroke(Math.max(1, ui.dp(0.75f)), CARD_BORDER);
         setBackground(shell);
         setClickable(true);
         setElevation(ui.dp(18));
 
         headerRow = ui.row();
-        headerRow.setPadding(ui.dp(14), ui.dp(10), ui.dp(10), ui.dp(8));
-        addView(headerRow, new LayoutParams(LayoutParams.MATCH_PARENT, ui.dp(48)));
+        headerRow.setPadding(ui.dp(14), ui.dp(6), ui.dp(8), ui.dp(6));
+        addView(headerRow, new LayoutParams(LayoutParams.MATCH_PARENT, ui.dp(56)));
 
         scroll = new ScrollView(context);
         scroll.setFillViewport(true);
@@ -205,7 +208,8 @@ final class SideControlDrawer extends LinearLayout {
     }
 
     private void clearRefs() {
-        videoFeedback = resolutionButton = resolutionFeedback = null;
+        videoFeedback = resolutionLabel = resolutionFeedback = null;
+        resolutionRow = null;
         videoRows.clear();
         privacyFeedbackLabel = privacyValueLabel = null;
         privacyRowView = null;
@@ -213,6 +217,7 @@ final class SideControlDrawer extends LinearLayout {
         trafficCells = null;
         trafficRows = null;
         networkDetails = null;
+        modeChevron = null;
         encryptionLock = encryptionOpen = null;
     }
 
@@ -223,12 +228,12 @@ final class SideControlDrawer extends LinearLayout {
 
         if (!"main".equals(page)) {
             FrameLayout backBtn = iconCircle("back", L10n.tr("返回"), () -> openSubPage("main"));
-            headerRow.addView(backBtn, ui.size(32, 32));
+            headerRow.addView(backBtn, ui.size(44, 44));
             View sp = new View(getContext());
-            headerRow.addView(sp, ui.size(8, 1));
+            headerRow.addView(sp, ui.size(4, 1));
         } else {
             View dot = new View(getContext());
-            dot.setBackground(ui.background(0xFF30D158, 3));
+            dot.setBackground(ui.background(SessionControls.GLASS_GREEN, 3));
             LinearLayout.LayoutParams dotLp = ui.size(6, 6);
             dotLp.rightMargin = ui.dp(8);
             headerRow.addView(dot, dotLp);
@@ -238,10 +243,12 @@ final class SideControlDrawer extends LinearLayout {
                 : "video".equals(page) ? L10n.tr("画面设置")
                 : "other".equals(page) ? L10n.tr("其他设置") : L10n.tr("网络状态");
         TextView titleTv = darkText(headerTitle, 15, true, TEXT_PRIMARY);
+        titleTv.setSingleLine(true);
+        titleTv.setEllipsize(TextUtils.TruncateAt.END);
         headerRow.addView(titleTv, new LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
 
         FrameLayout closeBtn = iconCircle("close", L10n.tr("关闭"), host::closeDrawer);
-        headerRow.addView(closeBtn, ui.size(32, 32));
+        headerRow.addView(closeBtn, ui.size(44, 44));
 
         if ("main".equals(page)) {
             buildMainPage();
@@ -316,19 +323,10 @@ final class SideControlDrawer extends LinearLayout {
         // 3. 按键映射 Card
         sectionTitle(L10n.tr("按键映射"));
         LinearLayout keymapCard = cardBox();
-        LinearLayout enableRow = ui.row();
-        enableRow.setPadding(ui.dp(14), ui.dp(10), ui.dp(12), ui.dp(10));
-        enableRow.addView(darkText(L10n.tr("启用按键映射"), 14, false, TEXT_PRIMARY),
-                new LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
-        Switch enableSw = new Switch(getContext());
-        enableSw.setChecked(keymapStore.isEnabled());
-        enableSw.setContentDescription(L10n.tr("启用按键映射"));
-        enableSw.setOnCheckedChangeListener((b, checked) -> {
+        drawerSwitchRow(keymapCard, L10n.tr("启用按键映射"), keymapStore.isEnabled(), checked -> {
             keymapStore.setEnabled(checked);
             host.onKeymapChanged();
         });
-        enableRow.addView(enableSw);
-        keymapCard.addView(enableRow);
         cardDivider(keymapCard);
 
         drawerRow(keymapCard, "keymap", L10n.tr("切换操控方案"),
@@ -407,11 +405,14 @@ final class SideControlDrawer extends LinearLayout {
             if (single != null) actions.saveFile(single);
             else host.openFilePanel("files");
         });
-        saveReceivedBtn.setTextSize(13);
-        saveReceivedBtn.setMinHeight(ui.dp(38));
-        saveReceivedBtn.setBackground(ui.background(ui.primaryFill, 10));
-        LayoutParams saveLp = new LayoutParams(LayoutParams.MATCH_PARENT, ui.dp(38));
-        saveLp.topMargin = ui.dp(6);
+        saveReceivedBtn.setTextSize(14);
+        saveReceivedBtn.setMinHeight(ui.dp(44));
+        saveReceivedBtn.setSingleLine(true);
+        saveReceivedBtn.setEllipsize(TextUtils.TruncateAt.END);
+        saveReceivedBtn.setBackground(ui.background(SessionControls.GLASS_ACCENT, 12));
+        SessionControls.bindPressScale(saveReceivedBtn);
+        LayoutParams saveLp = new LayoutParams(LayoutParams.MATCH_PARENT, ui.dp(44));
+        saveLp.topMargin = ui.dp(8);
         body.addView(saveReceivedBtn, saveLp);
         renderFileStatus();
     }
@@ -461,14 +462,18 @@ final class SideControlDrawer extends LinearLayout {
             int defaultPct = PointerBallistics.sensitivityPercent(PointerBallistics.DEFAULT_SENSITIVITY);
 
             TextView speedPct = darkText(PointerBallistics.sensitivityPercent(initialSensitivity) + "%",
-                    12, true, 0xFF70B2FF);
+                    12, true, SessionControls.GLASS_ACCENT);
             speedPct.setFontFeatureSettings("tnum");
             speedHeader.addView(speedPct);
 
-            TextView resetBtn = darkText(L10n.tr("重置"), 11, true, TEXT_SECONDARY);
-            resetBtn.setPadding(ui.dp(8), ui.dp(3), ui.dp(8), ui.dp(3));
-            resetBtn.setBackground(ui.background(0xFF2C2C34, 6));
-            LayoutParams resetLp = new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
+            TextView resetBtn = darkText(L10n.tr("重置"), 12, true, TEXT_SECONDARY);
+            resetBtn.setGravity(Gravity.CENTER);
+            resetBtn.setMinWidth(ui.dp(44));
+            resetBtn.setMinHeight(ui.dp(44));
+            resetBtn.setPadding(ui.dp(12), 0, ui.dp(12), 0);
+            resetBtn.setBackground(SessionControls.glassShape(ui, SessionControls.GLASS_CONTROL, CARD_BORDER, 8));
+            SessionControls.bindPressScale(resetBtn);
+            LayoutParams resetLp = new LayoutParams(LayoutParams.WRAP_CONTENT, ui.dp(44));
             resetLp.leftMargin = ui.dp(8);
             speedHeader.addView(resetBtn, resetLp);
             speedBox.addView(speedHeader);
@@ -480,9 +485,9 @@ final class SideControlDrawer extends LinearLayout {
                     Math.round((PointerBallistics.sensitivityPercent(initialSensitivity) - PointerBallistics.SLIDER_MIN_PCT)
                             / (float) PointerBallistics.SLIDER_STEP_PCT)));
             slider.setProgress(initialProgress);
-            slider.setProgressTintList(ColorStateList.valueOf(ui.blue));
+            slider.setProgressTintList(ColorStateList.valueOf(SessionControls.GLASS_ACCENT));
             slider.setThumbTintList(ColorStateList.valueOf(Color.WHITE));
-            slider.setProgressBackgroundTintList(ColorStateList.valueOf(0x38FFFFFF));
+            slider.setProgressBackgroundTintList(ColorStateList.valueOf(0x28FFFFFF));
             slider.setContentDescription(L10n.tr("指针速度"));
 
             Runnable syncResetState = () -> {
@@ -543,12 +548,20 @@ final class SideControlDrawer extends LinearLayout {
     private void drawerSwitchRow(LinearLayout parent, String title, boolean checked,
                                  java.util.function.Consumer<Boolean> changed) {
         LinearLayout row = ui.row();
-        row.setPadding(ui.dp(14), ui.dp(9), ui.dp(12), ui.dp(9));
-        row.addView(darkText(title, 13, false, TEXT_PRIMARY),
-                new LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
+        row.setMinimumHeight(ui.dp(48));
+        row.setPadding(ui.dp(14), ui.dp(8), ui.dp(12), ui.dp(8));
+        TextView titleTv = darkText(title, 13, false, TEXT_PRIMARY);
+        titleTv.setSingleLine(true);
+        titleTv.setEllipsize(TextUtils.TruncateAt.END);
+        row.addView(titleTv, new LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
         Switch sw = new Switch(getContext());
         sw.setChecked(checked);
+        sw.setMinHeight(ui.dp(44));
         sw.setContentDescription(title);
+        sw.setThumbTintList(ColorStateList.valueOf(Color.WHITE));
+        sw.setTrackTintList(new ColorStateList(
+                new int[][]{new int[]{android.R.attr.state_checked}, new int[]{}},
+                new int[]{SessionControls.GLASS_ACCENT, 0x38FFFFFF}));
         sw.setOnCheckedChangeListener((b, isChecked) -> {
             b.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
             changed.accept(isChecked);
@@ -567,11 +580,24 @@ final class SideControlDrawer extends LinearLayout {
 
         card.addView(darkText(L10n.tr("被控端分辨率"), 12, false, TEXT_SECONDARY));
         ui.gap(card, 6);
-        resolutionButton = ui.action("", TEXT_PRIMARY, this::chooseResolution);
-        resolutionButton.setTextSize(13);
-        resolutionButton.setMinHeight(ui.dp(36));
-        resolutionButton.setBackground(ui.background(0xFF2C2C34, 8));
-        card.addView(resolutionButton, ui.size(-1, 36));
+        LinearLayout resRow = ui.row();
+        resRow.setMinimumHeight(ui.dp(44));
+        resRow.setPadding(ui.dp(12), 0, ui.dp(10), 0);
+        resRow.setBackground(SessionControls.glassShape(ui, SessionControls.GLASS_CONTROL, CARD_BORDER, 10));
+        resRow.setClickable(true);
+        resRow.setFocusable(true);
+        resRow.setOnClickListener(v -> chooseResolution());
+        SessionControls.bindPressScale(resRow);
+        resolutionLabel = darkText("", 13, true, TEXT_PRIMARY);
+        resolutionLabel.setFontFeatureSettings("tnum");
+        resolutionLabel.setSingleLine(true);
+        resolutionLabel.setEllipsize(TextUtils.TruncateAt.END);
+        resRow.addView(resolutionLabel, new LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
+        LayoutParams resChevLp = ui.size(16, 16);
+        resChevLp.leftMargin = ui.dp(6);
+        resRow.addView(ui.icon("chevron_down", SessionControls.GLASS_ICON_MUTED), resChevLp);
+        resolutionRow = resRow;
+        card.addView(resRow, ui.size(-1, 44));
         resolutionFeedback = darkText("", 11, false, TEXT_SECONDARY);
         resolutionFeedback.setPadding(0, ui.dp(4), 0, 0);
         card.addView(resolutionFeedback);
@@ -639,7 +665,7 @@ final class SideControlDrawer extends LinearLayout {
             TextView title = darkText(titles[i], 12, false, TEXT_SECONDARY);
             row.addView(title, longVal ? new LayoutParams(-2, -2) : new LayoutParams(0, -2, 1f));
             if (i == ENCRYPTION) {
-                encryptionLock = ui.icon("lock", 0xFF30D158);
+                encryptionLock = ui.icon("lock", SessionControls.GLASS_GREEN);
                 encryptionOpen = ui.icon("unlock", TEXT_SECONDARY);
                 for (View icon : new View[]{encryptionLock, encryptionOpen}) {
                     LayoutParams p = ui.size(14, 14);
@@ -651,10 +677,10 @@ final class SideControlDrawer extends LinearLayout {
             value.setFontFeatureSettings("tnum");
             if (longVal) {
                 value.setGravity(Gravity.END);
-                value.setSingleLine(true);
-                value.setEllipsize(TextUtils.TruncateAt.MARQUEE);
-                value.setMarqueeRepeatLimit(-1);
-                value.setSelected(true);
+                boolean endpoint = i == LOCAL_ENDPOINT || i == REMOTE_ENDPOINT;
+                value.setSingleLine(false);
+                value.setMaxLines(endpoint ? 3 : 2);
+                value.setEllipsize(TextUtils.TruncateAt.END);
                 LayoutParams p = new LayoutParams(0, -2, 1f);
                 p.leftMargin = ui.dp(8);
                 row.addView(value, p);
@@ -662,6 +688,13 @@ final class SideControlDrawer extends LinearLayout {
                 row.addView(value);
             }
             if (i == CONNECTION_MODE) {
+                modeChevron = ui.icon("chevron_right", SessionControls.GLASS_ACCENT);
+                modeChevron.setVisibility(GONE);
+                LayoutParams chevLp = ui.size(14, 14);
+                chevLp.leftMargin = ui.dp(4);
+                row.addView(modeChevron, chevLp);
+                row.setMinimumHeight(ui.dp(44));
+                SessionControls.bindPressScale(row);
                 row.setOnClickListener(v -> {
                     endpointsExpanded = !endpointsExpanded;
                     renderNetworkSubPage();
@@ -679,7 +712,7 @@ final class SideControlDrawer extends LinearLayout {
     private LinearLayout trafficRow(LinearLayout parent, String title, TextView[] cells, boolean total) {
         LinearLayout row = ui.row();
         row.setPadding(ui.dp(4), ui.dp(5), ui.dp(4), ui.dp(5));
-        if (total) row.setBackground(ui.background(0x222E7ADB, 6));
+        if (total) row.setBackground(ui.background(SessionControls.GLASS_ACCENT_SOFT, 8));
         parent.addView(row);
         TextView label = darkText(title, 11, total, TEXT_PRIMARY);
         row.addView(label, ui.size(30, -2));
@@ -717,7 +750,10 @@ final class SideControlDrawer extends LinearLayout {
         modeRow.setClickable(direct);
         modeRow.setFocusable(direct);
         String mode = network.mode();
-        if (direct) mode += endpointsExpanded ? "  ▾" : "  ▸";
+        if (modeChevron != null) {
+            modeChevron.setVisibility(direct ? VISIBLE : GONE);
+            modeChevron.setName(endpointsExpanded ? "chevron_down" : "chevron_right");
+        }
         String[] values = {
                 network.fps + " FPS",
                 network.resolution(),
@@ -738,19 +774,21 @@ final class SideControlDrawer extends LinearLayout {
                 networkDetails[i].setText(values[i]);
             }
         }
-        networkDetails[CONNECTION_MODE].setTextColor(direct ? 0xFF60A5FA : TEXT_PRIMARY);
-        networkDetails[ENCRYPTION].setTextColor(network.report != null && network.report.srtp ? 0xFF30D158 : TEXT_SECONDARY);
+        networkDetails[CONNECTION_MODE].setTextColor(direct ? SessionControls.GLASS_ACCENT : TEXT_PRIMARY);
+        networkDetails[ENCRYPTION].setTextColor(network.report != null && network.report.srtp ? SessionControls.GLASS_GREEN : TEXT_SECONDARY);
         encryptionLock.setVisibility(network.report != null && network.report.srtp ? VISIBLE : GONE);
         encryptionOpen.setVisibility(network.report != null && !network.report.srtp ? VISIBLE : GONE);
     }
 
     private void renderResolutions() {
-        if (resolutionButton == null) return;
+        if (resolutionRow == null || resolutionLabel == null) return;
         RemoteDisplayResolutions.Display display = resolutions.display(resolutionDisplay);
         boolean enabled = display != null && !display.modes.isEmpty() && !resolutions.pending;
-        resolutionButton.setText(display == null ? L10n.tr("设备不支持") : display.current.label() + " ▾");
-        resolutionButton.setEnabled(enabled);
-        resolutionButton.setAlpha(enabled ? 1f : 0.45f);
+        String labelText = display == null ? L10n.tr("设备不支持") : display.current.label();
+        resolutionLabel.setText(labelText);
+        resolutionRow.setContentDescription(L10n.tr("被控端分辨率") + "，" + labelText);
+        resolutionRow.setEnabled(enabled);
+        resolutionRow.setAlpha(enabled ? 1f : 0.45f);
         String feedback = resolutions.feedback();
         resolutionFeedback.setText(feedback);
         resolutionFeedback.setVisibility(feedback.isEmpty() ? GONE : VISIBLE);
@@ -802,7 +840,7 @@ final class SideControlDrawer extends LinearLayout {
         if (privacyRowView != null && privacyValueLabel != null) {
             boolean canToggle = privacy.canToggle(now);
             privacyValueLabel.setText(privacy.active() ? L10n.tr("已开启") : L10n.tr("已关闭"));
-            privacyValueLabel.setTextColor(privacy.active() ? 0xFF60A5FA : TEXT_SECONDARY);
+            privacyValueLabel.setTextColor(privacy.active() ? SessionControls.GLASS_ACCENT : TEXT_SECONDARY);
             privacyRowView.setEnabled(canToggle);
             privacyRowView.setAlpha(canToggle ? 1f : 0.45f);
         }
@@ -863,7 +901,7 @@ final class SideControlDrawer extends LinearLayout {
 
         for (int i = 0; i < 4; i++) {
             TextView b = i == 0 ? newBtn : i == 1 ? renameBtn : i == 2 ? dupBtn : delBtn;
-            LayoutParams lp = new LayoutParams(0, ui.dp(36), 1f);
+            LayoutParams lp = new LayoutParams(0, ui.dp(44), 1f);
             if (i > 0) lp.leftMargin = ui.dp(6);
             footer.addView(b, lp);
         }
@@ -933,14 +971,17 @@ final class SideControlDrawer extends LinearLayout {
     private TextView dialogChip(String title, int bg, int fg, Runnable click) {
         TextView tv = ui.action(title, fg, click);
         tv.setTextSize(12);
-        tv.setMinHeight(0);
+        tv.setMinHeight(ui.dp(44));
         tv.setSingleLine(true);
-        tv.setBackground(ui.background(bg, 8));
+        tv.setEllipsize(TextUtils.TruncateAt.END);
+        tv.setAutoSizeTextTypeUniformWithConfiguration(9, 12, 1, TypedValue.COMPLEX_UNIT_SP);
+        tv.setBackground(ui.background(bg, 10));
+        SessionControls.bindPressScale(tv);
         return tv;
     }
 
     private LayoutParams tileLp(int leftMarginDp) {
-        LayoutParams lp = new LayoutParams(0, ui.dp(56), 1f);
+        LayoutParams lp = new LayoutParams(0, ui.dp(58), 1f);
         if (leftMarginDp > 0) lp.leftMargin = ui.dp(leftMarginDp);
         return lp;
     }
@@ -949,17 +990,20 @@ final class SideControlDrawer extends LinearLayout {
         LinearLayout tile = ui.column();
         tile.setGravity(Gravity.CENTER);
         tile.setPadding(ui.dp(4), ui.dp(6), ui.dp(4), ui.dp(6));
-        int bgColor = destructive ? 0x22FF453A : active ? 0x332E7ADB : CARD_BG;
-        int strokeColor = destructive ? 0x40FF453A : active ? ui.primaryFill : CARD_BORDER;
-        int fgColor = destructive ? 0xFFFF5E57 : active ? 0xFF70B2FF : TEXT_PRIMARY;
-        GradientDrawable bg = ui.background(bgColor, 12);
-        bg.setStroke(Math.max(1, ui.dp(0.8f)), strokeColor);
-        tile.setBackground(bg);
+        int bgColor = destructive ? SessionControls.GLASS_RED_SOFT
+                : active ? SessionControls.GLASS_ACCENT_SOFT : CARD_BG;
+        int strokeColor = destructive ? SessionControls.GLASS_RED_STROKE
+                : active ? SessionControls.GLASS_ACCENT_STROKE : CARD_BORDER;
+        int iconColor = destructive ? SessionControls.GLASS_RED
+                : active ? SessionControls.GLASS_ACCENT : TEXT_PRIMARY;
+        int labelColor = destructive ? SessionControls.GLASS_RED : TEXT_PRIMARY;
+        tile.setBackground(SessionControls.glassShape(ui, bgColor, strokeColor, 12));
 
-        tile.addView(ui.icon(iconName, fgColor), ui.size(19, 19));
+        tile.addView(ui.icon(iconName, iconColor), ui.size(18, 18));
         ui.gap(tile, 4);
-        TextView cap = darkText(title, 10, active, fgColor);
+        TextView cap = darkText(title, 10, active, labelColor);
         cap.setSingleLine(true);
+        cap.setEllipsize(TextUtils.TruncateAt.END);
         cap.setGravity(Gravity.CENTER);
         cap.setAutoSizeTextTypeUniformWithConfiguration(8, 11, 1, TypedValue.COMPLEX_UNIT_SP);
         tile.addView(cap, new LayoutParams(LayoutParams.MATCH_PARENT, ui.dp(15)));
@@ -967,6 +1011,7 @@ final class SideControlDrawer extends LinearLayout {
         tile.setContentDescription(title);
         tile.setClickable(true);
         tile.setFocusable(true);
+        SessionControls.bindPressScale(tile);
         tile.setOnClickListener(v -> {
             v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
             click.run();
@@ -976,11 +1021,14 @@ final class SideControlDrawer extends LinearLayout {
 
     private FrameLayout iconCircle(String iconName, String desc, Runnable click) {
         FrameLayout box = new FrameLayout(getContext());
-        box.setBackground(ui.background(0xFF282830, 16));
-        box.addView(ui.icon(iconName, TEXT_PRIMARY), new FrameLayout.LayoutParams(ui.dp(16), ui.dp(16), Gravity.CENTER));
+        FrameLayout pill = new FrameLayout(getContext());
+        pill.setBackground(SessionControls.glassShape(ui, SessionControls.GLASS_CONTROL, CARD_BORDER, 17));
+        pill.addView(ui.icon(iconName, TEXT_PRIMARY), new FrameLayout.LayoutParams(ui.dp(17), ui.dp(17), Gravity.CENTER));
+        box.addView(pill, new FrameLayout.LayoutParams(ui.dp(34), ui.dp(34), Gravity.CENTER));
         box.setContentDescription(desc);
         box.setClickable(true);
         box.setFocusable(true);
+        SessionControls.bindPressScale(box);
         box.setOnClickListener(v -> click.run());
         return box;
     }
@@ -993,9 +1041,7 @@ final class SideControlDrawer extends LinearLayout {
 
     private LinearLayout cardBox() {
         LinearLayout card = ui.column();
-        GradientDrawable bg = ui.background(CARD_BG, 14);
-        bg.setStroke(Math.max(1, ui.dp(0.75f)), CARD_BORDER);
-        card.setBackground(bg);
+        card.setBackground(SessionControls.glassShape(ui, CARD_BG, CARD_BORDER, 14));
         card.setClipToOutline(true);
         return card;
     }
@@ -1008,9 +1054,12 @@ final class SideControlDrawer extends LinearLayout {
 
     private View drawerRow(LinearLayout parent, String iconName, String title, String detail, Runnable click) {
         LinearLayout row = ui.row();
-        row.setPadding(ui.dp(12), ui.dp(11), ui.dp(10), ui.dp(11));
-        row.addView(ui.icon(iconName, 0xFFD1D1D6), ui.size(17, 17));
+        row.setMinimumHeight(ui.dp(48));
+        row.setPadding(ui.dp(12), ui.dp(10), ui.dp(10), ui.dp(10));
+        row.addView(ui.icon(iconName, SessionControls.GLASS_ICON_MUTED), ui.size(18, 18));
         TextView titleTv = darkText(title, 13, false, TEXT_PRIMARY);
+        titleTv.setSingleLine(true);
+        titleTv.setEllipsize(TextUtils.TruncateAt.END);
         LayoutParams tlp = new LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f);
         tlp.leftMargin = ui.dp(10);
         row.addView(titleTv, tlp);
@@ -1027,6 +1076,7 @@ final class SideControlDrawer extends LinearLayout {
         row.setContentDescription(title + (detail.isEmpty() ? "" : "，" + detail));
         row.setClickable(true);
         row.setFocusable(true);
+        SessionControls.bindPressScale(row);
         row.setOnClickListener(v -> click.run());
         parent.addView(row);
         return row;
@@ -1034,39 +1084,50 @@ final class SideControlDrawer extends LinearLayout {
 
     private View drawerRowWithValueRef(LinearLayout parent, String iconName, String title, Runnable click) {
         LinearLayout row = ui.row();
-        row.setPadding(ui.dp(12), ui.dp(11), ui.dp(10), ui.dp(11));
-        row.addView(ui.icon(iconName, 0xFFD1D1D6), ui.size(17, 17));
+        row.setMinimumHeight(ui.dp(48));
+        row.setPadding(ui.dp(12), ui.dp(10), ui.dp(10), ui.dp(10));
+        row.addView(ui.icon(iconName, SessionControls.GLASS_ICON_MUTED), ui.size(18, 18));
         TextView titleTv = darkText(title, 13, false, TEXT_PRIMARY);
+        titleTv.setSingleLine(true);
+        titleTv.setEllipsize(TextUtils.TruncateAt.END);
         LayoutParams tlp = new LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f);
         tlp.leftMargin = ui.dp(10);
         row.addView(titleTv, tlp);
         privacyValueLabel = darkText("", 12, false, TEXT_SECONDARY);
+        privacyValueLabel.setSingleLine(true);
+        privacyValueLabel.setEllipsize(TextUtils.TruncateAt.END);
         row.addView(privacyValueLabel);
         LayoutParams clp = ui.size(14, 14);
         clp.leftMargin = ui.dp(4);
         row.addView(ui.icon("chevron_right", 0xFF63636A), clp);
         row.setClickable(true);
         row.setFocusable(true);
+        SessionControls.bindPressScale(row);
         row.setOnClickListener(v -> click.run());
         parent.addView(row);
         return row;
     }
 
-    private LinearLayout darkSegments(String[] titles, int selectedIndex, boolean enabled,
-                                      java.util.function.IntConsumer changed) {
+    private View darkSegments(String[] titles, int selectedIndex, boolean enabled,
+                              java.util.function.IntConsumer changed) {
+        boolean scrollable = titles.length > 4;
         LinearLayout bar = ui.row();
         bar.setPadding(ui.dp(3), ui.dp(3), ui.dp(3), ui.dp(3));
-        bar.setBackground(ui.background(0xFF16161B, 10));
+        if (!scrollable) {
+            bar.setBackground(SessionControls.glassShape(ui, SessionControls.GLASS_GROOVE, CARD_BORDER, 12));
+        }
         TextView[] items = new TextView[titles.length];
         java.util.function.IntConsumer applyStyle = sel -> {
             for (int i = 0; i < items.length; i++) {
                 boolean active = i == sel;
-                items[i].setTextColor(active ? Color.WHITE : TEXT_SECONDARY);
+                items[i].setTextColor(active ? TEXT_PRIMARY : TEXT_SECONDARY);
                 items[i].setTypeface(Typeface.create("sans-serif-medium", active ? Typeface.BOLD : Typeface.NORMAL));
-                items[i].setBackground(ui.background(active ? ui.primaryFill : Color.TRANSPARENT, 8));
+                items[i].setBackground(active
+                        ? SessionControls.glassShape(ui, SessionControls.GLASS_SEGMENT_ACTIVE, SessionControls.GLASS_HAIRLINE_STRONG, 9)
+                        : null);
             }
         };
-        final int[] current = {Math.max(0, Math.min(titles.length - 1, selectedIndex))};
+        final int[] current = {selectedIndex >= 0 && selectedIndex < titles.length ? selectedIndex : -1};
         for (int i = 0; i < titles.length; i++) {
             final int idx = i;
             TextView tv = ui.action(titles[i], TEXT_PRIMARY, () -> {
@@ -1078,13 +1139,31 @@ final class SideControlDrawer extends LinearLayout {
             tv.setTextSize(12);
             tv.setMinHeight(0);
             tv.setSingleLine(true);
+            tv.setEllipsize(TextUtils.TruncateAt.END);
+            tv.setFontFeatureSettings("tnum");
             tv.setEnabled(enabled);
             tv.setAlpha(enabled ? 1f : 0.45f);
+            SessionControls.bindPressScale(tv);
             items[i] = tv;
-            bar.addView(tv, new LayoutParams(0, ui.dp(30), 1f));
+            if (scrollable) {
+                tv.setMinWidth(ui.dp(46));
+                tv.setPadding(ui.dp(10), 0, ui.dp(10), 0);
+                bar.addView(tv, new LayoutParams(LayoutParams.WRAP_CONTENT, ui.dp(38)));
+            } else {
+                tv.setAutoSizeTextTypeUniformWithConfiguration(9, 12, 1, TypedValue.COMPLEX_UNIT_SP);
+                tv.setPadding(ui.dp(6), 0, ui.dp(6), 0);
+                bar.addView(tv, new LayoutParams(0, ui.dp(38), 1f));
+            }
         }
         applyStyle.accept(current[0]);
-        return bar;
+        if (!scrollable) return bar;
+        HorizontalScrollView scrollBar = new HorizontalScrollView(getContext());
+        scrollBar.setHorizontalScrollBarEnabled(false);
+        scrollBar.setFillViewport(true);
+        scrollBar.setBackground(SessionControls.glassShape(ui, SessionControls.GLASS_GROOVE, CARD_BORDER, 12));
+        scrollBar.addView(bar, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT));
+        return scrollBar;
     }
 
     private TextView darkText(String value, int sp, boolean bold, int color) {
@@ -1107,10 +1186,16 @@ final class SideControlDrawer extends LinearLayout {
             LinearLayout header = ui.row();
             header.setGravity(Gravity.CENTER_VERTICAL);
             TextView titleView = darkText(title, 12, false, TEXT_SECONDARY);
+            titleView.setSingleLine(true);
+            titleView.setEllipsize(TextUtils.TruncateAt.END);
             header.addView(titleView, new LinearLayout.LayoutParams(0, -2, 1f));
             if (field == 1 || field == 3) {
-                customButton = darkText("", 11, true, 0xFF5FA8FF);
-                customButton.setPadding(ui.dp(6), ui.dp(2), ui.dp(2), ui.dp(2));
+                customButton = darkText("", 11, true, SessionControls.GLASS_ACCENT);
+                customButton.setFontFeatureSettings("tnum");
+                customButton.setMinHeight(ui.dp(44));
+                customButton.setGravity(Gravity.CENTER_VERTICAL);
+                customButton.setPadding(ui.dp(8), 0, ui.dp(2), 0);
+                SessionControls.bindPressScale(customButton);
                 customButton.setOnClickListener(v -> {
                     if (settings.supported) promptCustomValue();
                 });

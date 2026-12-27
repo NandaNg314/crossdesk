@@ -318,8 +318,9 @@ final class FloatingKeymapOverlay extends FrameLayout {
         } else {
             TextView btn = new TextView(getContext());
             btn.setGravity(Gravity.CENTER);
-            btn.setTextColor(0xFFF5F5F7);
+            btn.setTextColor(SessionControls.GLASS_TEXT_PRIMARY);
             btn.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+            btn.setFontFeatureSettings("tnum");
             btn.setIncludeFontPadding(false);
             btn.setMaxLines(2);
             btn.setEllipsize(TextUtils.TruncateAt.END);
@@ -578,11 +579,12 @@ final class FloatingKeymapOverlay extends FrameLayout {
         void applyHighlight(boolean pressed) {
             highlighted = pressed;
             int radiusDp = Math.round(Math.min(widthPx, heightPx) / (2f * getResources().getDisplayMetrics().density));
-            GradientDrawable shape = ui.background(pressed ? ui.primaryFill : 0xCC1C1C22, radiusDp);
-            shape.setStroke(Math.max(1, ui.dp(1f)), pressed ? 0x99FFFFFF : 0x42FFFFFF);
+            GradientDrawable shape = ui.background(
+                    pressed ? SessionControls.GLASS_ACCENT : SessionControls.GLASS_SURFACE_88, radiusDp);
+            shape.setStroke(Math.max(1, ui.dp(0.9f)),
+                    pressed ? 0x66FFFFFF : SessionControls.GLASS_HAIRLINE_STRONG);
             view.setBackground(shape);
-            view.setScaleX(pressed ? 0.96f : 1.0f);
-            view.setScaleY(pressed ? 0.96f : 1.0f);
+            SessionControls.animatePressScale(view, pressed);
         }
     }
 
@@ -611,9 +613,9 @@ final class FloatingKeymapOverlay extends FrameLayout {
             float h = getHeight();
             if (w <= 0 || h <= 0) return;
 
-            paint.setColor(0xEBFFFFFF);
+            paint.setColor(0xEBEDEDEF);
             paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(1.7f * density);
+            paint.setStrokeWidth(1.75f * density);
             paint.setStrokeCap(Paint.Cap.ROUND);
             paint.setStrokeJoin(Paint.Join.ROUND);
 
@@ -640,7 +642,7 @@ final class FloatingKeymapOverlay extends FrameLayout {
                 treadClip.set(cx - 6f * density, trackTop, cx + 6f * density, trackBot);
                 int save = canvas.save();
                 canvas.clipRect(treadClip);
-                paint.setColor(0x99FFFFFF);
+                paint.setColor(0x88EDEDEF);
                 paint.setStrokeWidth(1.5f * density);
                 float step = 6f * density;
                 for (float y = trackTop - step + phase * density; y <= trackBot + step; y += step) {
