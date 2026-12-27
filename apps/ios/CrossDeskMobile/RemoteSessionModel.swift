@@ -128,6 +128,7 @@ struct MobileSessionPreferences: Codable {
     var collapsedMouseCenter: CGPoint?
     private var storedFixedMousePointer: Bool?
     private var storedMouseBarFollowsPointer: Bool?
+    private var uuMouseMigrated: Bool?
     var fixedMousePointer: Bool {
         get { storedFixedMousePointer ?? false }
         set {
@@ -200,6 +201,12 @@ struct MobileSessionPreferences: Codable {
 
     static var global: Self {
         let defaults = UserDefaults.standard
+        let migrationKey = "crossdesk.mobile.uu-mouse-migrated-v1"
+        if !defaults.bool(forKey: migrationKey) {
+            defaults.set(true, forKey: "crossdesk.mobile.mouse-bar-follows-pointer")
+            defaults.set(true, forKey: "crossdesk.mobile.virtual-mouse-expanded")
+            defaults.set(true, forKey: migrationKey)
+        }
         let decoder = JSONDecoder()
         let orbPlacement = defaults.data(forKey: orbPlacementKey).flatMap {
             try? decoder.decode(OrbPlacement.self, from: $0)
@@ -221,6 +228,7 @@ struct MobileSessionPreferences: Codable {
                     collapsedMouseCenter: collapsedMouseCenter,
                     storedFixedMousePointer: defaults.bool(forKey: "crossdesk.mobile.fixed-mouse-pointer"),
                     storedMouseBarFollowsPointer: defaults.object(forKey: "crossdesk.mobile.mouse-bar-follows-pointer") as? Bool,
+                    uuMouseMigrated: true,
                     storedInvertWheel: defaults.bool(forKey: "crossdesk.mobile.invert-wheel"),
                     storedSwapCtrlAndCommand: defaults.bool(forKey: "crossdesk.mobile.swap-ctrl-command"),
                     storedSwapMacCtrlCmd: defaults.bool(forKey: "crossdesk.mobile.swap-mac-ctrl-cmd"),
@@ -234,6 +242,17 @@ struct MobileSessionPreferences: Codable {
                     savedVideoQuality: defaults.object(forKey: "crossdesk.mobile.video-quality") as? Int ?? -1,
                     savedVideoRate: RemoteVideoSettings.isValidFrameRate(rate) ? rate : 30,
                     storedSavedVideoMaxBitrateBps: (0...RemoteVideoSettings.maxBitrateLimitBps).contains(maxBitrate) ? maxBitrate : 0)
+    }
+
+    @discardableResult
+    mutating func applyUUMouseMigrationIfNeeded() -> Bool {
+        guard uuMouseMigrated != true else { return false }
+        if !fixedMousePointer {
+            storedMouseBarFollowsPointer = true
+            storedVirtualMouseExpanded = true
+        }
+        uuMouseMigrated = true
+        return true
     }
 
     func saveGlobal() {
@@ -685,7 +704,11 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
 
     func devicePreferences(for key: String?) -> MobileSessionPreferences? {
         guard let key, let data = UserDefaults.standard.data(forKey: key) else { return nil }
-        return try? JSONDecoder().decode(MobileSessionPreferences.self, from: data)
+        guard var value = try? JSONDecoder().decode(MobileSessionPreferences.self, from: data) else { return nil }
+        if value.applyUUMouseMigrationIfNeeded(), let updated = try? JSONEncoder().encode(value) {
+            UserDefaults.standard.set(updated, forKey: key)
+        }
+        return value
     }
 
     func savePreferences(_ value: MobileSessionPreferences, for key: String?) {

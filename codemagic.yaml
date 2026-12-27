@@ -63,7 +63,7 @@ workflows:
           EXECUTABLE_PATH="$APP_PATH/CrossDeskMobile"
           INFO_PLIST="$APP_PATH/Info.plist"
           IPA_DIR="$CM_BUILD_DIR/build/ipa"
-          IPA_PATH="$IPA_DIR/CrossDesk-iOS-v${IOS_PATCH_TAG}-unsigned.ipa"
+          IPA_PATH="$IPA_DIR/CrossDesk-iOS-v${IOS_PATCH_TAG}-b15-unsigned.ipa"
 
           test -x "$EXECUTABLE_PATH"
           xcrun lipo "$EXECUTABLE_PATH" -verify_arch arm64
