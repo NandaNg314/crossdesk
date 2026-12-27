@@ -27,11 +27,11 @@
     "ios-arm64": {
       "version": "1.7.13-11",
       "releaseDate": "2026-12-27",
-      "patch": "1. 原生 iPhone + iPad 通用 arm64 安装包（巨魔 TrollStore 直接覆盖安装，最低 iOS 16.0，Bundle ID org.enking.crossdesk 可与官方版共存）\n2. 深度修复 HakiOS / TB710FU 无 SEP 环境仍报“无法访问本机登录凭据”：IsKeychainUnavailable 放行 errSecParam(-50) 等全部非正常错误；降级目录改为 Application Support → Documents → Library/Caches 三级回退并做真实写/读/删探针（不传 posixPermissions 建目录，设权失败不影响返回）；UI 状态胶囊透出具体 OSStatus 错误码；补脱敏 NSLog 诊断；entitlements 增加 0000000000. 伪 TeamID 前缀\n3. 全面同步 Apple HIG / Linear 视觉规范：浅色 #F5F5F7 / 深色 #09090B，纯色主色 #0071E3 / #0A84FF 去渐变，首页 Bento 卡片与深色玻璃会话控件\n4. 通过 Codemagic mac_mini_m2 云端构建与 verify_app_bundle.py 校验",
+      "patch": "1. 原生 iPhone + iPad 通用 arm64 安装包（巨魔 TrollStore 直接覆盖安装，最低 iOS 16.0，Bundle ID org.enking.crossdesk 可与官方版共存）\n2. 深度修复 HakiOS / TB710FU 无 SEP 环境仍报“无法访问本机登录凭据”：IsKeychainUnavailable 放行 errSecParam(-50) 等全部非正常错误；降级目录改为 Application Support → Documents → Library/Caches 三级回退并做真实写/读/删探针；UI 透出 OSStatus；entitlements 含 0000000000. 伪 TeamID 前缀\n3. 新增 H.264 软解与 OpenH264 CPU 终极兜底：移除 iOS 真机硬解硬拦截；VideoToolbox H.264 会话按 default(hw+metal+iosurface) → soft(iosurface) → soft(minimal) 3 级降级，全失败或首帧失败自动切换 OpenH264 (H.264) 软解；CVPixelBufferPoolCreate 同步 3 级降级；正常设备与未来硬解适配后仍默认走硬解\n4. 全面同步 Apple HIG / Linear 视觉规范；通过 Codemagic mac_mini_m2 构建与 verify_app_bundle.py --allow-openh264 校验",
       "filename": "CrossDesk-iOS-v1.7.13-11-unsigned.ipa",
       "url": "https://github.com/NandaNg314/crossdesk/releases/download/v1.7.13-11/CrossDesk-iOS-v1.7.13-11-unsigned.ipa",
-      "size": 10906119,
-      "sha256": "880df7d40e3c7dcc55ec8084d26ba1656eb0ed63f75abffd48f4f57431494a2b"
+      "size": 11100078,
+      "sha256": "829ddb559f65e02429dee6033d5abcb720b9390ad5ae3f55c02284b5385268c6"
     }
   }
 }
