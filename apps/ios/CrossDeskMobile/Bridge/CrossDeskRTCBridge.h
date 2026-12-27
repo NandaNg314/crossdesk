@@ -125,6 +125,7 @@ typedef struct {
     didReceiveVideoSettingsQuality:(NSInteger)quality
                         frameRate:(NSInteger)frameRate
                        preference:(NSInteger)preference
+                    maxBitrateBps:(NSInteger)maxBitrateBps
                         requestID:(uint32_t)requestID
                          accepted:(BOOL)accepted;
 - (void)rtcBridge:(CrossDeskRTCBridge *)bridge
@@ -215,8 +216,9 @@ typedef struct {
 - (void)sendVideoSettingsWithQuality:(NSInteger)quality
                           frameRate:(NSInteger)frameRate
                          preference:(NSInteger)preference
+                      maxBitrateBps:(NSInteger)maxBitrateBps
                           requestID:(uint32_t)requestID
-    NS_SWIFT_NAME(sendVideoSettings(quality:frameRate:preference:requestID:));
+    NS_SWIFT_NAME(sendVideoSettings(quality:frameRate:preference:maxBitrateBps:requestID:));
 - (void)requestDisconnectLock:(uint32_t)requestID;
 - (void)sendDisplayResolution:(NSInteger)displayID
                   displayKey:(NSString *)displayKey

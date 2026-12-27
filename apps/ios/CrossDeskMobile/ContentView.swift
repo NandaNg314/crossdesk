@@ -1536,14 +1536,49 @@ private struct ServerSettingsView: View {
                     selectedIndex: RemoteVideoSettings.quality(saved: profile.wrappedValue.savedVideoQuality, recommended: recommended)
                 ) { profile.wrappedValue.savedVideoQuality = $0 }
             }
-            VStack(alignment: .leading) {
+            VStack(alignment: .leading, spacing: 6) {
                 Text(NSLocalizedString("画面采集帧率", comment: "")).font(.subheadline)
-                Picker(NSLocalizedString("画面采集帧率", comment: ""), selection: profile.savedVideoRate) {
-                    ForEach(RemoteVideoSettings.frameRates, id: \.self) { rate in
-                        Text("\(rate) fps").tag(rate)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(RemoteVideoSettings.frameRates, id: \.self) { rate in
+                            let selected = profile.wrappedValue.savedVideoRate == rate
+                            Button {
+                                profile.wrappedValue.savedVideoRate = rate
+                            } label: {
+                                Text("\(rate)")
+                                    .font(.caption.weight(selected ? .semibold : .regular))
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 6)
+                                    .background(selected ? MobileTheme.accent : MobileTheme.badge,
+                                                in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                    .foregroundStyle(selected ? Color.white : MobileTheme.ink)
+                            }
+                            .buttonStyle(PressScaleButtonStyle())
+                        }
                     }
                 }
-                .pickerStyle(.segmented)
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                Text(NSLocalizedString("默认最大码率", comment: "")).font(.subheadline)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(RemoteVideoSettings.maxBitrates, id: \.self) { bps in
+                            let selected = profile.wrappedValue.savedVideoMaxBitrateBps == bps
+                            Button {
+                                profile.wrappedValue.savedVideoMaxBitrateBps = bps
+                            } label: {
+                                Text(RemoteVideoSettings.bitrateLabel(bps))
+                                    .font(.caption.weight(selected ? .semibold : .regular))
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 6)
+                                    .background(selected ? MobileTheme.accent : MobileTheme.badge,
+                                                in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                    .foregroundStyle(selected ? Color.white : MobileTheme.ink)
+                            }
+                            .buttonStyle(PressScaleButtonStyle())
+                        }
+                    }
+                }
             }
         }
         .listRowBackground(MobileTheme.surface)

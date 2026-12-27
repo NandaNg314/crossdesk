@@ -5,8 +5,21 @@ struct RemoteVideoSettings: Equatable {
     var quality = 1
     var frameRate = 30
     var preference = 1
+    var maxBitrateBps = 0
 
-    static let frameRates = [30, 60, 120, 144]
+    static let minFrameRate = 15
+    static let maxFrameRate = 240
+    static let maxBitrateLimitBps = 100_000_000
+    static let frameRates = [30, 60, 90, 120, 144, 165, 180, 240]
+    static let maxBitrates = [0, 10_000_000, 20_000_000, 35_000_000, 50_000_000, 80_000_000]
+
+    static func isValidFrameRate(_ fps: Int) -> Bool {
+        (minFrameRate...maxFrameRate).contains(fps)
+    }
+
+    static func bitrateLabel(_ bps: Int) -> String {
+        bps <= 0 ? NSLocalizedString("自动", comment: "") : "\(bps / 1_000_000)M"
+    }
 
     static func recommendation(longEdge: CGFloat) -> Int {
         longEdge > 0 && longEdge <= 1280 ? 0 : 1
@@ -16,8 +29,9 @@ struct RemoteVideoSettings: Equatable {
     }
 
     var isValid: Bool {
-        (0...2).contains(quality) && Self.frameRates.contains(frameRate) &&
-            (0...2).contains(preference)
+        (0...2).contains(quality) && Self.isValidFrameRate(frameRate) &&
+            (0...2).contains(preference) &&
+            (0...Self.maxBitrateLimitBps).contains(maxBitrateBps)
     }
 }
 
@@ -26,6 +40,7 @@ struct VideoDefaultFields: OptionSet {
     static let quality = Self(rawValue: 1)
     static let frameRate = Self(rawValue: 2)
     static let preference = Self(rawValue: 4)
+    static let maxBitrate = Self(rawValue: 8)
 }
 
 struct RemoteVideoSettingsState {
@@ -43,12 +58,22 @@ struct RemoteVideoSettingsState {
     private(set) var hasConfirmation = false
     private var outstanding: [UInt32: VideoDefaultFields] = [:]
 
-    init(preference: Int = 1, recommended: Int = 1, savedQuality: Int = -1, savedRate: Int = 30) {
-        applied = RemoteVideoSettings(quality: recommended, frameRate: 30, preference: preference)
+    init(preference: Int = 1, recommended: Int = 1, savedQuality: Int = -1,
+         savedRate: Int = 30, savedMaxBitrateBps: Int = 0) {
+        let validRate = RemoteVideoSettings.isValidFrameRate(savedRate) ? savedRate : 30
+        let validBitrate = (0...RemoteVideoSettings.maxBitrateLimitBps).contains(savedMaxBitrateBps)
+            ? savedMaxBitrateBps : 0
+        applied = RemoteVideoSettings(quality: recommended, frameRate: 30,
+                                      preference: preference, maxBitrateBps: validBitrate)
         initial = RemoteVideoSettings(quality: RemoteVideoSettings.quality(saved: savedQuality, recommended: recommended),
-                                      frameRate: RemoteVideoSettings.frameRates.contains(savedRate) ? savedRate : 30, preference: preference)
+                                      frameRate: validRate, preference: preference, maxBitrateBps: validBitrate)
         selection = initial
         lastRequested = initial
+    }
+
+    private func allowsFrameRate(_ rate: Int) -> Bool {
+        RemoteVideoSettings.isValidFrameRate(rate) &&
+            rate <= (supportsHighFrameRate ? RemoteVideoSettings.maxFrameRate : 60)
     }
 
     private var confirmedOrDefault: RemoteVideoSettings {
@@ -70,7 +95,7 @@ struct RemoteVideoSettingsState {
     }
 
     mutating func begin(_ settings: RemoteVideoSettings, saving fields: VideoDefaultFields = []) -> UInt32? {
-        guard supported, settings.isValid, frameRates.contains(settings.frameRate) else { return nil }
+        guard supported, settings.isValid, allowsFrameRate(settings.frameRate) else { return nil }
         // Each wire request includes the entire selection, including pending edits.
         lastSaveFields = pending ? lastSaveFields.union(fields) : fields
         requestID &+= 1
@@ -85,7 +110,7 @@ struct RemoteVideoSettingsState {
     @discardableResult
     mutating func receive(_ settings: RemoteVideoSettings,
                           requestID responseID: UInt32, accepted: Bool) -> VideoDefaultFields {
-        guard supported, settings.isValid, frameRates.contains(settings.frameRate),
+        guard supported, settings.isValid, allowsFrameRate(settings.frameRate),
               let fields = outstanding.removeValue(forKey: responseID) else { return [] }
         if accepted {
             hasConfirmation = true

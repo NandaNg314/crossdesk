@@ -2,17 +2,30 @@ import SwiftUI
 import UIKit
 
 private enum MousePalette {
-    static let fillOpacity: CGFloat = 0.78
-    static let activeOpacity: CGFloat = 0.92
-    static let border = MobileTheme.dynamic(0x000000, 0xFFFFFF, lightAlpha: 0.14, darkAlpha: 0.16)
-    static let pressed = MobileTheme.primaryFill
-    static let button = MobileTheme.dynamic(0xE5E5EA, 0x1E1E24)
-    static let ink = MobileTheme.dynamic(0x1D1D1F, 0xEDEDEF)
+    static let bodyTop = UIColor(red: 0x1B / 255.0, green: 0x1B / 255.0, blue: 0x20 / 255.0, alpha: 0.92)
+    static let bodyBottom = UIColor(red: 0x12 / 255.0, green: 0x12 / 255.0, blue: 0x15 / 255.0, alpha: 0.92)
+    static let badgeFill = UIColor(red: 0x12 / 255.0, green: 0x12 / 255.0, blue: 0x15 / 255.0, alpha: 0.88)
+    static let closeFill = UIColor(red: 0x12 / 255.0, green: 0x12 / 255.0, blue: 0x15 / 255.0, alpha: 0.92)
+    static let controlFill = UIColor(red: 0x1E / 255.0, green: 0x1E / 255.0, blue: 0x24 / 255.0, alpha: 0.92)
+    static let accent = UIColor(red: 0x0A / 255.0, green: 0x84 / 255.0, blue: 0xFF / 255.0, alpha: 1.0)
+    static let pressHighlight = UIColor(red: 0x0A / 255.0, green: 0x84 / 255.0, blue: 0xFF / 255.0, alpha: 0.40)
+    static let palmHighlight = UIColor(red: 0x0A / 255.0, green: 0x84 / 255.0, blue: 0xFF / 255.0, alpha: 0.16)
+    static let wheelHighlight = UIColor(red: 0x0A / 255.0, green: 0x84 / 255.0, blue: 0xFF / 255.0, alpha: 0.22)
+    static let rimStroke = UIColor(white: 1.0, alpha: 0.21)
+    static let strongRim = UIColor(white: 1.0, alpha: 0.24)
+    static let seamStroke = UIColor(white: 1.0, alpha: 0.13)
+    static let controlStroke = UIColor(white: 1.0, alpha: 0.15)
+    static let iconPrimary = UIColor(red: 0xED / 255.0, green: 0xED / 255.0, blue: 0xEF / 255.0, alpha: 1.0)
+    static let iconMuted = UIColor(red: 0x98 / 255.0, green: 0x98 / 255.0, blue: 0xA0 / 255.0, alpha: 1.0)
+    static let glyphCutout = UIColor(red: 0x12 / 255.0, green: 0x12 / 255.0, blue: 0x15 / 255.0, alpha: 1.0)
 }
 
 /// The arrow tip and the video pixel underneath it share one normalized target.
 struct VirtualMouseLayout {
     let fixedPointer: Bool
+    let expanded: Bool
+    let isCompact: Bool
+    let bodySize: CGSize
     let size: CGSize
     let target: CGPoint
     let targetBounds: CGRect
@@ -24,10 +37,21 @@ struct VirtualMouseLayout {
     init(video: CGRect, surface: CGRect, controls: CGSize, keyboard: CGRect?, target preferred: CGPoint?,
          fixedPicture: Bool = false, fixedPointer: Bool = false, followsPointer: Bool = false,
          manualCenter: CGPoint? = nil,
-         targetBounds: CGRect = RemoteMouseInput.desktopBounds) {
+         targetBounds: CGRect = RemoteMouseInput.desktopBounds,
+         expanded: Bool = true,
+         isCompact: Bool = false) {
         self.targetBounds = targetBounds
         self.fixedPointer = fixedPointer
-        let size = CGSize(width: 140, height: fixedPointer ? 48 : 68)
+        self.expanded = expanded
+        self.isCompact = isCompact
+        let collapsedSide: CGFloat = isCompact ? 36 : 40
+        let body = isCompact ? CGSize(width: 58, height: 68) : CGSize(width: 72, height: 84)
+        let closeGap: CGFloat = isCompact ? 3 : 4
+        let closeBadge: CGFloat = isCompact ? 18 : 20
+        self.bodySize = body
+        let size = expanded
+            ? CGSize(width: body.width + closeGap + closeBadge, height: body.height)
+            : CGSize(width: collapsedSide, height: collapsedSide)
         self.size = size
         let maxX = max(0, controls.width - size.width - 8)
         let maxY = max(0, controls.height - size.height - 8)
@@ -41,7 +65,6 @@ struct VirtualMouseLayout {
                 ? min(max(above, min(headroom, maxY)), maxY) : keyboard.maxY + headroom + 6
         }
         if fixedPointer {
-            // Place the controls against the centered, fitted desktop even after a drag or zoom.
             let fitted = RemoteVideoGeometry.aspectFitRect(containerSize: surface.size, videoSize: video.size)?
                 .offsetBy(dx: surface.minX, dy: surface.minY) ?? video
             let inset = VirtualMouseBar.pinnedHotspotInset
@@ -71,7 +94,6 @@ struct VirtualMouseLayout {
             let y = max(lift + 1, avoidingKeyboard(x: x, y: proposed))
             center = CGPoint(x: x + size.width / 2, y: y + size.height / 2)
             arrowOffset = CGSize(width: inset, height: -lift)
-            // Project the same remote pixel under the tip, even at fit scale.
             pan = CGSize(width: x + inset - projected.x, height: y - lift - projected.y)
             return
         }
@@ -97,337 +119,854 @@ struct VirtualMouseBar: View {
     let layout: VirtualMouseLayout
     let dragGrip: (CGSize) -> Void
     let finishGripDrag: (Bool) -> Void
+    var expanded: Bool = true
+    var isCompact: Bool = false
+    var onSetExpanded: (Bool) -> Void = { _ in }
 
     var body: some View {
-        VirtualMouseControls(input: input, fixedPointer: layout.fixedPointer, dragGrip: dragGrip, finishGripDrag: finishGripDrag)
-            .frame(width: layout.size.width, height: layout.size.height)
-            .reportPrivacyControlFrame()
-            .overlay(alignment: .topLeading) {
-                if shape != 1, let bitmap {
-                    bitmap
-                        .offset(x: layout.arrowOffset.width - bitmap.hotspot.x,
-                                y: layout.arrowOffset.height - bitmap.hotspot.y)
-                        .allowsHitTesting(false)
-                } else if shape != 1 {
-                    let halfSide = RemoteCursorGlyph.side / 2
-                    let offset = RemoteCursorGlyph.hotspotOffset(for: shape)
-                    RemoteCursorGlyph(shape: shape)
-                        .offset(x: layout.arrowOffset.width + offset.x - halfSide,
-                                y: layout.arrowOffset.height + offset.y - halfSide)
-                        .allowsHitTesting(false)
-                }
+        VirtualMouseControls(
+            input: input,
+            expanded: expanded,
+            isCompact: isCompact,
+            dragGrip: dragGrip,
+            finishGripDrag: finishGripDrag,
+            onSetExpanded: onSetExpanded
+        )
+        .frame(width: layout.size.width, height: layout.size.height)
+        .reportPrivacyControlFrame()
+        .overlay(alignment: .topLeading) {
+            if expanded && shape != 1, let bitmap {
+                bitmap
+                    .offset(x: layout.arrowOffset.width - bitmap.hotspot.x,
+                            y: layout.arrowOffset.height - bitmap.hotspot.y)
+                    .allowsHitTesting(false)
+            } else if expanded && shape != 1 {
+                let halfSide = RemoteCursorGlyph.side / 2
+                let offset = RemoteCursorGlyph.hotspotOffset(for: shape)
+                RemoteCursorGlyph(shape: shape)
+                    .offset(x: layout.arrowOffset.width + offset.x - halfSide,
+                            y: layout.arrowOffset.height + offset.y - halfSide)
+                    .allowsHitTesting(false)
             }
-            .position(layout.center)
-            .environment(\.layoutDirection, .leftToRight)
+        }
+        .position(layout.center)
+        .environment(\.layoutDirection, .leftToRight)
     }
 }
 
 private struct VirtualMouseControls: UIViewRepresentable {
     let input: RemoteMouseInput
-    let fixedPointer: Bool
+    let expanded: Bool
+    let isCompact: Bool
     let dragGrip: (CGSize) -> Void
     let finishGripDrag: (Bool) -> Void
+    let onSetExpanded: (Bool) -> Void
 
     func makeUIView(context: Context) -> VirtualMouseBarView {
         VirtualMouseBarView(input: input)
     }
 
     func updateUIView(_ view: VirtualMouseBarView, context: Context) {
-        if view.grip.isHidden != fixedPointer {
-            view.grip.isHidden = fixedPointer
-            view.setNeedsLayout()
-        }
-        view.grip.onDrag = dragGrip
-        view.grip.onDragEnded = finishGripDrag
+        view.configure(expanded: expanded, isCompact: isCompact)
+        view.onDrag = dragGrip
+        view.onDragEnded = finishGripDrag
+        view.onSetExpanded = onSetExpanded
     }
 
     static func dismantleUIView(_ view: VirtualMouseBarView, coordinator: ()) {
-        view.grip.onDragEnded = nil
+        view.onDragEnded = nil
+        view.onSetExpanded = nil
         view.input.releaseAll()
     }
 }
 
 private final class VirtualMouseBarView: UIView {
     let input: RemoteMouseInput
-    let grip = VirtualMouseGrip()
-    private let gripLine = UIView()
-    private let keys: [VirtualMouseKey]
+    var onDrag: ((CGSize) -> Void)? {
+        didSet {
+            collapsedBadge.onDrag = onDrag
+            palmZone.onDrag = onDrag
+            middleZone.onDrag = onDrag
+        }
+    }
+    var onDragEnded: ((Bool) -> Void)? {
+        didSet {
+            collapsedBadge.onDragEnded = onDragEnded
+            palmZone.onDragEnded = onDragEnded
+            middleZone.onDragEnded = onDragEnded
+        }
+    }
+    var onSetExpanded: ((Bool) -> Void)?
+
+    private var expanded = true
+    private var isCompact = false
+
+    private let collapsedBadge = CollapsedMouseBadge()
+    private let expandedShell = UIView()
+    private let bodyContainer = UIView()
+    private let silhouette = MouseSilhouetteView()
+    private let leftPlate: PrimaryMousePlate
+    private let rightPlate: PrimaryMousePlate
+    private let palmZone = CoupledPalmZone()
+    private let wheelZone: ScrollWheelZone
+    private let middleZone: MiddleGripZone
+    private let closeButton = UIButton(type: .custom)
 
     init(input: RemoteMouseInput) {
         self.input = input
-        keys = [VirtualMouseKey(kind: .left, input: input),
-                VirtualMouseKey(kind: .middle, input: input),
-                VirtualMouseKey(kind: .right, input: input)]
+        self.leftPlate = PrimaryMousePlate(button: .left, input: input)
+        self.rightPlate = PrimaryMousePlate(button: .right, input: input)
+        self.wheelZone = ScrollWheelZone(input: input)
+        self.middleZone = MiddleGripZone(input: input)
         super.init(frame: .zero)
         isOpaque = false
-        contentMode = .redraw
+        backgroundColor = .clear
+        clipsToBounds = false
         isMultipleTouchEnabled = true
-        gripLine.backgroundColor = MousePalette.ink
-        gripLine.layer.cornerRadius = 1.5
-        gripLine.isUserInteractionEnabled = false
-        grip.addSubview(gripLine)
-        grip.isAccessibilityElement = true
-        grip.accessibilityLabel = NSLocalizedString("拖动虚拟鼠标", comment: "")
-        addSubview(grip)
-        keys.forEach(addSubview)
+
+        // 1. 收起态圆形深色毛玻璃小徽章
+        collapsedBadge.onTap = { [weak self] in
+            self?.onSetExpanded?(true)
+        }
+        addSubview(collapsedBadge)
+
+        // 2. 展开态 UU 远程俯视拟物鼠标
+        expandedShell.backgroundColor = .clear
+        expandedShell.clipsToBounds = false
+        expandedShell.isMultipleTouchEnabled = true
+        addSubview(expandedShell)
+
+        bodyContainer.backgroundColor = .clear
+        bodyContainer.isMultipleTouchEnabled = true
+        bodyContainer.layer.shadowColor = UIColor.black.cgColor
+        bodyContainer.layer.shadowOpacity = 0.36
+        bodyContainer.layer.shadowRadius = 10
+        bodyContainer.layer.shadowOffset = CGSize(width: 0, height: 4)
+        expandedShell.addSubview(bodyContainer)
+
+        silhouette.isUserInteractionEnabled = false
+        bodyContainer.addSubview(silhouette)
+
+        leftPlate.onStateChange = { [weak self] pressed in
+            self?.silhouette.setButtonPressed(.left, pressed: pressed)
+        }
+        rightPlate.onStateChange = { [weak self] pressed in
+            self?.silhouette.setButtonPressed(.right, pressed: pressed)
+        }
+        bodyContainer.addSubview(leftPlate)
+        bodyContainer.addSubview(rightPlate)
+
+        palmZone.onActiveChange = { [weak self] active in
+            self?.silhouette.setPalmActive(active)
+        }
+        bodyContainer.addSubview(palmZone)
+
+        wheelZone.onWheelChange = { [weak self] active, dir in
+            self?.silhouette.setWheelState(active: active, dir: dir)
+        }
+        bodyContainer.addSubview(wheelZone)
+
+        middleZone.onStateChange = { [weak self] middlePressed, palmActive in
+            self?.silhouette.setButtonPressed(.middle, pressed: middlePressed)
+            self?.silhouette.setPalmActive(palmActive)
+        }
+        bodyContainer.addSubview(middleZone)
+
+        // 右肩外侧独立圆形 × 收起按钮
+        closeButton.backgroundColor = MousePalette.closeFill
+        closeButton.layer.borderColor = MousePalette.strongRim.cgColor
+        closeButton.layer.borderWidth = 0.8
+        closeButton.layer.shadowColor = UIColor.black.cgColor
+        closeButton.layer.shadowOpacity = 0.32
+        closeButton.layer.shadowRadius = 6
+        closeButton.layer.shadowOffset = CGSize(width: 0, height: 2)
+        let closeConfig = UIImage.SymbolConfiguration(pointSize: 9, weight: .semibold)
+        closeButton.setImage(UIImage(systemName: "xmark", withConfiguration: closeConfig), for: .normal)
+        closeButton.tintColor = MousePalette.iconPrimary
+        closeButton.accessibilityLabel = NSLocalizedString("收起虚拟鼠标", comment: "")
+        closeButton.addTarget(self, action: #selector(handleCollapse), for: .touchUpInside)
+        expandedShell.addSubview(closeButton)
+
         input.didCancel = { [weak self] in
-            self?.grip.cancelTracking()
-            self?.keys.forEach { $0.cancelTracking() }
+            self?.resetAllTouches()
         }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        grip.frame = CGRect(x: 0, y: 0, width: bounds.width, height: grip.isHidden ? 0 : 20)
-        gripLine.frame = CGRect(x: grip.bounds.midX - 14, y: grip.bounds.midY - 1.5, width: 28, height: 3)
-        let width = max(0, bounds.width - 8) / 3
-        for (index, key) in keys.enumerated() {
-            key.frame = CGRect(x: 4 + CGFloat(index) * width, y: grip.frame.maxY + 2,
-                               width: width, height: max(0, bounds.height - grip.frame.height - 4))
+    func configure(expanded: Bool, isCompact: Bool) {
+        let changed = self.expanded != expanded || self.isCompact != isCompact
+        self.expanded = expanded
+        self.isCompact = isCompact
+        collapsedBadge.isHidden = expanded
+        expandedShell.isHidden = !expanded
+        if changed {
+            setNeedsLayout()
         }
-        setNeedsDisplay()
     }
 
-    override func draw(_ rect: CGRect) {
-        let opacity = grip.isTracking ? MousePalette.activeOpacity : MousePalette.fillOpacity
-        if !grip.isHidden {
-            let panel = UIBezierPath(roundedRect: bounds.insetBy(dx: 0.25, dy: 0.25), cornerRadius: 17.75)
-            MobileTheme.document.setFill()
-            panel.fill(with: .copy, alpha: opacity)
-            MousePalette.border.setStroke()
-            panel.lineWidth = 0.5
-            panel.stroke(with: .copy, alpha: opacity)
-        }
-        for key in keys { key.drawFace(in: key.frame, panelOpacity: opacity) }
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let collapsedSide: CGFloat = isCompact ? 36 : 40
+        let bodySize = isCompact ? CGSize(width: 58, height: 68) : CGSize(width: 72, height: 84)
+        let closeGap: CGFloat = isCompact ? 3 : 4
+        let closeBadge: CGFloat = isCompact ? 18 : 20
+        let scale = bodySize.width / 98.0
+
+        collapsedBadge.frame = CGRect(x: 0, y: 0, width: collapsedSide, height: collapsedSide)
+
+        expandedShell.frame = bounds
+        let bodyFrame = CGRect(origin: .zero, size: bodySize)
+        bodyContainer.frame = bodyFrame
+        silhouette.frame = bodyContainer.bounds
+
+        let seamY = (bodySize.height * 0.53).rounded()
+        let halfW = bodySize.width * 0.5
+        leftPlate.frame = CGRect(x: 0, y: 0, width: halfW, height: seamY)
+        rightPlate.frame = CGRect(x: halfW, y: 0, width: bodySize.width - halfW, height: seamY)
+        palmZone.frame = CGRect(x: 0, y: seamY, width: bodySize.width, height: bodySize.height - seamY)
+
+        let wheelW = max(22, (30 * scale).rounded())
+        let wheelH = max(24, (42 * scale).rounded())
+        let wheelTop = max(3, (6 * scale).rounded())
+        wheelZone.frame = CGRect(x: (bodySize.width - wheelW) * 0.5, y: wheelTop, width: wheelW, height: wheelH)
+
+        let midW = max(22, (30 * scale).rounded())
+        let midH = max(18, (26 * scale).rounded())
+        middleZone.frame = CGRect(x: (bodySize.width - midW) * 0.5, y: seamY - midH * 0.5, width: midW, height: midH)
+
+        let closeTop = max(3, (6 * scale).rounded())
+        closeButton.frame = CGRect(x: bodySize.width + closeGap, y: closeTop, width: closeBadge, height: closeBadge)
+        closeButton.layer.cornerRadius = closeBadge * 0.5
+    }
+
+    @objc private func handleCollapse() {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        input.releaseAll()
+        onSetExpanded?(false)
+    }
+
+    private func resetAllTouches() {
+        collapsedBadge.cancelTracking()
+        leftPlate.cancelTracking()
+        rightPlate.cancelTracking()
+        palmZone.cancelTracking()
+        wheelZone.cancelTracking()
+        middleZone.cancelTracking()
+        silhouette.resetAll()
     }
 }
 
-private final class VirtualMouseGrip: UIView {
+/// 收起态深色毛玻璃小圆徽章，内置白色填充 UU 鼠标矢量轮廓
+private final class CollapsedMouseBadge: UIView {
+    var onTap: (() -> Void)?
     var onDrag: ((CGSize) -> Void)?
     var onDragEnded: ((Bool) -> Void)?
-    private var lastPoint: CGPoint?
-    var isTracking: Bool { lastPoint != nil && !isHidden }
 
-    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
-        lastPoint = touches.first?.location(in: window)
-        superview?.setNeedsDisplay()
-    }
-
-    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
-        updatePosition(touches)
-    }
-
-    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
-        updatePosition(touches)
-        finishTracking(completed: true)
-    }
-
-    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { cancelTracking() }
-
-    func cancelTracking() { finishTracking(completed: false) }
-
-    private func finishTracking(completed: Bool) {
-        guard lastPoint != nil else { return }
-        lastPoint = nil
-        superview?.setNeedsDisplay()
-        onDragEnded?(completed)
-    }
-
-    private func updatePosition(_ touches: Set<UITouch>) {
-        // The window stays still while the grip moves underneath the finger.
-        guard let previous = lastPoint, let point = touches.first?.location(in: window) else { return }
-        lastPoint = point
-        if point != previous { onDrag?(CGSize(width: point.x - previous.x, height: point.y - previous.y)) }
-    }
-}
-
-private final class VirtualMouseKey: UIView {
-    typealias Kind = RemoteMouseInput.Button
-    private static let wheelStep: CGFloat = 10
-    private let kind: Kind
-    private let input: RemoteMouseInput
-    private let wheelIcon = VirtualMouseWheelView()
-    private var isPressed: Bool { trackedTouch != nil }
-    private var trackedTouch: UITouch? {
-        didSet {
-            wheelIcon.strokeColor = isPressed ? .white : MousePalette.ink
-            superview?.setNeedsDisplay()
-        }
-    }
+    private var trackedTouch: UITouch?
+    private var downPoint = CGPoint.zero
     private var lastPoint = CGPoint.zero
-    private var startX: CGFloat = 0
-    private var remainder: CGFloat = 0
-    private var middleHold: DispatchWorkItem?
-    private var draggingMiddle = false
-
-    init(kind: Kind, input: RemoteMouseInput) {
-        self.kind = kind
-        self.input = input
-        super.init(frame: .zero)
-        isMultipleTouchEnabled = false
-        isAccessibilityElement = true
-        accessibilityTraits = kind == .middle ? [.button, .adjustable] : [.button]
-        accessibilityLabel = kind == .left ? NSLocalizedString("鼠标左键", comment: "") : kind == .right ? NSLocalizedString("鼠标右键", comment: "") : NSLocalizedString("鼠标滚轮", comment: "")
-        accessibilityHint = kind == .middle ? NSLocalizedString("轻点可单击中键，上下滑动可滚动，长按后可拖动", comment: "") : NSLocalizedString("按住并拖动，可滑出按键范围，松开结束拖拽", comment: "")
-        wheelIcon.isHidden = kind != .middle
-        wheelIcon.isUserInteractionEnabled = false
-        addSubview(wheelIcon)
-    }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        wheelIcon.frame = faceRect(in: bounds).insetBy(dx: 3, dy: 3)
-    }
-
-    // Only the visible face narrows. All three controls keep a 44 × 44 pt hit area.
-    private func faceRect(in rect: CGRect) -> CGRect {
-        kind == .middle
-            ? CGRect(x: rect.midX - 9, y: rect.midY - 15, width: 18, height: 30)
-            : rect.insetBy(dx: 1, dy: 2)
-    }
-
-    func drawFace(in frame: CGRect, panelOpacity: CGFloat) {
-        let path = facePath(in: faceRect(in: frame),
-                            leftRadius: kind == .left ? 14 : 6, rightRadius: kind == .right ? 14 : 6)
-        // Keep the same backing behind the treads even without the surrounding panel.
-        let fill = kind == .middle ? MobileTheme.document : MousePalette.button
-        (isPressed ? MousePalette.pressed : fill).setFill()
-        path.fill(with: .copy, alpha: isPressed ? MousePalette.activeOpacity : panelOpacity)
-    }
-
-    private func facePath(in rect: CGRect, leftRadius: CGFloat, rightRadius: CGFloat) -> UIBezierPath {
-        let path = UIBezierPath()
-        let left = min(leftRadius, rect.height / 2, rect.width / 2)
-        let right = min(rightRadius, rect.height / 2, rect.width / 2)
-        path.move(to: CGPoint(x: rect.minX + left, y: rect.minY))
-        path.addLine(to: CGPoint(x: rect.maxX - right, y: rect.minY))
-        path.addArc(withCenter: CGPoint(x: rect.maxX - right, y: rect.minY + right),
-                    radius: right, startAngle: -.pi / 2, endAngle: 0, clockwise: true)
-        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - right))
-        path.addArc(withCenter: CGPoint(x: rect.maxX - right, y: rect.maxY - right),
-                    radius: right, startAngle: 0, endAngle: .pi / 2, clockwise: true)
-        path.addLine(to: CGPoint(x: rect.minX + left, y: rect.maxY))
-        path.addArc(withCenter: CGPoint(x: rect.minX + left, y: rect.maxY - left),
-                    radius: left, startAngle: .pi / 2, endAngle: .pi, clockwise: true)
-        path.addLine(to: CGPoint(x: rect.minX, y: rect.minY + left))
-        path.addArc(withCenter: CGPoint(x: rect.minX + left, y: rect.minY + left),
-                    radius: left, startAngle: .pi, endAngle: .pi * 1.5, clockwise: true)
-        path.close()
-        return path
-    }
-
-    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
-        guard trackedTouch == nil, let touch = touches.first else { return }
-        trackedTouch = touch
-        lastPoint = touch.location(in: window)
-        if kind == .middle {
-            startX = lastPoint.x
-            let hold = DispatchWorkItem { [weak self] in
-                guard let self, self.trackedTouch != nil else { return }
-                self.middleHold = nil
-                self.draggingMiddle = true
-                self.input.setVirtualButton(.middle, down: true)
-            }
-            middleHold = hold
-            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(350), execute: hold)
-        } else {
-            input.setVirtualButton(kind, down: true)
-        }
-    }
-
-    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
-        guard let touch = trackedTouch, touches.contains(touch) else { return }
-        updatePosition(touch.location(in: window))
-    }
-
-    private func updatePosition(_ point: CGPoint) {
-        guard point != lastPoint else { return }
-        let delta = CGSize(width: point.x - lastPoint.x, height: point.y - lastPoint.y)
-        lastPoint = point
-        if kind != .middle || draggingMiddle {
-            input.moveVirtualPointer(by: delta)
-            return
-        }
-        wheelIcon.advance(by: delta.height)
-        remainder += delta.height
-        if abs(point.x - startX) >= Self.wheelStep || abs(remainder) >= Self.wheelStep {
-            // A swipe stays a swipe even if it returns to the starting point.
-            cancelMiddleHold()
-        }
-        let ticks = Int(remainder / Self.wheelStep)
-        if ticks != 0 {
-            // Finger down maps to negative wheel units on the desktop.
-            for _ in 0..<min(abs(ticks), 32) { input.scroll(ticks > 0 ? -1 : 1) }
-            remainder -= CGFloat(ticks) * Self.wheelStep
-        }
-    }
-
-    private func cancelMiddleHold() {
-        middleHold?.cancel()
-        middleHold = nil
-    }
-
-    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
-        guard let touch = trackedTouch, touches.contains(touch) else { return }
-        if kind == .middle {
-            updatePosition(touch.location(in: window))
-            if middleHold != nil { input.setVirtualButton(.middle, down: true) }
-        }
-        cancelTracking()
-    }
-
-    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { cancelTracking() }
-
-    func cancelTracking() {
-        cancelMiddleHold()
-        if trackedTouch != nil { input.setVirtualButton(kind, down: false) }
-        trackedTouch = nil
-        draggingMiddle = false
-        remainder = 0
-    }
-
-    override func accessibilityActivate() -> Bool {
-        guard !isPressed else { return false }
-        input.setVirtualButton(kind, down: true)
-        input.setVirtualButton(kind, down: false)
-        return true
-    }
-    override func accessibilityIncrement() {
-        if kind == .middle { wheelIcon.advance(by: Self.wheelStep); input.scroll(-1) }
-    }
-    override func accessibilityDecrement() {
-        if kind == .middle { wheelIcon.advance(by: -Self.wheelStep); input.scroll(1) }
-    }
-}
-
-/// A clipped conveyor of wheel treads: follows touch movement and stops on lift.
-private final class VirtualMouseWheelView: UIView {
-    var strokeColor = MousePalette.ink { didSet { setNeedsDisplay() } }
-    private var phase: CGFloat = 2
-    private let pitch: CGFloat = 5
+    private var moved = false
+    private let dragSlop: CGFloat = 4.0
 
     init() {
         super.init(frame: .zero)
         isOpaque = false
         backgroundColor = .clear
+        isMultipleTouchEnabled = false
+        isAccessibilityElement = true
+        accessibilityTraits = [.button]
+        accessibilityLabel = NSLocalizedString("展开虚拟鼠标", comment: "")
+        layer.shadowColor = UIColor.black.cgColor
+        layer.shadowOpacity = 0.34
+        layer.shadowRadius = 8
+        layer.shadowOffset = CGSize(width: 0, height: 3)
     }
+
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    func advance(by distance: CGFloat) {
-        phase = (phase + distance * 0.65).truncatingRemainder(dividingBy: pitch)
+    override func draw(_ rect: CGRect) {
+        guard let ctx = UIGraphicsGetCurrentContext() else { return }
+        let circleRect = bounds.insetBy(dx: 0.6, dy: 0.6)
+        ctx.addEllipse(in: circleRect)
+        ctx.setFillColor(MousePalette.badgeFill.cgColor)
+        ctx.fillPath()
+        ctx.addEllipse(in: circleRect)
+        ctx.setStrokeColor(MousePalette.strongRim.cgColor)
+        ctx.setLineWidth(1.0)
+        ctx.strokePath()
+
+        let gw = bounds.width * 0.50
+        let gh = bounds.height * 0.58
+        let gx = (bounds.width - gw) * 0.5
+        let gy = (bounds.height - gh) * 0.5
+        let bodyRect = CGRect(x: gx + gw * 0.14, y: gy + gh * 0.06, width: gw * 0.72, height: gh * 0.88)
+        let bodyPath = UIBezierPath(roundedRect: bodyRect, cornerRadius: bodyRect.width * 0.48)
+        ctx.setFillColor(MousePalette.iconPrimary.cgColor)
+        ctx.addPath(bodyPath.cgPath)
+        ctx.fillPath()
+
+        // 顶部中缝
+        let cx = bounds.midX
+        ctx.setStrokeColor(MousePalette.glyphCutout.cgColor)
+        ctx.setLineWidth(max(1.2, gw * 0.065))
+        ctx.move(to: CGPoint(x: cx, y: bodyRect.minY))
+        ctx.addLine(to: CGPoint(x: cx, y: bodyRect.minY + bodyRect.height * 0.42))
+        ctx.strokePath()
+
+        // 滚轮槽镂空
+        let ww = bodyRect.width * 0.22
+        let wh = bodyRect.height * 0.26
+        let wy = bodyRect.minY + bodyRect.height * 0.13
+        let wheelPath = UIBezierPath(roundedRect: CGRect(x: cx - ww * 0.5, y: wy, width: ww, height: wh),
+                                     cornerRadius: ww * 0.5)
+        ctx.setFillColor(MousePalette.glyphCutout.cgColor)
+        ctx.addPath(wheelPath.cgPath)
+        ctx.fillPath()
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard trackedTouch == nil, let touch = touches.first else { return }
+        trackedTouch = touch
+        downPoint = touch.location(in: window)
+        lastPoint = downPoint
+        moved = false
+        UIView.animate(withDuration: 0.12) { self.transform = CGAffineTransform(scaleX: 0.94, y: 0.94) }
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard let touch = trackedTouch, touches.contains(touch) else { return }
+        let pt = touch.location(in: window)
+        if !moved && hypot(pt.x - downPoint.x, pt.y - downPoint.y) > dragSlop {
+            moved = true
+            lastPoint = pt
+        } else if moved && pt != lastPoint {
+            onDrag?(CGSize(width: pt.x - lastPoint.x, height: pt.y - lastPoint.y))
+            lastPoint = pt
+        }
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard let touch = trackedTouch, touches.contains(touch) else { return }
+        let wasMoved = moved
+        finishTracking(completed: true)
+        if !wasMoved {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            onTap?()
+        }
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        cancelTracking()
+    }
+
+    func cancelTracking() {
+        finishTracking(completed: false)
+    }
+
+    private func finishTracking(completed: Bool) {
+        guard trackedTouch != nil else { return }
+        let wasMoved = moved
+        trackedTouch = nil
+        moved = false
+        UIView.animate(withDuration: 0.12) { self.transform = .identity }
+        if wasMoved {
+            onDragEnded?(completed)
+        }
+    }
+}
+
+/// 1:1 复刻 Android MouseSilhouetteView 的 CoreGraphics 俯视雕塑鼠标轮廓
+private final class MouseSilhouetteView: UIView {
+    private var leftPressed = false
+    private var rightPressed = false
+    private var middlePressed = false
+    private var wheelActive = false
+    private var wheelDir = 0
+    private var palmActive = false
+
+    init() {
+        super.init(frame: .zero)
+        isOpaque = false
+        backgroundColor = .clear
+        contentMode = .redraw
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func setButtonPressed(_ button: RemoteMouseInput.Button, pressed: Bool) {
+        switch button {
+        case .left: leftPressed = pressed
+        case .right: rightPressed = pressed
+        case .middle: middlePressed = pressed
+        }
         setNeedsDisplay()
     }
 
+    func setWheelState(active: Bool, dir: Int) {
+        wheelActive = active
+        wheelDir = dir
+        setNeedsDisplay()
+    }
+
+    func setPalmActive(_ active: Bool) {
+        palmActive = active
+        setNeedsDisplay()
+    }
+
+    func resetAll() {
+        leftPressed = false
+        rightPressed = false
+        middlePressed = false
+        wheelActive = false
+        wheelDir = 0
+        palmActive = false
+        setNeedsDisplay()
+    }
+
+    private static func bodyBezierPath(in rect: CGRect, topRadius: CGFloat, bottomRadius: CGFloat) -> UIBezierPath {
+        let rt = min(topRadius, rect.width * 0.5, rect.height * 0.5)
+        let rb = min(bottomRadius, rect.width * 0.5, rect.height * 0.5)
+        let path = UIBezierPath()
+        path.move(to: CGPoint(x: rect.minX + rt, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX - rt, y: rect.minY))
+        path.addArc(withCenter: CGPoint(x: rect.maxX - rt, y: rect.minY + rt),
+                    radius: rt, startAngle: -.pi * 0.5, endAngle: 0, clockwise: true)
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - rb))
+        path.addArc(withCenter: CGPoint(x: rect.maxX - rb, y: rect.maxY - rb),
+                    radius: rb, startAngle: 0, endAngle: .pi * 0.5, clockwise: true)
+        path.addLine(to: CGPoint(x: rect.minX + rb, y: rect.maxY))
+        path.addArc(withCenter: CGPoint(x: rect.minX + rb, y: rect.maxY - rb),
+                    radius: rb, startAngle: .pi * 0.5, endAngle: .pi, clockwise: true)
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.minY + rt))
+        path.addArc(withCenter: CGPoint(x: rect.minX + rt, y: rect.minY + rt),
+                    radius: rt, startAngle: .pi, endAngle: .pi * 1.5, clockwise: true)
+        path.close()
+        return path
+    }
+
     override func draw(_ rect: CGRect) {
-        guard let context = UIGraphicsGetCurrentContext() else { return }
-        UIBezierPath(roundedRect: bounds, cornerRadius: 2).addClip()
-        context.setFillColor(strokeColor.cgColor)
-        for index in -1...6 {
-            let y = CGFloat(index) * pitch + phase
-            context.fill(CGRect(x: 0, y: y, width: bounds.width, height: 1.5))
+        guard let ctx = UIGraphicsGetCurrentContext(), bounds.width > 0, bounds.height > 0 else { return }
+        let w = bounds.width
+        let h = bounds.height
+        let u = w / 98.0
+        let stroke = max(1.0, 1.7 * u)
+        let seamStroke = max(0.9, 1.35 * u)
+        let inset = stroke * 0.5 + 0.5 * u
+        let bodyRect = CGRect(x: inset, y: inset, width: w - inset * 2, height: h - inset * 2)
+        let bodyPath = Self.bodyBezierPath(in: bodyRect, topRadius: 36 * u, bottomRadius: 39 * u)
+
+        // 1. 深色毛玻璃竖向渐变机身 (#1B1B20 -> #121215)
+        ctx.saveGState()
+        ctx.addPath(bodyPath.cgPath)
+        ctx.clip()
+        if let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                                     colors: [MousePalette.bodyTop.cgColor, MousePalette.bodyBottom.cgColor] as CFArray,
+                                     locations: [0.0, 1.0]) {
+            ctx.drawLinearGradient(gradient,
+                                   start: CGPoint(x: 0, y: 0),
+                                   end: CGPoint(x: 0, y: h),
+                                   options: [])
         }
+        let seamY = h * 0.53
+        let cx = w * 0.5
+
+        // 2. 按键/掌托高亮（裁切在机身路径内）
+        if leftPressed {
+            ctx.setFillColor(MousePalette.pressHighlight.cgColor)
+            ctx.fill(CGRect(x: 0, y: 0, width: cx, height: seamY))
+        }
+        if rightPressed {
+            ctx.setFillColor(MousePalette.pressHighlight.cgColor)
+            ctx.fill(CGRect(x: cx, y: 0, width: w - cx, height: seamY))
+        }
+        if palmActive {
+            ctx.setFillColor(MousePalette.palmHighlight.cgColor)
+            ctx.fill(CGRect(x: 0, y: seamY, width: w, height: h - seamY))
+        }
+
+        // 3. 内部水平/垂直分割细线
+        ctx.setStrokeColor(MousePalette.seamStroke.cgColor)
+        ctx.setLineWidth(seamStroke)
+        ctx.move(to: CGPoint(x: bodyRect.minX, y: seamY))
+        ctx.addLine(to: CGPoint(x: bodyRect.maxX, y: seamY))
+        ctx.move(to: CGPoint(x: cx, y: bodyRect.minY))
+        ctx.addLine(to: CGPoint(x: cx, y: seamY))
+        ctx.strokePath()
+        ctx.restoreGState()
+
+        // 4. 外描边
+        ctx.addPath(bodyPath.cgPath)
+        ctx.setStrokeColor(MousePalette.rimStroke.cgColor)
+        ctx.setLineWidth(stroke)
+        ctx.strokePath()
+
+        // 5. 中央滚轮胶囊槽
+        let wheelW = 20 * u
+        let wheelH = 36 * u
+        let wheelRect = CGRect(x: cx - wheelW * 0.5, y: 9.0 * u, width: wheelW, height: wheelH)
+        let wheelPath = UIBezierPath(roundedRect: wheelRect, cornerRadius: wheelW * 0.5)
+        ctx.addPath(wheelPath.cgPath)
+        ctx.setFillColor((wheelActive ? MousePalette.wheelHighlight : MousePalette.controlFill).cgColor)
+        ctx.fillPath()
+        ctx.addPath(wheelPath.cgPath)
+        ctx.setStrokeColor((wheelActive ? MousePalette.accent : MousePalette.controlStroke).cgColor)
+        ctx.setLineWidth(seamStroke)
+        ctx.strokePath()
+
+        // 滚轮内上下线性箭头与中心圆点
+        ctx.setLineCap(.round)
+        ctx.setLineJoin(.round)
+        ctx.setLineWidth(max(1.1, 1.55 * u))
+        let chevHalfW = 3.2 * u
+        let chevH = 3.0 * u
+
+        let upTipY = wheelRect.minY + 6.8 * u
+        ctx.setStrokeColor((wheelActive && wheelDir > 0 ? MousePalette.accent : MousePalette.iconMuted).cgColor)
+        ctx.move(to: CGPoint(x: cx - chevHalfW, y: upTipY + chevH))
+        ctx.addLine(to: CGPoint(x: cx, y: upTipY))
+        ctx.addLine(to: CGPoint(x: cx + chevHalfW, y: upTipY + chevH))
+        ctx.strokePath()
+
+        let dotR = max(0.9, 1.3 * u)
+        ctx.setFillColor(UIColor(white: 1.0, alpha: 0.34).cgColor)
+        ctx.fillEllipse(in: CGRect(x: cx - dotR, y: wheelRect.midY - dotR, width: dotR * 2, height: dotR * 2))
+
+        let downTipY = wheelRect.maxY - 6.8 * u
+        ctx.setStrokeColor((wheelActive && wheelDir < 0 ? MousePalette.accent : MousePalette.iconMuted).cgColor)
+        ctx.move(to: CGPoint(x: cx - chevHalfW, y: downTipY - chevH))
+        ctx.addLine(to: CGPoint(x: cx, y: downTipY))
+        ctx.addLine(to: CGPoint(x: cx + chevHalfW, y: downTipY - chevH))
+        ctx.strokePath()
+
+        // 6. 中央跨骑接缝的 "=" 中键 / 拖动手柄
+        let midW = 20 * u
+        let midH = 21 * u
+        let midRect = CGRect(x: cx - midW * 0.5, y: seamY - midH * 0.5, width: midW, height: midH)
+        let midPath = UIBezierPath(roundedRect: midRect, cornerRadius: 7.5 * u)
+        ctx.addPath(midPath.cgPath)
+        ctx.setFillColor((middlePressed ? MousePalette.accent : MousePalette.controlFill).cgColor)
+        ctx.fillPath()
+        ctx.addPath(midPath.cgPath)
+        ctx.setStrokeColor((middlePressed ? MousePalette.accent : MousePalette.controlStroke).cgColor)
+        ctx.setLineWidth(seamStroke)
+        ctx.strokePath()
+
+        ctx.setLineWidth(max(1.1, 1.65 * u))
+        ctx.setStrokeColor((middlePressed ? UIColor.white : MousePalette.iconPrimary).cgColor)
+        let eqHalfW = 3.5 * u
+        let eqGap = 1.9 * u
+        ctx.move(to: CGPoint(x: cx - eqHalfW, y: seamY - eqGap))
+        ctx.addLine(to: CGPoint(x: cx + eqHalfW, y: seamY - eqGap))
+        ctx.move(to: CGPoint(x: cx - eqHalfW, y: seamY + eqGap))
+        ctx.addLine(to: CGPoint(x: cx + eqHalfW, y: seamY + eqGap))
+        ctx.strokePath()
+    }
+}
+
+/// 左/右键热区：4pt 防抖死区避免单击/双击误漂移，拖过死区平滑按住拖动
+private final class PrimaryMousePlate: UIView {
+    private let button: RemoteMouseInput.Button
+    private let input: RemoteMouseInput
+    var onStateChange: ((Bool) -> Void)?
+
+    private var trackedTouch: UITouch?
+    private var downPoint = CGPoint.zero
+    private var lastPoint = CGPoint.zero
+    private var dragUnlocked = false
+    private let deadzone: CGFloat = 4.0
+
+    init(button: RemoteMouseInput.Button, input: RemoteMouseInput) {
+        self.button = button
+        self.input = input
+        super.init(frame: .zero)
+        isMultipleTouchEnabled = false
+        isAccessibilityElement = true
+        accessibilityTraits = [.button]
+        accessibilityLabel = button == .left ? NSLocalizedString("鼠标左键", comment: "") : NSLocalizedString("鼠标右键", comment: "")
+        accessibilityHint = NSLocalizedString("按住并拖动，可滑出按键范围，松开结束拖拽", comment: "")
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard trackedTouch == nil, let touch = touches.first else { return }
+        trackedTouch = touch
+        downPoint = touch.location(in: window)
+        lastPoint = downPoint
+        dragUnlocked = false
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        onStateChange?(true)
+        input.setVirtualButton(button, down: true)
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard let touch = trackedTouch, touches.contains(touch) else { return }
+        let pt = touch.location(in: window)
+        if !dragUnlocked {
+            let dist = hypot(pt.x - downPoint.x, pt.y - downPoint.y)
+            guard dist >= deadzone else { return }
+            dragUnlocked = true
+            let ratio = max(0, (dist - deadzone) / max(0.001, dist))
+            input.moveVirtualPointer(by: CGSize(width: (pt.x - downPoint.x) * ratio,
+                                                height: (pt.y - downPoint.y) * ratio))
+            lastPoint = pt
+        } else if pt != lastPoint {
+            input.moveVirtualPointer(by: CGSize(width: pt.x - lastPoint.x, height: pt.y - lastPoint.y))
+            lastPoint = pt
+        }
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard let touch = trackedTouch, touches.contains(touch) else { return }
+        cancelTracking()
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        cancelTracking()
+    }
+
+    func cancelTracking() {
+        guard trackedTouch != nil else { return }
+        trackedTouch = nil
+        dragUnlocked = false
+        onStateChange?(false)
+        input.setVirtualButton(button, down: false)
+    }
+
+    override func accessibilityActivate() -> Bool {
+        guard trackedTouch == nil else { return false }
+        input.setVirtualButton(button, down: true)
+        input.setVirtualButton(button, down: false)
+        return true
+    }
+}
+
+/// 掌托热区：联动移动虚拟鼠标（followsPointer 下同步移指针，自由模式移小鼠位置）
+private final class CoupledPalmZone: UIView {
+    var onDrag: ((CGSize) -> Void)?
+    var onDragEnded: ((Bool) -> Void)?
+    var onActiveChange: ((Bool) -> Void)?
+    private var trackedTouch: UITouch?
+    private var lastPoint = CGPoint.zero
+
+    init() {
+        super.init(frame: .zero)
+        isMultipleTouchEnabled = false
+        isAccessibilityElement = true
+        accessibilityLabel = NSLocalizedString("拖动虚拟鼠标", comment: "")
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard trackedTouch == nil, let touch = touches.first else { return }
+        trackedTouch = touch
+        lastPoint = touch.location(in: window)
+        onActiveChange?(true)
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard let touch = trackedTouch, touches.contains(touch) else { return }
+        let pt = touch.location(in: window)
+        if pt != lastPoint {
+            onDrag?(CGSize(width: pt.x - lastPoint.x, height: pt.y - lastPoint.y))
+            lastPoint = pt
+        }
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard let touch = trackedTouch, touches.contains(touch) else { return }
+        finishTracking(completed: true)
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        cancelTracking()
+    }
+
+    func cancelTracking() {
+        finishTracking(completed: false)
+    }
+
+    private func finishTracking(completed: Bool) {
+        guard trackedTouch != nil else { return }
+        trackedTouch = nil
+        onActiveChange?(false)
+        onDragEnded?(completed)
+    }
+}
+
+/// 滚轮热区：轻点上半向上滚、下半向下滚；上下滑动连续滚轮 + 触感反馈
+private final class ScrollWheelZone: UIView {
+    private let input: RemoteMouseInput
+    var onWheelChange: ((Bool, Int) -> Void)?
+
+    private let step: CGFloat = 10.0
+    private var trackedTouch: UITouch?
+    private var downPoint = CGPoint.zero
+    private var lastPoint = CGPoint.zero
+    private var downLocalY: CGFloat = 0
+    private var remainder: CGFloat = 0
+    private var swiped = false
+    private let selectionFeedback = UISelectionFeedbackGenerator()
+
+    init(input: RemoteMouseInput) {
+        self.input = input
+        super.init(frame: .zero)
+        isMultipleTouchEnabled = false
+        isAccessibilityElement = true
+        accessibilityTraits = [.button, .adjustable]
+        accessibilityLabel = NSLocalizedString("鼠标滚轮", comment: "")
+        accessibilityHint = NSLocalizedString("轻点滚动，上下滑动连续滚轮", comment: "")
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard trackedTouch == nil, let touch = touches.first else { return }
+        trackedTouch = touch
+        downPoint = touch.location(in: window)
+        lastPoint = downPoint
+        downLocalY = touch.location(in: self).y
+        remainder = 0
+        swiped = false
+        selectionFeedback.prepare()
+        onWheelChange?(true, downLocalY < bounds.height * 0.5 ? 1 : -1)
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard let touch = trackedTouch, touches.contains(touch) else { return }
+        let pt = touch.location(in: window)
+        let dy = pt.y - lastPoint.y
+        lastPoint = pt
+        if abs(pt.y - downPoint.y) > 5.0 { swiped = true }
+        remainder += dy
+        let ticks = Int(remainder / step)
+        if ticks != 0 {
+            swiped = true
+            let dir = ticks > 0 ? -1 : 1
+            onWheelChange?(true, dir)
+            for _ in 0..<min(abs(ticks), 32) {
+                input.scroll(dir)
+            }
+            selectionFeedback.selectionChanged()
+            remainder -= CGFloat(ticks) * step
+        }
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard let touch = trackedTouch, touches.contains(touch) else { return }
+        let shouldTap = !swiped
+        let dir = downLocalY < bounds.height * 0.5 ? 1 : -1
+        cancelTracking()
+        if shouldTap {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            input.scroll(dir)
+        }
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        cancelTracking()
+    }
+
+    func cancelTracking() {
+        guard trackedTouch != nil else { return }
+        trackedTouch = nil
+        remainder = 0
+        swiped = false
+        onWheelChange?(false, 0)
+    }
+
+    override func accessibilityIncrement() { input.scroll(-1) }
+    override func accessibilityDecrement() { input.scroll(1) }
+}
+
+/// 中键 "=" 热区：轻点单击中键，拖过 4pt 死区转为平滑移动（避免触发浏览器中键自动滚屏）
+private final class MiddleGripZone: UIView {
+    private let input: RemoteMouseInput
+    var onDrag: ((CGSize) -> Void)?
+    var onDragEnded: ((Bool) -> Void)?
+    var onStateChange: ((Bool, Bool) -> Void)?
+
+    private var trackedTouch: UITouch?
+    private var downPoint = CGPoint.zero
+    private var lastPoint = CGPoint.zero
+    private var movedGrip = false
+    private let deadzone: CGFloat = 4.0
+
+    init(input: RemoteMouseInput) {
+        self.input = input
+        super.init(frame: .zero)
+        isMultipleTouchEnabled = false
+        isAccessibilityElement = true
+        accessibilityTraits = [.button]
+        accessibilityLabel = NSLocalizedString("鼠标中键", comment: "")
+        accessibilityHint = NSLocalizedString("轻触点击中键，按住拖动移动光标", comment: "")
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard trackedTouch == nil, let touch = touches.first else { return }
+        trackedTouch = touch
+        downPoint = touch.location(in: window)
+        lastPoint = downPoint
+        movedGrip = false
+        onStateChange?(true, false)
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard let touch = trackedTouch, touches.contains(touch) else { return }
+        let pt = touch.location(in: window)
+        if !movedGrip {
+            let dist = hypot(pt.x - downPoint.x, pt.y - downPoint.y)
+            guard dist >= deadzone else { return }
+            movedGrip = true
+            onStateChange?(false, true)
+            let ratio = max(0, (dist - deadzone) / max(0.001, dist))
+            onDrag?(CGSize(width: (pt.x - downPoint.x) * ratio, height: (pt.y - downPoint.y) * ratio))
+            lastPoint = pt
+        } else if pt != lastPoint {
+            onDrag?(CGSize(width: pt.x - lastPoint.x, height: pt.y - lastPoint.y))
+            lastPoint = pt
+        }
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard let touch = trackedTouch, touches.contains(touch) else { return }
+        let tapMiddle = !movedGrip
+        let wasMoved = movedGrip
+        trackedTouch = nil
+        movedGrip = false
+        onStateChange?(false, false)
+        if tapMiddle {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            input.setVirtualButton(.middle, down: true)
+            input.setVirtualButton(.middle, down: false)
+        } else if wasMoved {
+            onDragEnded?(true)
+        }
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        cancelTracking()
+    }
+
+    func cancelTracking() {
+        guard trackedTouch != nil else { return }
+        let wasMoved = movedGrip
+        trackedTouch = nil
+        movedGrip = false
+        onStateChange?(false, false)
+        if wasMoved {
+            onDragEnded?(false)
+        }
+    }
+
+    override func accessibilityActivate() -> Bool {
+        guard trackedTouch == nil else { return false }
+        input.setVirtualButton(.middle, down: true)
+        input.setVirtualButton(.middle, down: false)
+        return true
     }
 }

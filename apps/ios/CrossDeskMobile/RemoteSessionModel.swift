@@ -110,6 +110,11 @@ struct MobileSessionPreferences: Codable {
 
     var mouseControlMode = MouseControlMode.relative
     var virtualMouseVisible = true
+    private var storedVirtualMouseExpanded: Bool?
+    var virtualMouseExpanded: Bool {
+        get { storedVirtualMouseExpanded ?? true }
+        set { storedVirtualMouseExpanded = newValue }
+    }
     // Keep older device profiles decodable and their game overlay clear.
     private var storedGameMouseVisible: Bool?
     var gameMouseVisible: Bool {
@@ -183,6 +188,13 @@ struct MobileSessionPreferences: Codable {
     }
     var savedVideoQuality = -1
     var savedVideoRate = 30
+    private var storedSavedVideoMaxBitrateBps: Int?
+    var savedVideoMaxBitrateBps: Int {
+        get { storedSavedVideoMaxBitrateBps ?? 0 }
+        set {
+            storedSavedVideoMaxBitrateBps = (0...RemoteVideoSettings.maxBitrateLimitBps).contains(newValue) ? newValue : 0
+        }
+    }
 
     static var global: Self {
         let defaults = UserDefaults.standard
@@ -194,8 +206,10 @@ struct MobileSessionPreferences: Codable {
             try? decoder.decode(CGPoint.self, from: $0)
         }
         let rate = defaults.integer(forKey: "crossdesk.mobile.video-frame-rate")
+        let maxBitrate = defaults.integer(forKey: "crossdesk.mobile.video-max-bitrate-bps")
         return Self(mouseControlMode: .saved,
                     virtualMouseVisible: defaults.object(forKey: "crossdesk.mobile.virtual-mouse-visible") as? Bool ?? true,
+                    storedVirtualMouseExpanded: defaults.object(forKey: "crossdesk.mobile.virtual-mouse-expanded") as? Bool,
                     storedGameMouseVisible: defaults.bool(forKey: "crossdesk.mobile.game-mouse-visible"),
                     statusOrbPlacement: orbPlacement,
                     manualMouseBarCenter: mouseBarCenter,
@@ -212,7 +226,8 @@ struct MobileSessionPreferences: Codable {
                     storedAutoKeyboard: defaults.bool(forKey: "crossdesk.mobile.auto-keyboard"),
                     videoAdaptationPolicy: .saved,
                     savedVideoQuality: defaults.object(forKey: "crossdesk.mobile.video-quality") as? Int ?? -1,
-                    savedVideoRate: RemoteVideoSettings.frameRates.contains(rate) ? rate : 30)
+                    savedVideoRate: RemoteVideoSettings.isValidFrameRate(rate) ? rate : 30,
+                    storedSavedVideoMaxBitrateBps: (0...RemoteVideoSettings.maxBitrateLimitBps).contains(maxBitrate) ? maxBitrate : 0)
     }
 
     func saveGlobal() {
@@ -221,6 +236,7 @@ struct MobileSessionPreferences: Codable {
         mouseControlMode.save()
         videoPreference.save()
         defaults.set(virtualMouseVisible, forKey: "crossdesk.mobile.virtual-mouse-visible")
+        defaults.set(virtualMouseExpanded, forKey: "crossdesk.mobile.virtual-mouse-expanded")
         defaults.set(gameMouseVisible, forKey: "crossdesk.mobile.game-mouse-visible")
         defaults.set(statusOrbPlacement.flatMap { try? encoder.encode($0) }, forKey: Self.orbPlacementKey)
         defaults.set(manualMouseBarCenter.flatMap { try? encoder.encode($0) }, forKey: Self.mouseBarCenterKey)
@@ -237,6 +253,7 @@ struct MobileSessionPreferences: Codable {
         defaults.set(autoKeyboard, forKey: "crossdesk.mobile.auto-keyboard")
         defaults.set(savedVideoQuality, forKey: "crossdesk.mobile.video-quality")
         defaults.set(savedVideoRate, forKey: "crossdesk.mobile.video-frame-rate")
+        defaults.set(savedVideoMaxBitrateBps, forKey: "crossdesk.mobile.video-max-bitrate-bps")
     }
 }
 
@@ -1936,15 +1953,17 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     }
 
     func updateVideoSettings(quality: Int? = nil, frameRate: Int? = nil,
-                             preference: Int? = nil) {
+                             preference: Int? = nil, maxBitrateBps: Int? = nil) {
         var settings = videoSettings.selection
         if let quality { settings.quality = quality }
         if let frameRate { settings.frameRate = frameRate }
         if let preference { settings.preference = preference }
+        if let maxBitrateBps { settings.maxBitrateBps = maxBitrateBps }
         var fields: VideoDefaultFields = []
         if quality != nil { fields.insert(.quality) }
         if frameRate != nil { fields.insert(.frameRate) }
         if preference != nil { fields.insert(.preference) }
+        if maxBitrateBps != nil { fields.insert(.maxBitrate) }
         sendVideoSettings(settings, saving: fields)
     }
 
@@ -1960,6 +1979,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         bridge.sendVideoSettings(quality: settings.quality,
                                  frameRate: settings.frameRate,
                                  preference: settings.preference,
+                                 maxBitrateBps: settings.maxBitrateBps,
                                  requestID: requestID)
         videoSettingsTimeoutTask = Task { @MainActor [weak self] in
             do {
@@ -2043,20 +2063,24 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         videoSettingsTimeoutTask = nil
         videoSettings = RemoteVideoSettingsState(
             preference: preferences.videoPreference.bridgeValue.rawValue, recommended: recommendedVideoQuality,
-            savedQuality: preferences.savedVideoQuality, savedRate: preferences.savedVideoRate)
+            savedQuality: preferences.savedVideoQuality, savedRate: preferences.savedVideoRate,
+            savedMaxBitrateBps: preferences.savedVideoMaxBitrateBps)
     }
 
     func rtcBridge(_ bridge: CrossDeskRTCBridge,
                    didReceiveVideoSettingsQuality quality: Int,
                    frameRate: Int, preference: Int,
+                   maxBitrateBps: Int,
                    requestID: UInt32, accepted: Bool) {
         guard hasNetworkConsent, isConnected else { return }
-        let confirmed = RemoteVideoSettings(quality: quality, frameRate: frameRate, preference: preference)
+        let confirmed = RemoteVideoSettings(quality: quality, frameRate: frameRate,
+                                            preference: preference, maxBitrateBps: maxBitrateBps)
         let fields = videoSettings.receive(confirmed, requestID: requestID, accepted: accepted)
         if !fields.isEmpty {
             editSessionPreferences { value in
                 if fields.contains(.quality) { value.savedVideoQuality = quality }
                 if fields.contains(.frameRate) { value.savedVideoRate = frameRate }
+                if fields.contains(.maxBitrate) { value.savedVideoMaxBitrateBps = maxBitrateBps }
                 if fields.contains(.preference),
                    let policy = VideoAdaptationPolicy.allCases.first(where: { $0.bridgeValue.rawValue == preference }) {
                     value.videoPreference = policy

@@ -1176,17 +1176,20 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
 - (void)sendVideoSettingsWithQuality:(NSInteger)quality
                           frameRate:(NSInteger)frameRate
                          preference:(NSInteger)preference
+                      maxBitrateBps:(NSInteger)maxBitrateBps
                           requestID:(uint32_t)requestID {
-  if (quality < 0 || quality > 2 || !crossdesk::IsVideoFrameRate(frameRate) ||
-      preference < 0 || preference > 2) return;
+  crossdesk::VideoSettings settings{
+      static_cast<int>(quality), static_cast<int>(frameRate),
+      static_cast<int>(preference), requestID, false,
+      static_cast<int>(maxBitrateBps)};
+  if (!crossdesk::ValidVideoSettings(settings)) return;
   const uint64_t generation = _activeControllerGeneration.load();
   dispatch_async(_rtcQueue, ^{
     if (![self isControllerGenerationActive:generation] ||
         !self->_state->controller_peer) return;
     RemoteAction action{};
     action.type = ControlType::video_settings;
-    action.vs = {static_cast<int>(quality), static_cast<int>(frameRate),
-                 static_cast<int>(preference), requestID, false};
+    action.vs = settings;
     const auto message = action.to_json();
     if (MiniRtcSendReliableDataFrame(self->_state->controller_peer, message.data(),
                               message.size(), kControlStream) != 0) {
@@ -1254,11 +1257,12 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
     id<CrossDeskRTCBridgeDelegate> delegate = self.delegate;
     if ([delegate respondsToSelector:
             @selector(rtcBridge:didReceiveVideoSettingsQuality:frameRate:
-                                preference:requestID:accepted:)]) {
+                                preference:maxBitrateBps:requestID:accepted:)]) {
       [delegate rtcBridge:self
           didReceiveVideoSettingsQuality:settings.quality
                               frameRate:settings.frame_rate
                              preference:settings.preference
+                          maxBitrateBps:settings.max_bitrate_bps
                               requestID:settings.request_id
                                accepted:settings.accepted];
     }
@@ -2346,7 +2350,7 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
       _videoPoolWidth = frame->width;
       _videoPoolHeight = frame->height;
       NSDictionary *poolAttributes = @{
-        (NSString *)kCVPixelBufferPoolMinimumBufferCountKey : @3,
+        (NSString *)kCVPixelBufferPoolMinimumBufferCountKey : @6,
       };
       // 按级降级创建 CVPixelBufferPool，兼容不支持 Metal 键或 IOSurface 键的移植环境。
       NSArray<NSDictionary *> *pixelAttributeTiers = @[

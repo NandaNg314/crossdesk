@@ -4,14 +4,14 @@ import UIKit
 import UniformTypeIdentifiers
 
 private enum RemoteKeyboardPalette {
-    static let background = Color(uiColor: MobileTheme.dynamic(0xEAEAEF, 0x121215))
-    static let characterKey = Color(uiColor: MobileTheme.dynamic(0xFFFFFF, 0x24242B))
-    static let specialKey = Color(uiColor: MobileTheme.dynamic(0xDCDCE3, 0x1A1A20))
-    static let pressedKey = Color(uiColor: MobileTheme.dynamic(0xD0D0D8, 0x2E2E38))
-    static let activeKey = Color(uiColor: MobileTheme.dynamic(0xE5F1FD, 0x0A84FF, lightAlpha: 1, darkAlpha: 0.24))
-    static let activeText = Color(uiColor: MobileTheme.dynamic(0x0071E3, 0x64B5FF))
-    static let keyText = MobileTheme.ink
-    static let keyShadow = Color.black.opacity(0.24)
+    static let background = Color(red: 0x12 / 255.0, green: 0x12 / 255.0, blue: 0x15 / 255.0)
+    static let characterKey = Color(red: 0x24 / 255.0, green: 0x24 / 255.0, blue: 0x2B / 255.0)
+    static let specialKey = Color(red: 0x1A / 255.0, green: 0x1A / 255.0, blue: 0x20 / 255.0)
+    static let pressedKey = Color(red: 0x2E / 255.0, green: 0x2E / 255.0, blue: 0x38 / 255.0)
+    static let activeKey = Color(red: 0x0A / 255.0, green: 0x84 / 255.0, blue: 0xFF / 255.0, opacity: 0.28)
+    static let activeText = Color(red: 0x64 / 255.0, green: 0xB5 / 255.0, blue: 0xFF / 255.0)
+    static let keyText = Color(red: 0xED / 255.0, green: 0xED / 255.0, blue: 0xEF / 255.0)
+    static let keyShadow = Color.black.opacity(0.30)
 }
 
 private enum RemoteKeyboardMetrics {
@@ -167,6 +167,8 @@ struct RemoteSessionView: View {
     @State private var draggedMouseBarCenter: CGPoint?
     @State private var gameActive = false
     @State private var showViewOnlyNotice = false
+    @State private var hudToastMessage: String?
+    @State private var hudToastTask: Task<Void, Never>?
     @State private var editingGameControls = false
     @State private var surfaceFrame = CGRect.zero
     @State private var controlsFrame = CGRect.zero
@@ -367,6 +369,7 @@ struct RemoteSessionView: View {
                             shortcuts: shortcutStore.pinned(platform: session.remotePlatform.rawValue),
                             sendShortcut: session.sendShortcut,
                             showShortcuts: { previousKeyboardMode = .shortcuts; keyboardMode = .shortcuts },
+                            pasteClipboard: pasteLocalClipboardToRemote,
                             switchKeyboard: { keyboardMode = .computer },
                             dismiss: { keyboardInputVisible = false })
                     }
@@ -394,16 +397,33 @@ struct RemoteSessionView: View {
             }
         }
         .overlay(alignment: .top) {
-            if showViewOnlyNotice && session.viewOnly {
-                Text("当前处于仅观看模式")
-                    .font(.title3)
-                    .multilineTextAlignment(.center)
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 20).padding(.vertical, 12)
-                    .background(sessionStatusBackground)
-                    .padding(.horizontal, 16).padding(.top, 64)
-                    .allowsHitTesting(false)
+            VStack(spacing: 8) {
+                if let toast = hudToastMessage {
+                    Text(toast)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(Color(red: 0xED / 255.0, green: 0xED / 255.0, blue: 0xEF / 255.0))
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 9)
+                        .background(Capsule().fill(Color(red: 0x12 / 255.0, green: 0x12 / 255.0, blue: 0x15 / 255.0, opacity: 0.90)))
+                        .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 0.8))
+                        .shadow(color: .black.opacity(0.32), radius: 10, y: 4)
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                } else if showViewOnlyNotice && session.viewOnly {
+                    Text("当前处于仅观看模式")
+                        .font(.system(size: 13, weight: .medium))
+                        .multilineTextAlignment(.center)
+                        .foregroundStyle(Color(red: 0xED / 255.0, green: 0xED / 255.0, blue: 0xEF / 255.0))
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 9)
+                        .background(Capsule().fill(Color(red: 0x12 / 255.0, green: 0x12 / 255.0, blue: 0x15 / 255.0, opacity: 0.90)))
+                        .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 0.8))
+                        .shadow(color: .black.opacity(0.32), radius: 10, y: 4)
+                }
             }
+            .padding(.horizontal, 16)
+            .padding(.top, 16)
+            .allowsHitTesting(false)
+            .animation(.easeOut(duration: 0.18), value: hudToastMessage)
         }
         .task(id: session.isConnected) {
             showViewOnlyNotice = session.isConnected && session.viewOnly
@@ -712,7 +732,15 @@ struct RemoteSessionView: View {
                         bitmap: session.remoteCursorBitmap,
                         layout: mouseLayout,
                         dragGrip: dragMouseGrip,
-                        finishGripDrag: finishMouseGripDrag)
+                        finishGripDrag: finishMouseGripDrag,
+                        expanded: session.preferences.virtualMouseExpanded,
+                        isCompact: mouseLayout.isCompact,
+                        onSetExpanded: { next in
+                            session.editSessionPreferences { $0.virtualMouseExpanded = next }
+                            if !next {
+                                showHudToast(NSLocalizedString("已收起虚拟鼠标，点击图标展开", comment: ""))
+                            }
+                        })
                         .onAppear {
                             mouseInput.setVirtualPointerBounds(mouseLayout.targetBounds, initial: mouseLayout.target)
                         }
@@ -749,8 +777,13 @@ struct RemoteSessionView: View {
                             toggleMouse: {
                                 mouseInput.releaseAll()
                                 session.editSessionPreferences {
-                                    if gameActive { $0.gameMouseVisible.toggle() }
-                                    else { $0.virtualMouseVisible.toggle() }
+                                    if gameActive {
+                                        $0.gameMouseVisible.toggle()
+                                        if $0.gameMouseVisible { $0.virtualMouseExpanded = true }
+                                    } else {
+                                        $0.virtualMouseVisible.toggle()
+                                        if $0.virtualMouseVisible { $0.virtualMouseExpanded = true }
+                                    }
                                 }
                                 statusMenuVisible = false
                             },
@@ -930,6 +963,7 @@ struct RemoteSessionView: View {
             ? RemoteVideoGeometry.visiblePointerBounds(video: displayedVideo,
                                                        surfaceSize: surfaceFrame.size)
             : RemoteMouseInput.desktopBounds
+        let isCompactMouse = min(controlsFrame.width, controlsFrame.height) < 540
         return VirtualMouseLayout(video: video, surface: surface, controls: controlsFrame.size, keyboard: keyboard,
                                   target: fixedMousePointer ? nil : mouseInput.virtualPointer,
                                   fixedPicture: session.nativeTouchEnabled || !RemoteVideoGeometry.canPanForPointer(
@@ -937,7 +971,34 @@ struct RemoteSessionView: View {
                                   fixedPointer: fixedMousePointer,
                                   followsPointer: mouseBarFollowsPointer,
                                   manualCenter: draggedMouseBarCenter ?? session.preferences.manualMouseBarCenter,
-                                  targetBounds: targetBounds)
+                                  targetBounds: targetBounds,
+                                  expanded: session.preferences.virtualMouseExpanded,
+                                  isCompact: isCompactMouse)
+    }
+
+    private func showHudToast(_ message: String) {
+        hudToastTask?.cancel()
+        hudToastMessage = message
+        hudToastTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 2_200_000_000)
+            if !Task.isCancelled {
+                hudToastMessage = nil
+            }
+        }
+    }
+
+    private func pasteLocalClipboardToRemote() {
+        guard let text = session.localClipboardText(), !text.isEmpty else {
+            showHudToast(NSLocalizedString("剪贴板中没有文本", comment: ""))
+            return
+        }
+        if text.utf8.count <= 16 * 1024 {
+            let ok = session.sendSystemTextEdit(deleting: 0, inserting: text)
+            showHudToast(ok ? NSLocalizedString("已粘贴到远端", comment: "") : NSLocalizedString("粘贴失败，请重试", comment: ""))
+        } else {
+            session.sendClipboard(text)
+            showHudToast(NSLocalizedString("已发送至远端剪贴板", comment: ""))
+        }
     }
 
     private var dockedKeyboard: some View {
@@ -979,6 +1040,8 @@ struct RemoteSessionView: View {
             if keyboardMode == .shortcuts || (waitingForSystemKeyboard && previousKeyboardMode == .shortcuts) {
                 RemoteShortcutPanel(store: shortcutStore, session: session,
                     systemKeyboard: returnToSystemKeyboard,
+                    computerKeyboard: { previousKeyboardMode = .computer; keyboardMode = .computer },
+                    pasteClipboard: pasteLocalClipboardToRemote,
                     dismiss: { keyboardInputVisible = false },
                     manage: {
                         mouseInput.releaseAll()
@@ -992,6 +1055,7 @@ struct RemoteSessionView: View {
                     fullKeyboard: fullKeyboard,
                     switchKeyboard: returnToSystemKeyboard,
                     showShortcuts: { previousKeyboardMode = .shortcuts; keyboardMode = .shortcuts },
+                    pasteClipboard: pasteLocalClipboardToRemote,
                     dismiss: { keyboardInputVisible = false })
             }
         }
@@ -1397,6 +1461,7 @@ private struct RemoteComputerKeyboard: View {
     @StateObject private var feedback = RemoteKeyboardFeedback()
     let switchKeyboard: () -> Void
     let showShortcuts: () -> Void
+    var pasteClipboard: (() -> Void)? = nil
     let dismiss: () -> Void
     @State private var activeModifiers: Set<UInt> = []
     @State private var page: RemoteComputerKeyboardPage = .input
@@ -1417,36 +1482,37 @@ private struct RemoteComputerKeyboard: View {
     var body: some View {
         VStack(spacing: 0) {
             RemoteKeyboardToolbar(
-                switchKeyboard: {
+                activeTab: .computer,
+                selectSystem: {
                     feedback.keyPressed()
                     releaseModifiers()
                     switchKeyboard()
                 },
-                more: {
+                selectShortcuts: {
+                    feedback.keyPressed()
                     releaseModifiers()
                     showShortcuts()
                 },
+                selectComputer: {},
+                pasteClipboard: pasteClipboard,
                 dismiss: {
                     feedback.keyPressed()
                     releaseModifiers()
                     dismiss()
                 },
                 dismissAccessibilityLabel: NSLocalizedString("收起电脑键盘", comment: "")
-            ) {
-                if fullKeyboard {
-                    RemoteComputerKeyboardRow(keys: RemoteComputerKeys.toolbar,
-                        activeModifiers: activeModifiers, action: handleKey, deleteTouch: handleDeleteTouch)
-                        .padding(.top, RemoteKeyboardMetrics.panelPadding)
-                } else if verticalSizeClass == .compact {
-                    pageTabs
-                } else {
-                    Spacer(minLength: 0)
-                }
-            }
+            )
 
-            if !fullKeyboard && verticalSizeClass != .compact {
+            if fullKeyboard {
+                RemoteComputerKeyboardRow(keys: RemoteComputerKeys.toolbar,
+                    activeModifiers: activeModifiers, action: handleKey, deleteTouch: handleDeleteTouch)
+                    .frame(height: 36)
+                    .padding(.horizontal, RemoteKeyboardMetrics.panelPadding)
+                    .padding(.top, 4)
+            } else {
                 pageTabs
                     .padding(.horizontal, RemoteKeyboardMetrics.panelPadding)
+                    .padding(.top, 4)
             }
 
             GeometryReader { proxy in
@@ -1476,6 +1542,7 @@ private struct RemoteComputerKeyboard: View {
             }
             .padding(RemoteKeyboardMetrics.panelPadding)
         }
+        .preferredColorScheme(.dark)
         .foregroundStyle(RemoteKeyboardPalette.keyText)
         .buttonStyle(.plain)
         .background(RemoteKeyboardPalette.background)
@@ -1807,15 +1874,16 @@ private struct FloatingSessionMenu: View {
             panel(scrolls: true)
         }
         .sheet(isPresented: $showingMapping) { KeyboardMappingSheet(session: session) }
+        .preferredColorScheme(.dark)
         .padding(12)
         .background {
             RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(MobileTheme.surface)
-                .shadow(color: .black.opacity(0.34), radius: 18, y: 7)
+                .fill(MobileTheme.glassSurface)
+                .shadow(color: .black.opacity(0.42), radius: 20, y: 8)
         }
         .overlay {
             RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .stroke(MobileTheme.edge(0.24), lineWidth: 1)
+                .stroke(MobileTheme.glassHairline, lineWidth: 1)
         }
         .task(id: session.selectedDisplay) {
             // Sample while the menu is open, including when video is idle.
@@ -2636,11 +2704,20 @@ private struct FloatingNetworkStatistics: View {
 private struct FloatingVideoSettings: View {
     @ObservedObject var session: RemoteSessionModel
     @State private var showingResolutions = false
+    @State private var customAlert: CustomField?
+    @State private var customInput = ""
+
+    private enum CustomField: Identifiable {
+        case frameRate
+        case maxBitrate
+        var id: Self { self }
+    }
 
     var body: some View {
         let display = session.displayResolutions.display(session.selectedDisplay)
         let canChooseResolution = !session.viewOnly && session.isConnected && !session.displayResolutions.pending
             && !session.privacyScreen.unlockNotice && display?.modes.isEmpty == false
+        let maxFps = session.videoSettings.supportsHighFrameRate ? RemoteVideoSettings.maxFrameRate : 60
 
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 5) {
@@ -2656,7 +2733,7 @@ private struct FloatingVideoSettings: View {
                             .accessibilityHidden(true)
                     }
                     .font(.subheadline).padding(8)
-                    .background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 7))
+                    .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 }
                 .disabled(!canChooseResolution)
                 if session.displayResolutions.pending {
@@ -2670,11 +2747,28 @@ private struct FloatingVideoSettings: View {
                         get: { session.videoSettings.selection.quality },
                         set: { session.updateVideoSettings(quality: $0) }
                        ))
-            settingRow(NSLocalizedString("画面采集帧率", comment: ""), options: session.videoSettings.frameRates.map { "\($0) fps" },
-                       values: session.videoSettings.frameRates, selection: Binding(
-                        get: { session.videoSettings.selection.frameRate },
-                        set: { session.updateVideoSettings(frameRate: $0) }
-                       ))
+            chipSettingRow(
+                NSLocalizedString("画面采集帧率", comment: ""),
+                values: session.videoSettings.frameRates,
+                current: session.videoSettings.selection.frameRate,
+                label: { "\($0)" },
+                select: { session.updateVideoSettings(frameRate: $0) },
+                onCustom: {
+                    customInput = String(session.videoSettings.selection.frameRate)
+                    customAlert = .frameRate
+                }
+            )
+            chipSettingRow(
+                NSLocalizedString("最大码率", comment: ""),
+                values: RemoteVideoSettings.maxBitrates,
+                current: session.videoSettings.selection.maxBitrateBps,
+                label: RemoteVideoSettings.bitrateLabel,
+                select: { session.updateVideoSettings(maxBitrateBps: $0) },
+                onCustom: {
+                    customInput = String(session.videoSettings.selection.maxBitrateBps / 1_000_000)
+                    customAlert = .maxBitrate
+                }
+            )
             settingRow(NSLocalizedString("画面偏好", comment: ""), options: VideoAdaptationPolicy.allCases.map(\.title),
                        values: VideoAdaptationPolicy.allCases.map { $0.bridgeValue.rawValue },
                        selection: Binding(
@@ -2690,8 +2784,80 @@ private struct FloatingVideoSettings: View {
                 }
             }
         }
+        .alert(
+            customAlert == .frameRate
+                ? NSLocalizedString("自定义采集帧率 (fps)", comment: "")
+                : NSLocalizedString("自定义最大码率 (Mbps)", comment: ""),
+            isPresented: Binding(get: { customAlert != nil }, set: { if !$0 { customAlert = nil } })
+        ) {
+            TextField(customAlert == .frameRate ? "15 - \(maxFps)" : "0 - 100", text: $customInput)
+                .keyboardType(.numberPad)
+            Button(NSLocalizedString("确定", comment: "")) {
+                let raw = customInput.trimmingCharacters(in: .whitespacesAndNewlines)
+                if let val = Int(raw) {
+                    if customAlert == .frameRate, (RemoteVideoSettings.minFrameRate...maxFps).contains(val) {
+                        session.updateVideoSettings(frameRate: val)
+                    } else if customAlert == .maxBitrate, (0...100).contains(val) {
+                        session.updateVideoSettings(maxBitrateBps: val * 1_000_000)
+                    }
+                }
+                customAlert = nil
+            }
+            Button(NSLocalizedString("取消", comment: ""), role: .cancel) { customAlert = nil }
+        }
         .onValueChange(of: canChooseResolution ? display?.display_key : nil) { _ in
             showingResolutions = false
+        }
+    }
+
+    private func chipSettingRow(_ title: String,
+                                values: [Int],
+                                current: Int,
+                                label: @escaping (Int) -> String,
+                                select: @escaping (Int) -> Void,
+                                onCustom: @escaping () -> Void) -> some View {
+        let showSelection = session.videoSettings.pending || session.videoSettings.hasConfirmation
+        let isCustom = showSelection && !values.contains(current)
+        return VStack(alignment: .leading, spacing: 5) {
+            HStack {
+                Text(title)
+                    .font(.caption)
+                    .foregroundStyle(MobileTheme.secondary)
+                Spacer()
+                Button {
+                    onCustom()
+                } label: {
+                    Text(isCustom ? "\(NSLocalizedString("自定义", comment: "")) (\(label(current)))" : NSLocalizedString("自定义", comment: ""))
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(isCustom ? Color.white : MobileTheme.accent)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(isCustom ? MobileTheme.accent : Color.white.opacity(0.08),
+                                    in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .disabled(!session.canChangeVideoSettings)
+            }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(values, id: \.self) { value in
+                        let selected = showSelection && current == value
+                        Button {
+                            select(value)
+                        } label: {
+                            Text(label(value))
+                                .font(.caption.weight(selected ? .semibold : .regular))
+                                .foregroundStyle(selected ? Color.white : MobileTheme.ink)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(selected ? MobileTheme.accent : Color.white.opacity(0.08),
+                                            in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(!session.canChangeVideoSettings)
+                    }
+                }
+            }
         }
     }
 

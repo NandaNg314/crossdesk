@@ -4,6 +4,8 @@ struct RemoteShortcutPanel: View {
     @ObservedObject var store: RemoteShortcutStore
     @ObservedObject var session: RemoteSessionModel
     let systemKeyboard: () -> Void
+    var computerKeyboard: (() -> Void)? = nil
+    var pasteClipboard: (() -> Void)? = nil
     let dismiss: () -> Void
     let manage: () -> Void
     @State private var category = "common"
@@ -13,18 +15,23 @@ struct RemoteShortcutPanel: View {
     private var platform: String { session.remotePlatform.rawValue }
     private var items: [RemoteShortcut] { store.items(platform: platform).filter { $0.group == category } }
 
+    private static let keybedBackground = Color(red: 0x12 / 255.0, green: 0x12 / 255.0, blue: 0x15 / 255.0)
+    private static let cardFill = Color(red: 0x1E / 255.0, green: 0x1E / 255.0, blue: 0x24 / 255.0)
+    private static let cardHairline = Color.white.opacity(0.08)
+    private static let primaryText = Color(red: 0xED / 255.0, green: 0xED / 255.0, blue: 0xEF / 255.0)
+    private static let mutedText = Color(red: 0x98 / 255.0, green: 0x98 / 255.0, blue: 0xA0 / 255.0)
+
     var body: some View {
         VStack(spacing: 0) {
             RemoteKeyboardToolbar(
-                switchKeyboard: systemKeyboard,
-                more: systemKeyboard,
-                moreAccessibilityLabel: NSLocalizedString("系统键盘", comment: ""),
+                activeTab: .shortcuts,
+                selectSystem: systemKeyboard,
+                selectShortcuts: {},
+                selectComputer: { computerKeyboard?() },
+                pasteClipboard: pasteClipboard,
                 dismiss: dismiss
-            ) {
-                Text(NSLocalizedString("快捷键", comment: ""))
-                    .font(.subheadline).foregroundStyle(MobileTheme.secondary)
-            }
-            VStack(spacing: 4) {
+            )
+            VStack(spacing: 6) {
                 Picker(NSLocalizedString("快捷键", comment: ""), selection: $category) {
                     ForEach(Array(groups.enumerated()), id: \.element) { index, group in
                         Text(NSLocalizedString(labels[index], comment: "")).tag(group)
@@ -41,7 +48,7 @@ struct RemoteShortcutPanel: View {
                   ScrollView {
                     if items.isEmpty {
                         Text(NSLocalizedString(!RemoteShortcut.platforms.contains(platform) ? "等待远端平台信息" : category == "system" ? "选择桌面方案以加载系统预设" : "还没有自定义快捷键", comment: ""))
-                            .font(.footnote).foregroundStyle(MobileTheme.secondary).frame(maxWidth: .infinity).padding(.vertical, 16)
+                            .font(.footnote).foregroundStyle(Self.mutedText).frame(maxWidth: .infinity).padding(.vertical, 16)
                     } else {
                         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 3), spacing: 6) {
                             ForEach(Array(items.dropFirst(page * 6).prefix(6))) { item in
@@ -50,19 +57,21 @@ struct RemoteShortcutPanel: View {
                                     session.sendShortcut(item)
                                 } label: {
                                     VStack(spacing: 3) {
-                                        Text(item.title).font(.subheadline)
-                                        Text(item.chord).font(.caption2).foregroundStyle(MobileTheme.secondary)
+                                        Text(item.title).font(.subheadline.weight(.medium))
+                                            .foregroundStyle(Self.primaryText)
+                                        Text(item.chord).font(.caption2).foregroundStyle(Self.mutedText)
                                     }
                                     .multilineTextAlignment(.center)
                                     .frame(maxWidth: .infinity, minHeight: max(44, (geometry.size.height - (session.keyboardInputStatus.isEmpty ? 6 : 34)) / 2))
-                                    .background(MobileTheme.badge, in: RoundedRectangle(cornerRadius: 7))
+                                    .background(Self.cardFill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Self.cardHairline))
                                 }.disabled(!session.isConnected)
                                 .accessibilityLabel(item.title + ", " + item.chord)
                             }
                         }
                     }
                     if !session.keyboardInputStatus.isEmpty {
-                        Text(session.keyboardInputStatus).font(.caption).foregroundStyle(MobileTheme.secondary)
+                        Text(session.keyboardInputStatus).font(.caption).foregroundStyle(Self.mutedText)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
@@ -71,23 +80,24 @@ struct RemoteShortcutPanel: View {
                     if items.count > 6 {
                         Button { page = max(0, page - 1) } label: { Image(systemName: "chevron.left").frame(width: 44, height: 44) }
                             .disabled(page == 0).accessibilityLabel(NSLocalizedString("上一页", comment: ""))
-                        Text("\(page + 1) / \((items.count + 5) / 6)").font(.caption)
+                        Text("\(page + 1) / \((items.count + 5) / 6)").font(.caption).foregroundStyle(Self.primaryText)
                         Button { page += 1 } label: { Image(systemName: "chevron.right").frame(width: 44, height: 44) }
                             .disabled((page + 1) * 6 >= items.count).accessibilityLabel(NSLocalizedString("下一页", comment: ""))
                     } else {
-                        Text(RemoteShortcut.platformName(platform)).font(.caption).foregroundStyle(MobileTheme.secondary)
+                        Text(RemoteShortcut.platformName(platform)).font(.caption).foregroundStyle(Self.mutedText)
                     }
                     Spacer(minLength: 0)
                     Button(NSLocalizedString("管理与自定义", comment: ""), action: manage)
-                        .font(.subheadline).frame(minHeight: 44)
+                        .font(.subheadline).foregroundStyle(MobileTheme.accent).frame(minHeight: 44)
                         .disabled(!RemoteShortcut.platforms.contains(platform))
                 }.frame(height: 44)
             }
             .padding(.horizontal, 6)
-            .padding(.top, 4)
+            .padding(.top, 6)
         }
+        .preferredColorScheme(.dark)
         .buttonStyle(.plain)
-        .background(Color(uiColor: RemoteKeyboardInputBar.keyboardBackground))
+        .background(Self.keybedBackground)
         .onValueChange(of: category) { _ in page = 0 }
         .onValueChange(of: platform) { _ in page = 0 }
         .onValueChange(of: store.revision) { _ in page = min(page, max(0, (items.count - 1) / 6)) }
