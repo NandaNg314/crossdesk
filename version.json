@@ -25,13 +25,13 @@
       "sha256": "3a66c9e06dbb0750a2b6783a7e31c71928f38687bf87c0cd928f67593ec81cc7"
     },
     "ios-arm64": {
-      "version": "1.8.1",
+      "version": "1.8.2",
       "releaseDate": "2026-12-28",
-      "patch": "1. 按键方案跨设备同步可靠性增强：电脑被控端先原子写入本地存档再确认，写入失败或存档损坏不再误报成功也不破坏旧存档；只回执给发起请求的设备，不再覆盖其他已连接设备的本地未保存修改\n2. 同步交互与防误覆盖：上传回执只提示成功/失败（过大、磁盘异常等明确原因），拉取只接收本次请求的回包并保护拉取期间的本地修改；支持显式清空键盘映射、CRLF 自动归一化与严格格式校验，设备间时钟不准也不再拒绝上传\n3. 按键按住稳定性修复：修复悬浮按住 Ctrl/Shift 等修饰键在物理键盘或游戏键触发心跳时被提前松开的问题（统一引用计数合并进心跳快照）；修复切换仅观看模式时松键信号丢失导致卡键的问题\n4. 悬浮自定义按键体验优化：滑出按键松开不再误触动作、鼠标拖拽越过阈值后连续跟手、多个按键共享鼠标键不提前松开、新键自动错位排布且标签随键值自动更新、透明度滑块即时生效、emoji 标签不再截断乱码\n5. 版本号 1.8.1（Android versionCode 10801，iOS Build 17），IPA 文件名 CrossDesk-iOS-v1.8.1-unsigned.ipa",
-      "filename": "CrossDesk-iOS-v1.8.1-unsigned.ipa",
-      "url": "https://github.com/NandaNg314/crossdesk/releases/download/v1.8.1/CrossDesk-iOS-v1.8.1-unsigned.ipa",
-      "size": 11349569,
-      "sha256": "a451deadf58321974b8bd4393123f441d19b9d23f7c061aaf158b97eba18c4f4"
+      "patch": "1. 彻底根治 iOS 浮球菜单在浅色系统 / HakiOS 下发暗发黑：引入固定深色玻璃色板 FloatingGlass 与 forcedDark 分段控件，不再依赖可能未穿透的动态系统配色\n2. 浮球菜单右上角新增实时版本号胶囊（v1.8.2 (18)），打开菜单即可核对是否已安装最新版\n3. 「悬浮按键」入口移出远端平台限制（非仅观看且非游戏模式始终可见），并对齐 Android 新增「直接粘贴」快捷按钮与剪贴板页一键粘贴主按钮\n4. DS-2 审查收口：禁用态灰化、去掉两个弹窗冒泡到整窗的 preferredColorScheme、未识别远端平台时明确提示仅同步悬浮按键",
+      "filename": "CrossDesk-iOS-v1.8.2-unsigned.ipa",
+      "url": "https://github.com/NandaNg314/crossdesk/releases/download/v1.8.2/CrossDesk-iOS-v1.8.2-unsigned.ipa",
+      "size": 11388598,
+      "sha256": "dd93410e0db3980b0a9405954cd30152fcc4ba3b541c4bb52fe9e7af4919b6b0"
     }
   }
 }
