@@ -464,7 +464,7 @@ final class FloatingKeymapEditor extends FrameLayout {
                 .setPositiveButton(L10n.tr("确定"), (d, w) -> {
                     String val = input.getText().toString().trim();
                     if (!val.isEmpty()) {
-                        profileName = val.length() > 32 ? val.substring(0, 32) : val;
+                        profileName = FloatingKeymapStore.truncateCodePoints(val, 32);
                         profileNameLabel.setText(profileName);
                     }
                 }).show();
@@ -486,7 +486,7 @@ final class FloatingKeymapEditor extends FrameLayout {
                     renderStage();
                 })
                 .setPositiveButton(L10n.tr("确定"), (d, w) -> {
-                    sel.label = input.getText().toString().trim();
+                    sel.label = FloatingKeymapStore.truncateCodePoints(input.getText().toString().trim(), 24);
                     updatePropertyBar(sel);
                     renderStage();
                 }).show();

@@ -771,6 +771,11 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         didSet {
             transfers.pauseSending(!isConnected || viewOnly)
             if oldValue && !isConnected {
+                pendingKeymapFetchRequestId = nil
+                pendingKeymapFetchAnnounce = false
+                pendingKeymapUploadRequestId = nil
+                floatingToastTask?.cancel()
+                floatingToastMessage = nil
                 setClipboardSync(false)
                 cancelWindowsUnlock()
                 stopMicrophone()
@@ -848,7 +853,9 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     let floatingKeymap = FloatingKeymapStoreModel()
     @Published var floatingToastMessage: String?
     private var floatingToastTask: Task<Void, Never>?
+    private var pendingKeymapFetchRequestId: UInt32?
     private var pendingKeymapFetchAnnounce = false
+    private var pendingKeymapUploadRequestId: UInt32?
     private(set) var mappedTypingKeys = Set<Int>()
     private(set) var mappedShortcuts = Set<Int>()
 
@@ -868,7 +875,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         keyboardProfile = profile
     }
 
-    func showFloatingToast(_ message: String) {
+    @MainActor func showFloatingToast(_ message: String) {
         floatingToastTask?.cancel()
         floatingToastMessage = message
         floatingToastTask = Task { @MainActor [weak self] in
@@ -877,81 +884,163 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         }
     }
 
+    private static func vaultErrorMessage(_ code: String, isUpload: Bool) -> String {
+        switch code {
+        case "too_large":
+            return NSLocalizedString(isUpload ? "按键方案过大，电脑端拒绝保存" : "电脑端按键方案过大，拉取失败", comment: "")
+        case "invalid_data":
+            return NSLocalizedString(isUpload ? "键盘映射格式无效，电脑端未保存" : "电脑端按键数据格式无效", comment: "")
+        case "storage_unavailable":
+            return NSLocalizedString("电脑端存档读写失败，请检查被控端磁盘与权限", comment: "")
+        case "frontend_unavailable":
+            return NSLocalizedString("电脑端界面未就绪，请稍后重试", comment: "")
+        default:
+            return NSLocalizedString(isUpload ? "上传按键方案失败，请重试" : "拉取按键方案失败，请重试", comment: "")
+        }
+    }
+
     /// 方案 B：把本机按键方案上传到当前连接的电脑被控端存档中转。
-    func uploadKeymapToRemoteHost() {
-        guard isConnected else {
+    @MainActor func uploadKeymapToRemoteHost() {
+        guard hasNetworkConsent, isConnected else {
             showFloatingToast(NSLocalizedString("请先连接到电脑再同步按键方案", comment: ""))
             return
         }
-        let defaults = UserDefaults.standard
-        let winProfile = remotePlatform == .windows ? keyboardProfile : (defaults.string(forKey: "crossdesk.keyboard.windows") ?? "")
-        let vault = CrossDeskKeymapVault()
-        guard let json = vault.buildPutRequestJSON(withKeyboardProfile: winProfile, isMacRemote: false) else {
-            showFloatingToast(NSLocalizedString("按键方案过大，无法同步", comment: ""))
+        guard !viewOnly else {
+            showFloatingToast("仅观看模式下无法上传按键方案")
             return
         }
-        let sent = bridge.sendKeymapVaultMessage(json)
-        showFloatingToast(sent ? NSLocalizedString("已上传到电脑中转存档", comment: "") : NSLocalizedString("发送失败，请重试", comment: ""))
-    }
-
-    /// 方案 B：从当前连接的电脑被控端拉取中转存档。
-    func fetchKeymapFromRemoteHost(notifyIfEmpty: Bool = true) {
-        guard isConnected else {
-            if notifyIfEmpty { showFloatingToast(NSLocalizedString("请先连接到电脑再拉取按键方案", comment: "")) }
+        // Only the active platform can be cleared by an empty profile.
+        let winProfile: String? = remotePlatform == .windows ? keyboardProfile : nil
+        let macProfile: String? = remotePlatform == .macos ? keyboardProfile : nil
+        var requestId: UInt32 = 0
+        let vault = CrossDeskKeymapVault()
+        guard let json = vault.buildPutRequest(keyboardWindows: winProfile, keyboardMacos: macProfile, requestId: &requestId) else {
+            showFloatingToast(NSLocalizedString("按键方案格式无效或过大，无法同步", comment: ""))
             return
         }
-        pendingKeymapFetchAnnounce = notifyIfEmpty
-        let vault = CrossDeskKeymapVault()
-        guard let json = vault.buildGetRequestJSON() else { return }
-        _ = bridge.sendKeymapVaultMessage(json)
-        // 4 秒未收到回包（如被控端未升级支持中转），手动拉取时给出明确提示
-        if notifyIfEmpty {
+        pendingKeymapUploadRequestId = requestId
+        bridge.sendKeymapVaultMessage(json) { [weak self, requestId] sent in
+            guard let self, self.pendingKeymapUploadRequestId == requestId else { return }
+            if !sent {
+                self.pendingKeymapUploadRequestId = nil
+                self.showFloatingToast(NSLocalizedString("发送失败，请重试", comment: ""))
+                return
+            }
+            self.showFloatingToast(NSLocalizedString("正在上传按键方案…", comment: ""))
             Task { @MainActor [weak self] in
-                try? await Task.sleep(nanoseconds: 4_000_000_000)
-                if let self, self.pendingKeymapFetchAnnounce, self.isConnected {
-                    self.pendingKeymapFetchAnnounce = false
-                    self.showFloatingToast(NSLocalizedString("电脑端未响应，请确认被控端已升级到 1.8.0", comment: ""))
+                try? await Task.sleep(nanoseconds: 6_000_000_000)
+                if let self, self.pendingKeymapUploadRequestId == requestId {
+                    self.pendingKeymapUploadRequestId = nil
+                    self.showFloatingToast(NSLocalizedString("电脑端未确认上传，请确认被控端已升级到 1.8.1", comment: ""))
                 }
             }
         }
     }
 
-    private func applyKeymapVaultPayload(_ jsonString: String, announce: Bool) {
-        guard let result = CrossDeskKeymapVault.parseIncomingReplyJSON(jsonString) else { return }
-        pendingKeymapFetchAnnounce = false
-        let ok = result["ok"] as? Bool ?? false
-        guard ok else {
-            if announce {
-                let err = result["error"] as? String ?? ""
-                showFloatingToast(err == "too_large"
-                    ? NSLocalizedString("远端按键方案过大，拉取失败", comment: "")
-                    : NSLocalizedString("拉取按键方案失败", comment: ""))
-            }
+    /// 方案 B：从当前连接的电脑被控端拉取中转存档。
+    @MainActor func fetchKeymapFromRemoteHost(notifyIfEmpty: Bool = true) {
+        guard hasNetworkConsent, isConnected else {
+            if notifyIfEmpty { showFloatingToast(NSLocalizedString("请先连接到电脑再拉取按键方案", comment: "")) }
             return
         }
-        let floatingJSON = result["floatingJSON"] as? String ?? ""
-        if !floatingJSON.isEmpty {
-            if CrossDeskKeymapVault.setLocalFloatingKeymapJSON(floatingJSON),
-               let data = floatingJSON.data(using: .utf8),
-               let decoded = try? JSONDecoder().decode(FloatingKeymapState.self, from: data) {
-                floatingKeymap.replaceState(decoded)
-            }
+        var requestId: UInt32 = 0
+        let vault = CrossDeskKeymapVault()
+        guard let json = vault.buildGetRequest(requestId: &requestId) else {
+            if notifyIfEmpty { showFloatingToast("无法生成按键方案拉取请求") }
+            return
         }
-        let kbProfile = (result["keyboardProfile"] as? String) ?? ""
-        if !kbProfile.isEmpty, kbProfile.utf8.count <= 16384 {
-            if HardwareKeyMapping.load(kbProfile, mac: remotePlatform == .macos) != nil {
-                UserDefaults.standard.set(kbProfile, forKey: keyboardMappingKey(device: false))
-                reloadKeyboardMapping()
+        pendingKeymapFetchRequestId = requestId
+        pendingKeymapFetchAnnounce = notifyIfEmpty
+        bridge.sendKeymapVaultMessage(json) { [weak self, requestId] sent in
+            guard let self, self.pendingKeymapFetchRequestId == requestId else { return }
+            if !sent {
+                self.pendingKeymapFetchRequestId = nil
+                self.pendingKeymapFetchAnnounce = false
+                if notifyIfEmpty {
+                    self.showFloatingToast(NSLocalizedString("拉取请求发送失败，请重试", comment: ""))
+                }
+                return
             }
-        }
-        if announce {
-            showFloatingToast(NSLocalizedString("已同步电脑的按键方案", comment: ""))
+            if notifyIfEmpty {
+                self.showFloatingToast(NSLocalizedString("正在从电脑拉取按键方案…", comment: ""))
+            }
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
+                if let self, self.pendingKeymapFetchRequestId == requestId {
+                    self.pendingKeymapFetchRequestId = nil
+                    let shouldAnnounce = self.pendingKeymapFetchAnnounce
+                    self.pendingKeymapFetchAnnounce = false
+                    if shouldAnnounce, self.isConnected {
+                        self.showFloatingToast(NSLocalizedString("电脑端未响应，请确认被控端已升级到 1.8.1", comment: ""))
+                    }
+                }
+            }
         }
     }
 
-    func rtcBridge(_ bridge: CrossDeskRTCBridge, didReceiveKeymapVault data: Data) {
-        guard let json = String(data: data, encoding: .utf8) else { return }
-        applyKeymapVaultPayload(json, announce: pendingKeymapFetchAnnounce)
+    @MainActor private func applyKeymapVaultPayload(_ jsonString: String) {
+        guard let result = CrossDeskKeymapVault.parseIncomingReplyJSON(jsonString),
+              let rawId = result["requestId"] as? NSNumber,
+              let ok = result["ok"] as? Bool,
+              let error = result["error"] as? String else { return }
+        let requestId = rawId.uint32Value
+
+        // 上传回执：只处理本机刚发出的 PUT request_id，只提示结果，绝不覆盖本地设置（修 F1/F7）。
+        if let pendingUpload = pendingKeymapUploadRequestId, requestId == pendingUpload {
+            pendingKeymapUploadRequestId = nil
+            if ok {
+                showFloatingToast(NSLocalizedString("已上传到电脑中转存档", comment: ""))
+            } else {
+                showFloatingToast(Self.vaultErrorMessage(error, isUpload: true))
+            }
+            return
+        }
+
+        // 拉取回执：只处理当前挂起的 GET request_id，其他控制端的广播或迟到回包一律忽略（修 F1）。
+        guard let pendingFetch = pendingKeymapFetchRequestId, requestId == pendingFetch else { return }
+        let notifyIfEmpty = pendingKeymapFetchAnnounce
+        pendingKeymapFetchRequestId = nil
+        pendingKeymapFetchAnnounce = false
+        guard ok else {
+            showFloatingToast(Self.vaultErrorMessage(error, isUpload: false))
+            return
+        }
+
+        guard let floatingJSON = result["floatingJSON"] as? String,
+              let hasWin = result["hasKeyboardWindows"] as? Bool,
+              let kbWin = result["keyboardWindows"] as? String,
+              let hasMac = result["hasKeyboardMacos"] as? Bool,
+              let kbMac = result["keyboardMacos"] as? String else {
+            showFloatingToast("电脑端按键数据格式无效")
+            return
+        }
+        if !floatingJSON.isEmpty {
+            guard CrossDeskKeymapVault.setLocalFloatingKeymapJSON(floatingJSON) else {
+                showFloatingToast("无法保存拉取的悬浮按键方案")
+                return
+            }
+            floatingKeymap.reloadFromDefaults()
+        }
+
+        // 键盘映射按平台字段分别处理（修 F5/F6）：显式空串表示清空该平台全局映射并移除当前设备覆盖使其继承全局。
+        let defaults = UserDefaults.standard
+        if hasWin { defaults.set(kbWin, forKey: "crossdesk.keyboard.windows") }
+        if hasMac { defaults.set(kbMac, forKey: "crossdesk.keyboard.macos") }
+        if (hasWin && remotePlatform == .windows) || (hasMac && remotePlatform == .macos) {
+            defaults.removeObject(forKey: keyboardMappingKey(device: true))
+            reloadKeyboardMapping()
+        }
+
+        let appliedAny = !floatingJSON.isEmpty || hasWin || hasMac
+        guard appliedAny || notifyIfEmpty else { return }
+        showFloatingToast(appliedAny
+            ? NSLocalizedString("已同步电脑的按键方案", comment: "")
+            : NSLocalizedString("电脑端暂无已保存的按键方案", comment: ""))
+    }
+
+    @MainActor func rtcBridge(_ bridge: CrossDeskRTCBridge, didReceiveKeymapVault data: Data) {
+        guard hasNetworkConsent, isConnected, let json = String(data: data, encoding: .utf8) else { return }
+        applyKeymapVaultPayload(json)
     }
 
     var canSwapCtrlAndCommand: Bool { remotePlatform == .windows || remotePlatform == .linux || remotePlatform == .macos }
@@ -2475,7 +2564,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     }
 
     func sendKeyState(_ keyCode: UInt, isDown: Bool) {
-        guard hasNetworkConsent, isConnected, !viewOnly else { return }
+        guard hasNetworkConsent, isConnected, !viewOnly || !isDown else { return }
         bridge.sendWindowsKeyCode(keyCode, isDown: isDown, profile: keyboardProfile, swap: swapCtrlAndCommand)
     }
 

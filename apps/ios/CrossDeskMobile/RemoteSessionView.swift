@@ -192,7 +192,6 @@ struct RemoteSessionView: View {
     @State private var disconnectConfirmationVisible = false
     @State private var cursorPosition: CGPoint?
     @State private var statusMenuVisible = false
-    @State private var floatingKeymapEditorVisible = false
     private static let orbDiameter: CGFloat = 54
     @State private var statusOrbIdle = false
     @State private var statusOrbHovered = false
@@ -209,6 +208,10 @@ struct RemoteSessionView: View {
         let videoEdges: Edge.Set = iPadWindowFillsDisplay || hasVerticalSystemBar ? .all : (idiom == .phone ? .bottom : [])
         let lift = keyboardLift
         let mouseLayout = virtualMouseLayout(keyboardLift: lift)
+        let inputSuppressed = scenePhase != .active || gameActive || statusMenuVisible ||
+            disconnectConfirmationVisible || fileSelection != nil || shortcutManagerVisible ||
+            session.privacyScreen.unlockNotice || session.windowsUnlockPrompt ||
+            session.windowsUnlockNotice != nil || session.remoteUpdateMessage != nil
         ZStack {
             Color.black.ignoresSafeArea()
             GeometryReader { proxy in
@@ -254,11 +257,7 @@ struct RemoteSessionView: View {
                         keyboardLift: lift,
                         fittedKeyboardPanLimit: fittedKeyboardPanLimit,
                         keyboardViewportChanged: keyboardInputVisible ? { keyboardViewport = $0 } : nil,
-                        hardwareInputEnabled: !session.viewOnly && session.isConnected && session.hasVideoFrame && scenePhase == .active
-                            && !gameActive && !statusMenuVisible && !disconnectConfirmationVisible
-                            && fileSelection == nil && !shortcutManagerVisible && !session.privacyScreen.unlockNotice
-                            && !session.windowsUnlockPrompt && session.windowsUnlockNotice == nil
-                            && session.remoteUpdateMessage == nil,
+                        hardwareInputEnabled: !session.viewOnly && session.isConnected && session.hasVideoFrame && !inputSuppressed,
                         supportsPreciseWheel: session.supportsPreciseWheel,
                         captureKeyboard: !keyboardInputVisible || keyboardMode != .system,
                         swapCtrlAndCommand: session.keyboardProfile.isEmpty && session.swapCtrlAndCommand,
@@ -395,9 +394,7 @@ struct RemoteSessionView: View {
                     store: session.floatingKeymap,
                     platform: session.remotePlatform.rawValue,
                     viewOnly: session.viewOnly,
-                    suppressed: gameActive || statusMenuVisible || floatingKeymapEditorVisible ||
-                        session.pictureInPicture.isRendering || session.privacyScreen.unlockNotice ||
-                        disconnectConfirmationVisible,
+                    suppressed: inputSuppressed || session.pictureInPicture.isRendering,
                     mouseInput: mouseInput,
                     onRawKey: { code, down in
                         session.bridge.sendVirtualKeyCode(UInt(code), isDown: down)
@@ -464,15 +461,6 @@ struct RemoteSessionView: View {
             if !Task.isCancelled { showViewOnlyNotice = false }
         }
         .onValueChange(of: session.viewOnly) { if !$0 { showViewOnlyNotice = false } }
-        .fullScreenCover(isPresented: $floatingKeymapEditorVisible) {
-            FloatingKeymapEditorSheet(
-                session: session,
-                store: session.floatingKeymap,
-                onUploadToHost: { session.uploadKeymapToRemoteHost() },
-                onFetchFromHost: { session.fetchKeymapFromRemoteHost() },
-                onCloseOverlay: { session.floatingKeymap.save() }
-            )
-        }
         .onPreferenceChange(PrivacyControlFrames.self) { privacyControlFrames = $0 }
         .statusBarHidden(hideSystemOverlays || hasVerticalSystemBar)
         .persistentSystemOverlays(hideSystemOverlays ? .hidden : .automatic)
@@ -800,10 +788,6 @@ struct RemoteSessionView: View {
                             session: session,
                             columnCount: menuColumns,
                             floatingStore: session.floatingKeymap,
-                            openFloatingEditor: {
-                                statusMenuVisible = false
-                                floatingKeymapEditorVisible = true
-                            },
                             gameActive: gameActive,
                             toggleViewOnly: {
                                 mouseInput.releaseAll()
@@ -1869,8 +1853,7 @@ private struct FloatingSessionMenu: View {
     let editGameControls: () -> Void
     let toggleMouse: () -> Void
     let releaseMouse: () -> Void
-    let floatingStore: FloatingKeymapStoreModel
-    let openFloatingEditor: () -> Void
+    @ObservedObject var floatingStore: FloatingKeymapStoreModel
     private enum Page { case controls, videoSettings, networkStats, clipboard, files, browser }
     @State private var clipboardDraft = ""
     @State private var page: Page = .controls
@@ -1905,7 +1888,6 @@ private struct FloatingSessionMenu: View {
     init(session: RemoteSessionModel,
          columnCount: Int,
          floatingStore: FloatingKeymapStoreModel,
-         openFloatingEditor: @escaping () -> Void,
          gameActive: Bool,
          toggleViewOnly: @escaping () -> Void,
          toggleGame: @escaping () -> Void,
@@ -1918,7 +1900,6 @@ private struct FloatingSessionMenu: View {
          disconnect: @escaping () -> Void) {
         self.session = session
         self.floatingStore = floatingStore
-        self.openFloatingEditor = openFloatingEditor
         self.columnCount = columnCount
         self.gameActive = gameActive
         self.toggleViewOnly = toggleViewOnly
@@ -1953,8 +1934,8 @@ private struct FloatingSessionMenu: View {
                 FloatingKeymapEditorSheet(
                     session: session,
                     store: floatingStore,
-                    onUploadToHost: { session.uploadKeymapToRemoteHost() },
-                    onFetchFromHost: { session.fetchKeymapFromRemoteHost() },
+                    onUploadToHost: { Task { @MainActor in session.uploadKeymapToRemoteHost() } },
+                    onFetchFromHost: { Task { @MainActor in session.fetchKeymapFromRemoteHost() } },
                     onCloseOverlay: { floatingStore.save() }
                 )
             }
@@ -3339,11 +3320,11 @@ private struct KeyboardMappingSheet: View {
                 }
                 Section("跨设备同步（经被控电脑中转）") {
                     Button("上传按键方案到电脑中转") {
-                        session.uploadKeymapToRemoteHost()
+                        Task { @MainActor in session.uploadKeymapToRemoteHost() }
                     }
                     .disabled(!session.isConnected || session.viewOnly)
                     Button("从电脑拉取按键方案") {
-                        session.fetchKeymapFromRemoteHost()
+                        Task { @MainActor in session.fetchKeymapFromRemoteHost() }
                     }
                     .disabled(!session.isConnected)
                 }
@@ -3363,5 +3344,7 @@ private struct KeyboardMappingSheet: View {
             }
         }
         .onAppear { if draft == nil { load() } }
+        .onValueChange(of: session.keyboardProfile) { _ in load() }
+        .safeAreaInset(edge: .bottom) { KeymapNotice(message: session.floatingToastMessage) }
     }
 }

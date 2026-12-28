@@ -9,6 +9,7 @@
 #include <utility>
 
 #include "keymap_sync/floating_keymap.h"
+#include <keyboard_mapper.h>
 #include "nlohmann/json.hpp"
 
 namespace crossdesk::keymap_sync {
@@ -27,7 +28,6 @@ using json = nlohmann::json;
 #define KEYMAP_SYNC_CATCH(exception_type) catch (exception_type)
 #endif
 
-constexpr std::size_t kMaxKeyboardProfileBytes = 16U * 1024U;
 constexpr std::size_t kMaxDataBytes = 56000;
 constexpr std::size_t kMaxSnapshotBytes = 512U * 1024U;
 
@@ -87,35 +87,12 @@ bool IsValidUtf8(std::string_view value, std::size_t* codepoint_count = nullptr)
   return true;
 }
 
-bool HasForbiddenKeyboardControl(std::string_view value) {
-  for (std::size_t offset = 0; offset < value.size();) {
-    std::uint32_t codepoint = 0;
-    if (!DecodeUtf8(value, &offset, &codepoint)) return true;
-    if ((codepoint < 0x20U && codepoint != '\n' && codepoint != '\r') ||
-        (codepoint >= 0x80U && codepoint <= 0x9fU)) {
-      return true;
-    }
-    if (codepoint == 0x7fU) return true;
-  }
-  return false;
-}
-
-bool HasValidKeyboardLines(std::string_view value) {
-  std::size_t line_start = 0;
-  std::size_t line_count = 1;
-  for (std::size_t i = 0; i < value.size(); ++i) {
-    if (value[i] == '\r') {
-      if (i + 1 >= value.size() || value[i + 1] != '\n') return false;
-    }
-    if (value[i] != '\n') continue;
-    std::size_t line_end = i;
-    if (line_end > line_start && value[line_end - 1] == '\r') --line_end;
-    if (line_end - line_start > 512) return false;
-    ++line_count;
-    if (line_count > 200) return false;
-    line_start = i + 1;
-  }
-  return value.size() - line_start <= 512;
+bool NormalizeKeyboardProfile(std::string& value) {
+  value.erase(std::remove(value.begin(), value.end(), '\r'), value.end());
+  KeyboardProfile profile;
+  if (!profile.Decode(value)) return false;
+  value = profile.Encode();
+  return true;
 }
 
 bool IsValidSourcePlatform(const std::string& value) {
@@ -185,14 +162,6 @@ bool IsVaultEnvelope(const json& root) {
   return version->get<std::int64_t>() == 1;
 }
 
-struct DataPatch {
-  bool hasKeyboardWindows = false;
-  bool hasKeyboardMacos = false;
-  bool hasFloatingKeymap = false;
-  bool hasSourcePlatform = false;
-  VaultData value;
-};
-
 bool CanonicalizeFloating(const json& value, std::string* output) {
   std::string text;
   KEYMAP_SYNC_TRY {
@@ -215,7 +184,7 @@ bool CanonicalizeFloating(const json& value, std::string* output) {
   return true;
 }
 
-bool ParseDataObject(const json& object, bool require_field, DataPatch* patch) {
+bool ParseDataObject(const json& object, bool require_field, VaultData* patch) {
   if (!object.is_object()) return false;
   bool has_field = false;
 
@@ -223,8 +192,8 @@ bool ParseDataObject(const json& object, bool require_field, DataPatch* patch) {
   if (windows != object.end()) {
     if (!windows->is_string()) return false;
     patch->hasKeyboardWindows = true;
-    patch->value.keyboardWindows = windows->get<std::string>();
-    if (!IsValidKeyboardProfileString(patch->value.keyboardWindows)) return false;
+    patch->keyboardWindows = windows->get<std::string>();
+    if (!NormalizeKeyboardProfile(patch->keyboardWindows)) return false;
     has_field = true;
   }
 
@@ -232,24 +201,22 @@ bool ParseDataObject(const json& object, bool require_field, DataPatch* patch) {
   if (macos != object.end()) {
     if (!macos->is_string()) return false;
     patch->hasKeyboardMacos = true;
-    patch->value.keyboardMacos = macos->get<std::string>();
-    if (!IsValidKeyboardProfileString(patch->value.keyboardMacos)) return false;
+    patch->keyboardMacos = macos->get<std::string>();
+    if (!NormalizeKeyboardProfile(patch->keyboardMacos)) return false;
     has_field = true;
   }
 
   const auto floating = object.find("floating_keymap");
   if (floating != object.end()) {
-    patch->hasFloatingKeymap = true;
-    if (!CanonicalizeFloating(*floating, &patch->value.floatingKeymapJson)) return false;
+    if (!CanonicalizeFloating(*floating, &patch->floatingKeymapJson)) return false;
     has_field = true;
   }
 
   const auto source = object.find("source_platform");
   if (source != object.end()) {
     if (!source->is_string()) return false;
-    patch->hasSourcePlatform = true;
-    patch->value.sourcePlatform = source->get<std::string>();
-    if (!IsValidSourcePlatform(patch->value.sourcePlatform)) return false;
+    patch->sourcePlatform = source->get<std::string>();
+    if (!IsValidSourcePlatform(patch->sourcePlatform)) return false;
     has_field = true;
   }
 
@@ -258,8 +225,8 @@ bool ParseDataObject(const json& object, bool require_field, DataPatch* patch) {
 
 json DataToJson(const VaultData& data) {
   json object = json::object();
-  if (!data.keyboardWindows.empty()) object["keyboard_windows"] = data.keyboardWindows;
-  if (!data.keyboardMacos.empty()) object["keyboard_macos"] = data.keyboardMacos;
+  if (data.hasKeyboardWindows || !data.keyboardWindows.empty()) object["keyboard_windows"] = data.keyboardWindows;
+  if (data.hasKeyboardMacos || !data.keyboardMacos.empty()) object["keyboard_macos"] = data.keyboardMacos;
   if (!data.floatingKeymapJson.empty()) object["floating_keymap"] = data.floatingKeymapJson;
   if (!data.sourcePlatform.empty()) object["source_platform"] = data.sourcePlatform;
   return object;
@@ -284,7 +251,7 @@ std::string DumpFrame(const json& envelope, std::size_t data_bytes = 0) {
 }
 
 std::string BuildReply(std::uint32_t request_id, bool ok, const std::string& error,
-                       const VaultData& data, bool stale) {
+                       const VaultData& data) {
   json envelope = json::object();
   envelope["type"] = "keymap_vault";
   envelope["version"] = 1;
@@ -296,7 +263,6 @@ std::string BuildReply(std::uint32_t request_id, bool ok, const std::string& err
     return DumpFrame(envelope);
   }
   envelope["updated_at"] = data.updatedAt;
-  if (stale) envelope["stale"] = true;
   const json data_json = DataToJson(data);
   envelope["data"] = data_json;
   std::size_t data_bytes = 0;
@@ -308,26 +274,12 @@ std::string BuildReply(std::uint32_t request_id, bool ok, const std::string& err
   return DumpFrame(envelope, data_bytes);
 }
 
-bool SameData(const VaultData& left, const VaultData& right) {
-  return left.keyboardWindows == right.keyboardWindows &&
-         left.keyboardMacos == right.keyboardMacos &&
-         left.floatingKeymapJson == right.floatingKeymapJson &&
-         left.sourcePlatform == right.sourcePlatform && left.updatedAt == right.updatedAt;
-}
-
 bool CanonicalizeClientData(const VaultData& input, VaultData* output) {
-  *output = VaultData{};
-  bool has_field = false;
-  if (!input.keyboardWindows.empty()) {
-    if (!IsValidKeyboardProfileString(input.keyboardWindows)) return false;
-    output->keyboardWindows = input.keyboardWindows;
-    has_field = true;
-  }
-  if (!input.keyboardMacos.empty()) {
-    if (!IsValidKeyboardProfileString(input.keyboardMacos)) return false;
-    output->keyboardMacos = input.keyboardMacos;
-    has_field = true;
-  }
+  *output = input;
+  if (!NormalizeKeyboardProfile(output->keyboardWindows) ||
+      !NormalizeKeyboardProfile(output->keyboardMacos)) return false;
+  output->hasKeyboardWindows = output->hasKeyboardWindows || !output->keyboardWindows.empty();
+  output->hasKeyboardMacos = output->hasKeyboardMacos || !output->keyboardMacos.empty();
   if (!input.floatingKeymapJson.empty()) {
     KEYMAP_SYNC_TRY {
       const json floating = json::parse(input.floatingKeymapJson, nullptr, false);
@@ -336,43 +288,19 @@ bool CanonicalizeClientData(const VaultData& input, VaultData* output) {
     } KEYMAP_SYNC_CATCH(const std::exception&) {
       return false;
     }
-    has_field = true;
   }
-  if (!input.sourcePlatform.empty()) {
-    if (!IsValidSourcePlatform(input.sourcePlatform)) return false;
-    output->sourcePlatform = input.sourcePlatform;
-    has_field = true;
-  }
-  return has_field;
+  return !output->empty() && IsValidSourcePlatform(output->sourcePlatform);
 }
 
 }  // namespace
 
 bool IsValidKeyboardProfileString(const std::string& value) {
-  if (value.size() > kMaxKeyboardProfileBytes || value.find('\0') != std::string::npos) {
-    return false;
-  }
-  if (value.empty()) return true;
-  if (!IsValidUtf8(value) || HasForbiddenKeyboardControl(value) || !HasValidKeyboardLines(value)) {
-    return false;
-  }
-  // KeyboardProfile::Encode 在无 swap 预设时首行就是 "Ctrl+X=Y" 映射行，因此每一非空行
-  // 只要求以 '@' 开头或包含 '='，与 KeyboardProfile::Decode 语义保持一致。
-  std::size_t pos = 0;
-  while (pos < value.size()) {
-    auto nl = value.find('\n', pos);
-    std::string_view line(value.data() + pos, (nl == std::string::npos ? value.size() : nl) - pos);
-    while (!line.empty() && line.back() == '\r') line.remove_suffix(1);
-    if (!line.empty() && line.front() != '@' && line.find('=') == std::string_view::npos) return false;
-    if (nl == std::string::npos) break;
-    pos = nl + 1;
-  }
-  return true;
+  return KeyboardProfile{}.Decode(value);
 }
 
 bool VaultData::empty() const {
-  return keyboardWindows.empty() && keyboardMacos.empty() && floatingKeymapJson.empty() &&
-         sourcePlatform.empty();
+  return !hasKeyboardWindows && !hasKeyboardMacos &&
+         floatingKeymapJson.empty() && sourcePlatform.empty();
 }
 
 std::string KeymapVaultClient::BuildGetRequest(std::uint32_t requestId) {
@@ -447,18 +375,18 @@ KeymapVaultClient::IncomingEvent KeymapVaultClient::ParseIncoming(std::string_vi
       } else {
         const auto data = root.find("data");
         if (data == root.end()) return IncomingEvent{};
-        DataPatch patch;
+        VaultData patch;
         if (!ParseDataObject(*data, false, &patch)) return IncomingEvent{};
-        event.data = patch.value;
+        event.data = std::move(patch);
         event.data.updatedAt = event.updatedAt;
       }
     } else if (event.op == "put") {
       if (!ReadInt64(root, "updated_at", &event.updatedAt, true)) return IncomingEvent{};
       const auto data = root.find("data");
       if (data == root.end()) return IncomingEvent{};
-      DataPatch patch;
+      VaultData patch;
       if (!ParseDataObject(*data, true, &patch)) return IncomingEvent{};
-      event.data = patch.value;
+      event.data = std::move(patch);
       event.data.updatedAt = event.updatedAt;
       event.ok = true;
     } else {
@@ -487,39 +415,46 @@ std::string KeymapVaultStore::HandleHostMessage(std::string_view bytes, std::int
 
     std::uint32_t request_id = 0;
     if (!ReadUInt32(root, "request_id", &request_id)) {
-      return BuildReply(request_id, false, "invalid_request", data_, false);
+      return BuildReply(request_id, false, "invalid_request", data_);
     }
-    if (operation == "get") return BuildReply(request_id, true, {}, data_, false);
+    if (operation == "get") return BuildReply(request_id, true, {}, data_);
 
     std::int64_t incoming_updated_at = 0;
     const auto updated_at = root.find("updated_at");
     if (updated_at == root.end() || !ReadInt64(root, "updated_at", &incoming_updated_at, true)) {
-      return BuildReply(request_id, false, "invalid_request", data_, false);
+      return BuildReply(request_id, false, "invalid_request", data_);
     }
     const auto data = root.find("data");
-    DataPatch patch;
+    VaultData patch;
     if (data == root.end() || !ParseDataObject(*data, true, &patch)) {
-      return BuildReply(request_id, false, "invalid_data", data_, false);
+      return BuildReply(request_id, false, "invalid_data", data_);
     }
 
-    if (incoming_updated_at > 0 && data_.updatedAt > incoming_updated_at) {
-      return BuildReply(request_id, true, {}, data_, true);
+    // v1 clients send their local wall time. Order manual uploads at the host.
+    if (data_.updatedAt == (std::numeric_limits<std::int64_t>::max)()) {
+      return BuildReply(request_id, false, "timestamp_exhausted", data_);
     }
-
     VaultData candidate = data_;
-    if (patch.hasKeyboardWindows) candidate.keyboardWindows = patch.value.keyboardWindows;
-    if (patch.hasKeyboardMacos) candidate.keyboardMacos = patch.value.keyboardMacos;
-    if (patch.hasFloatingKeymap) candidate.floatingKeymapJson = patch.value.floatingKeymapJson;
-    if (patch.hasSourcePlatform) candidate.sourcePlatform = patch.value.sourcePlatform;
-    candidate.updatedAt = incoming_updated_at > 0 ? incoming_updated_at : now_ms;
+    if (patch.hasKeyboardWindows) {
+      candidate.hasKeyboardWindows = true;
+      candidate.keyboardWindows = std::move(patch.keyboardWindows);
+    }
+    if (patch.hasKeyboardMacos) {
+      candidate.hasKeyboardMacos = true;
+      candidate.keyboardMacos = std::move(patch.keyboardMacos);
+    }
+    if (!patch.floatingKeymapJson.empty()) candidate.floatingKeymapJson = std::move(patch.floatingKeymapJson);
+    if (data->contains("source_platform")) candidate.sourcePlatform = std::move(patch.sourcePlatform);
+    candidate.updatedAt = (std::max)(now_ms, data_.updatedAt + 1);
 
     if (!DataFitsFrame(candidate)) {
-      return BuildReply(request_id, false, "too_large", data_, false);
+      return BuildReply(request_id, false, "too_large", data_);
     }
-    const bool state_changed = !SameData(data_, candidate);
-    if (state_changed) data_ = std::move(candidate);
-    if (changed != nullptr) *changed = state_changed;
-    return BuildReply(request_id, true, {}, data_, false);
+    auto reply = BuildReply(request_id, true, {}, candidate);
+    if (reply.empty()) return {};
+    data_ = std::move(candidate);
+    if (changed != nullptr) *changed = true;
+    return reply;
   } KEYMAP_SYNC_CATCH(const std::exception&) {
     if (handled != nullptr) *handled = true;
     return {};
@@ -541,12 +476,11 @@ bool KeymapVaultStore::RestoreFromFileContent(std::string_view file_content) {
     if (!ReadInt64(root, "updated_at", &updated_at, true)) return false;
     const auto data = root.find("data");
     if (data == root.end()) return false;
-    DataPatch patch;
+    VaultData patch;
     if (!ParseDataObject(*data, false, &patch)) return false;
-    VaultData restored = patch.value;
-    restored.updatedAt = updated_at;
-    if (!DataFitsFrame(restored)) return false;
-    data_ = std::move(restored);
+    patch.updatedAt = updated_at;
+    if (!DataFitsFrame(patch)) return false;
+    data_ = std::move(patch);
     return true;
   } KEYMAP_SYNC_CATCH(const std::exception&) {
     return false;

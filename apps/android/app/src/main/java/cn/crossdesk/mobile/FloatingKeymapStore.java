@@ -58,7 +58,7 @@ final class FloatingKeymapStore {
                float normX, float normY, int sizeDp, float opacity) {
             this.id = (id == null || id.isEmpty()) ? UUID.randomUUID().toString() : id;
             this.type = type == null ? WidgetType.SINGLE_KEY : type;
-            this.label = label == null ? "" : label.trim();
+            this.label = truncateCodePoints(label == null ? "" : label.trim(), 24);
             this.key = KeyCatalog.normalizeVk(key);
             this.modifiers = KeyCatalog.normalizeModifiers(modifiers);
             this.normX = clamp(normX, 0.04f, 0.96f);
@@ -110,7 +110,7 @@ final class FloatingKeymapStore {
             WidgetType type = WidgetType.fromName(obj.optString("type", "SINGLE_KEY"));
             String id = obj.optString("id", "");
             String label = obj.optString("label", "");
-            if (label.length() > 24) label = label.substring(0, 24);
+            label = truncateCodePoints(label, 24);
             int key = obj.optInt("key", 0);
             JSONArray modsJson = obj.optJSONArray("modifiers");
             int[] mods = new int[modsJson == null ? 0 : Math.min(4, modsJson.length())];
@@ -127,7 +127,7 @@ final class FloatingKeymapStore {
     }
 
     static final class Profile {
-        final String id;
+        String id;
         String name;
         final List<Widget> widgets = new ArrayList<>();
 
@@ -157,7 +157,7 @@ final class FloatingKeymapStore {
         static Profile fromJson(JSONObject obj, float fallbackOpacity) {
             if (obj == null) return null;
             String name = obj.optString("name", "").trim();
-            if (name.length() > 32) name = name.substring(0, 32);
+            name = truncateCodePoints(name, 32);
             Profile profile = new Profile(obj.optString("id", ""), name);
             JSONArray arr = obj.optJSONArray("widgets");
             if (arr != null) {
@@ -240,7 +240,7 @@ final class FloatingKeymapStore {
     Profile createProfile(String name) {
         if (profiles.size() >= MAX_PROFILES) return activeProfile();
         String clean = (name == null || name.trim().isEmpty()) ? suggestNewProfileName() : name.trim();
-        if (clean.length() > 32) clean = clean.substring(0, 32);
+        clean = truncateCodePoints(clean, 32);
         Profile created = new Profile(UUID.randomUUID().toString(), clean);
         profiles.add(created);
         activeProfileId = created.id;
@@ -253,7 +253,7 @@ final class FloatingKeymapStore {
         Profile src = findProfile(sourceId);
         if (src == null) src = activeProfile();
         String baseName = src.name + " " + L10n.tr("副本");
-        if (baseName.length() > 32) baseName = baseName.substring(0, 32);
+        baseName = truncateCodePoints(baseName, 32);
         Profile copy = new Profile(UUID.randomUUID().toString(), baseName);
         copy.widgets.addAll(src.copyWidgets(true));
         profiles.add(copy);
@@ -267,7 +267,7 @@ final class FloatingKeymapStore {
         Profile p = findProfile(profileId);
         if (p == null) return;
         String clean = newName.trim();
-        if (clean.length() > 32) clean = clean.substring(0, 32);
+        clean = truncateCodePoints(clean, 32);
         p.name = clean;
         save();
     }
@@ -289,7 +289,7 @@ final class FloatingKeymapStore {
         if (p == null) p = activeProfile();
         if (newName != null && !newName.trim().isEmpty()) {
             String clean = newName.trim();
-            p.name = clean.length() > 32 ? clean.substring(0, 32) : clean;
+            p.name = truncateCodePoints(clean, 32);
         }
         p.widgets.clear();
         for (int i = 0; i < updated.size() && p.widgets.size() < MAX_WIDGETS_PER_PROFILE; i++) {
@@ -307,6 +307,7 @@ final class FloatingKeymapStore {
 
     private void load() {
         profiles.clear();
+        boolean canonicalized = false;
         String raw = prefs.getString("state", "");
         if (!raw.isEmpty()) {
             try {
@@ -317,9 +318,39 @@ final class FloatingKeymapStore {
                 activeProfileId = root.optString("activeProfileId", "");
                 JSONArray arr = root.optJSONArray("profiles");
                 if (arr != null) {
+                    java.util.Set<String> profileIds = new java.util.HashSet<>();
                     for (int i = 0; i < arr.length() && profiles.size() < MAX_PROFILES; i++) {
-                        Profile p = Profile.fromJson(arr.optJSONObject(i), globalOpacity);
-                        if (p != null) profiles.add(p);
+                        JSONObject profileObject = arr.optJSONObject(i);
+                        if (profileObject == null) continue;
+                        String profileId = profileObject.optString("id", "");
+                        if (profileId.isEmpty() || !profileIds.add(profileId)) {
+                            profileId = freshId(profileIds);
+                            profileIds.add(profileId);
+                            profileObject = new JSONObject(profileObject.toString());
+                            profileObject.put("id", profileId);
+                            canonicalized = true;
+                        }
+                        Profile p = Profile.fromJson(profileObject, globalOpacity);
+                        if (p != null) {
+                            JSONArray sourceWidgets = profileObject.optJSONArray("widgets");
+                            if (sourceWidgets != null) {
+                                for (int widgetIndex = 0; widgetIndex < sourceWidgets.length(); widgetIndex++) {
+                                    JSONObject sourceWidget = sourceWidgets.optJSONObject(widgetIndex);
+                                    if (sourceWidget != null && sourceWidget.optString("id", "").isEmpty()) {
+                                        canonicalized = true;
+                                        break;
+                                    }
+                                }
+                            }
+                            java.util.Set<String> widgetIds = new java.util.HashSet<>();
+                            for (Widget widget : p.widgets) {
+                                if (widgetIds.add(widget.id)) continue;
+                                widget.id = freshId(widgetIds);
+                                widgetIds.add(widget.id);
+                                canonicalized = true;
+                            }
+                            profiles.add(p);
+                        }
                     }
                 }
             } catch (Exception ignored) {
@@ -333,7 +364,9 @@ final class FloatingKeymapStore {
             save();
         } else if (findProfile(activeProfileId) == null) {
             activeProfileId = profiles.get(0).id;
+            canonicalized = true;
         }
+        if (canonicalized) save();
     }
 
     void reload() {
@@ -342,6 +375,7 @@ final class FloatingKeymapStore {
     }
 
     void save() {
+        canonicalizeIds();
         revision++;
         JSONObject root = new JSONObject();
         try {
@@ -354,6 +388,38 @@ final class FloatingKeymapStore {
             root.put("profiles", arr);
             prefs.edit().putString("state", root.toString()).apply();
         } catch (Exception ignored) { }
+    }
+
+    private void canonicalizeIds() {
+        java.util.Set<String> profileIds = new java.util.HashSet<>();
+        for (Profile profile : profiles) {
+            if (profileIds.add(profile.id)) continue;
+            profile.id = freshId(profileIds);
+            profileIds.add(profile.id);
+        }
+        java.util.Set<String> widgetIds;
+        for (Profile profile : profiles) {
+            widgetIds = new java.util.HashSet<>();
+            for (Widget widget : profile.widgets) {
+                if (widgetIds.add(widget.id)) continue;
+                widget.id = freshId(widgetIds);
+                widgetIds.add(widget.id);
+            }
+        }
+        if (findProfile(activeProfileId) == null && !profiles.isEmpty()) activeProfileId = profiles.get(0).id;
+    }
+
+    private static String freshId(java.util.Set<String> used) {
+        String candidate;
+        do candidate = UUID.randomUUID().toString();
+        while (used.contains(candidate));
+        return candidate;
+    }
+
+    static String truncateCodePoints(String value, int maxCodePoints) {
+        if (value == null || value.isEmpty() || maxCodePoints <= 0) return maxCodePoints <= 0 ? "" : value;
+        int count = value.codePointCount(0, value.length());
+        return count <= maxCodePoints ? value : value.substring(0, value.offsetByCodePoints(0, maxCodePoints));
     }
 
     private static Profile buildDefaultProfile() {

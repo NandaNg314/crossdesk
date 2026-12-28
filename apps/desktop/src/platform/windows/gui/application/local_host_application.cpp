@@ -29,7 +29,22 @@ TrustedDevices::Device ReadDevice(const Json& message) {
 // Return protocol feedback for this particular operation. A failed local
 // relay must not revoke another transfer or disconnect unrelated GUI peers.
 std::optional<std::pair<std::string, std::string>> RelayFailure(
-    const std::string& stream, const char* data, size_t size) {
+    const std::string& stream, const std::string& native_control_stream,
+    const char* data, size_t size) {
+  const auto read_vault_request_id = [](const Json& request) {
+    const auto it = request.find("request_id");
+    if (it == request.end()) return uint32_t{0};
+    if (it->is_number_unsigned()) {
+      const auto value = it->get<uint64_t>();
+      return value <= UINT32_MAX ? static_cast<uint32_t>(value) : uint32_t{0};
+    }
+    if (it->is_number_integer()) {
+      const auto value = it->get<int64_t>();
+      return value >= 0 && static_cast<uint64_t>(value) <= UINT32_MAX
+          ? static_cast<uint32_t>(value) : uint32_t{0};
+    }
+    return uint32_t{0};
+  };
   if (stream == kClipboardFilesStream) {
     auto reply = ClipboardFileTransfer::RelayFailure(data, size);
     if (!reply.empty()) return std::pair{stream, std::move(reply)};
@@ -46,7 +61,7 @@ std::optional<std::pair<std::string, std::string>> RelayFailure(
       const auto cancel = EncodeFileCancel(ack.file_id, ack.total_size);
       return std::pair{std::string(kFileStream), std::string(cancel.begin(), cancel.end())};
     }
-  } else if (stream == kControlStream && size <= 60000 &&
+  } else if ((stream == native_control_stream || stream == kControlStream) && size <= 60000 &&
              std::string_view(data, size).find("file_browser") != std::string_view::npos) {
     const auto request = Json::parse(data, data + size, nullptr, false);
     if (request.is_object() && request.value("type", Json{}) == "file_browser" &&
@@ -55,6 +70,17 @@ std::optional<std::pair<std::string, std::string>> RelayFailure(
       const Json reply{{"type", "file_browser"}, {"version", 1}, {"op", "reply"},
                        {"id", request["id"]}, {"ok", false}, {"error", "disconnected"}};
       return std::pair{stream, reply.dump()};
+    }
+  } else if ((stream == native_control_stream || stream == kControlStream ||
+              stream == kWebControlStream) && size <= 60000 &&
+             std::string_view(data, size).find("keymap_vault") != std::string_view::npos) {
+    const auto request = Json::parse(data, data + size, nullptr, false);
+    if (request.is_object() && request.value("type", Json{}) == "keymap_vault" &&
+        request.value("op", Json{}) != "reply") {
+      Json reply{{"type", "keymap_vault"}, {"version", 1}, {"op", "reply"},
+                 {"request_id", read_vault_request_id(request)},
+                 {"ok", false}, {"error", "frontend_unavailable"}};
+      return std::pair{native_control_stream, reply.dump()};
     }
   }
   return {};
@@ -123,14 +149,22 @@ bool GuiRuntime::ForwardUserSessionData(const std::string& id,
     if (host_info) found->second["host_info"] = action;
     if (preview) found->second["preview"] = action;
   }
-  if (local_gui_ready_ && local_host_ &&
-      (user_stream || user_control || host_info || preview || audio)) {
+  if (!local_gui_ready_ || !local_host_ || !local_host_->Connected()) {
+    // 服务模式前端未就绪时按键同步请求无法落地，立即回明确错误防止客户端空等超时。
+    if (type == "keymap_vault") {
+      if (auto failure = RelayFailure(stream, control_data_label_, data, size)) {
+        SendControllerData(id, failure->second.data(), failure->second.size(), failure->first.c_str());
+      }
+    }
+    return user_stream || user_control;
+  }
+  if (user_stream || user_control || host_info || preview || audio) {
     // IPC uses the native label; the Web alias belongs to the SCTP boundary.
     const auto& forwarded_stream = stream == kWebControlStream ? control_data_label_ : stream;
     if (!local_host_->Send({{"op", "data"}, {"id", id}, {"epoch", epoch},
         {"connected_at", connected_at}, {"stream", forwarded_stream},
         {"bytes", Json::binary(std::vector<uint8_t>(data, data + size))}})) {
-      if (auto failure = RelayFailure(stream, data, size)) {
+      if (auto failure = RelayFailure(stream, control_data_label_, data, size)) {
         const auto& [label, response] = *failure;
         SendControllerData(id, response.data(), response.size(), label.c_str());
         return true;
@@ -539,7 +573,7 @@ void GuiApplication::TickLocalHost() {
               }
             }
             if (result != 0) {
-              if (auto failure = RelayFailure(stream, data, bytes.size())) {
+              if (auto failure = RelayFailure(stream, control_data_label_, data, bytes.size())) {
                 const auto& [label, response] = *failure;
                 local_host_->Send({{"op","relay_failure"},{"id",id},{"epoch",message.at("epoch")},
                     {"stream",label},{"bytes",Json::binary(std::vector<uint8_t>(response.begin(),response.end()))}});

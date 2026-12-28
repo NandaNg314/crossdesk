@@ -18,12 +18,18 @@ struct VaultData {
   std::string sourcePlatform;
   std::int64_t updatedAt = 0;
 
+  // Nonempty strings are always present. Set the flag to send an explicit reset.
+  bool hasKeyboardWindows = false;
+  bool hasKeyboardMacos = false;
+
   bool empty() const;
 };
 
 class KeymapVaultStore {
  public:
   // 纯内存状态便于各平台注入自己的持久化层，也让协议处理可以直接测试。
+  // v1 PUTs are ordered by host arrival. The client time is required on the
+  // wire, but each accepted PUT receives a strictly increasing host timestamp.
   // HandleHostMessage 只接受 get 和 put。reply、delete、空 op 或非字符串 op
   // 会保持 handled=false，客户端消息可以先用 MayHandle 路由给 ParseIncoming。
   std::string HandleHostMessage(std::string_view bytes, std::int64_t now_ms,

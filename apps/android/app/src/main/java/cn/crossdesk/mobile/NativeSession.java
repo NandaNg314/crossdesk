@@ -398,8 +398,11 @@ final class NativeSession implements AutoCloseable {
     private void pumpFiles() {
         if (fileTick != null) fileTick.cancel(false);
         if (closed || !connected || handle == 0) return;
-        boolean sending = nPumpFiles(handle);
-        fileTick = RTC.schedule(this::pumpFiles, sending ? 10 : 1000, TimeUnit.MILLISECONDS);
+        int pumpMode = nPumpFiles(handle);
+        // Mode 2: active file transfer (10 ms); Mode 1: held keyboard keys need
+        // 250 ms heartbeat cadence (100 ms tick); Mode 0: idle (1 s interval).
+        long delayMs = pumpMode == 2 ? 10 : (pumpMode == 1 ? 100 : 1000);
+        fileTick = RTC.schedule(this::pumpFiles, delayMs, TimeUnit.MILLISECONDS);
     }
     private final RemoteNetworkStatistics networkStatistics=new RemoteNetworkStatistics();
     private final Runnable statisticsTick=new Runnable(){public void run(){
@@ -854,8 +857,10 @@ final class NativeSession implements AutoCloseable {
         return result[0];
     }
 
+    /** Raw logical presses are balanced down/up edges. Auto-repeat belongs to the
+     * physical profile-mapped overload, which has its own state. */
     void key(int code, boolean down) {
-        if (viewOnly) return;
+        if (viewOnly && down) return;
         int normalized = KeyCatalog.normalizeVk(code);
         if (normalized <= 0) return;
         // Key-up bypasses the closed/connected gate so releaseKeys() before close()
@@ -1184,7 +1189,7 @@ final class NativeSession implements AutoCloseable {
     private static native boolean nSendFile(long handle,String path,byte[] name);
     private static native void nFileBrowser(long handle, byte[] bytes, boolean incoming, boolean supported);
     private static native boolean nKeymapVault(long handle, byte[] bytes);
-    private static native boolean nPumpFiles(long handle);
+    private static native int nPumpFiles(long handle);
     private static native boolean nRefreshWaitingVideo(long handle);
     private static native void nSurface(long handle, Surface surface);
     private static native void nVerifySignaling(long handle, boolean afterBackground);

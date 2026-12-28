@@ -171,7 +171,7 @@ struct Session : std::enable_shared_from_this<Session> {
   std::atomic<int> display{0};
   std::atomic<bool> surface_ready{false};
   std::atomic<uint64_t> video_generation{0};
-  std::mutex render_mutex, cursor_mutex, peer_mutex;
+  std::mutex render_mutex, cursor_mutex, peer_mutex, keyboard_mutex;
   mobile_controller::MobileCursorPresentation cursor;
   RemoteCursorShape published_shape = RemoteCursorShape::default_cursor;
   std::shared_ptr<const CapturedCursorImage> published_bitmap;
@@ -380,27 +380,32 @@ struct Session : std::enable_shared_from_this<Session> {
     try { microphone.Stop(); } catch (...) {}
     // API calls and destruction share the Java RTC executor. Release any
     // delivered input even when queued Java key-up events were cancelled.
-    if (controller && !stopping) {
+    {
+      std::lock_guard<std::mutex> keyboard_lock(keyboard_mutex);
       try {
-        GameEvent(static_cast<int>(mobile_controller::GameControl::reset), 0, 0, 0);
-        for (int key : pressed_keys) {
-          RemoteAction action{}; action.type = keyboard;
-          action.k = {static_cast<size_t>(key), 0, false, key_up};
-          Send(kKeyboardStream, action.to_json());
-        }
-        for (size_t button = 0; button < buttons.size(); ++button) {
-          if (buttons[button] == ButtonState::up) continue;
-          const auto flag = static_cast<MouseFlag>(MouseFlag::left_up + button * 2);
-          if (buttons[button] == ButtonState::relative_down) {
-            Send(kMouseStream, android_controller::RelativeMouseMessage(flag, 0, 0, 0));
-          } else {
-            RemoteAction action{};
-            action.type = mouse;
-            action.m = {game_pointer.x, game_pointer.y, 0, flag};
-            Send(kMouseStream, action.to_json());
+        if (controller && !stopping) {
+          GameEvent(static_cast<int>(mobile_controller::GameControl::reset), 0, 0, 0);
+          for (int key : pressed_keys) {
+            RemoteAction action{}; action.type = keyboard;
+            action.k = {static_cast<size_t>(key), 0, false, key_up};
+            Send(kKeyboardStream, action.to_json());
+          }
+          for (size_t button = 0; button < buttons.size(); ++button) {
+            if (buttons[button] == ButtonState::up) continue;
+            const auto flag = static_cast<MouseFlag>(MouseFlag::left_up + button * 2);
+            if (buttons[button] == ButtonState::relative_down) {
+              Send(kMouseStream, android_controller::RelativeMouseMessage(flag, 0, 0, 0));
+            } else {
+              RemoteAction action{};
+              action.type = mouse;
+              action.m = {game_pointer.x, game_pointer.y, 0, flag};
+              Send(kMouseStream, action.to_json());
+            }
           }
         }
       } catch (...) {}
+      physical_keyboard.Reset();
+      pressed_keys.clear();
     }
     stopping = true;
     MiniRtcPeerPtr* old_controller = nullptr;
@@ -1175,13 +1180,14 @@ static void SendKey(Session* s, int key, bool down) {
   if (down) s->pressed_keys.insert(key); else s->pressed_keys.erase(key);
   s->Send(kKeyboardStream, action.to_json());
 }
+
 extern "C" JNIEXPORT void JNICALL JNI_METHOD(nKey)(JNIEnv*, jclass, jlong handle, jint key, jboolean down) {
   try {
     auto s = LookupSession(handle);
-    if (!s || s->stopping) return;
-    for (const auto& held : s->physical_keyboard.Held())
-      if (KeyChord::Family(held.key_value) == KeyChord::Family(key)) return;
-    SendKey(s.get(), key, down);
+    if (!s || s->stopping || key <= 0) return;
+    std::lock_guard<std::mutex> keyboard_lock(s->keyboard_mutex);
+    if (s->physical_keyboard.ApplyRaw(static_cast<size_t>(key), down))
+      SendKey(s.get(), key, down);
   } catch (...) {}
 }
 
@@ -1190,6 +1196,7 @@ extern "C" JNIEXPORT void JNICALL JNI_METHOD(nPhysicalKey)(
   try {
     auto s = LookupSession(handle);
     if (!s || s->stopping || key <= 0 || key > 255) return;
+    std::lock_guard<std::mutex> keyboard_lock(s->keyboard_mutex);
     const auto profile_value = String(env, profile);
     for (const auto& edge : s->physical_keyboard.Apply(key, down, profile_value, swap))
       SendKey(s.get(), edge.key.key_value, edge.down);
@@ -1376,15 +1383,22 @@ extern "C" JNIEXPORT jboolean JNICALL JNI_METHOD(nKeymapVault)(
     return JNI_FALSE;
   }
 }
-extern "C" JNIEXPORT jboolean JNICALL JNI_METHOD(nPumpFiles)(JNIEnv*, jclass, jlong handle) {
+extern "C" JNIEXPORT jint JNICALL JNI_METHOD(nPumpFiles)(JNIEnv*, jclass, jlong handle) {
   try {
     auto s = LookupSession(handle);
-    if (!s || s->stopping) return false;
-    s->Send(kKeyboardStream, s->physical_keyboard.Heartbeat(s->game));
+    if (!s || s->stopping) return 0;
+    std::string heartbeat;
+    bool keyboard_active = false;
+    {
+      std::lock_guard<std::mutex> keyboard_lock(s->keyboard_mutex);
+      heartbeat = s->physical_keyboard.Heartbeat(s->game);
+      keyboard_active = !s->pressed_keys.empty();
+    }
+    if (!heartbeat.empty()) s->Send(kKeyboardStream, heartbeat);
     s->browser.Tick();
     s->files.Pump();
-    return s->files.Sending();
-  } catch (...) { return false; }
+    return s->files.Sending() ? 2 : (keyboard_active ? 1 : 0);
+  } catch (...) { return 0; }
 }
 extern "C" JNIEXPORT jboolean JNICALL JNI_METHOD(nAnnouncementRequest)(
     JNIEnv* env, jclass, jlong handle, jbyteArray data) {

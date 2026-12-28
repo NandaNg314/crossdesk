@@ -152,9 +152,43 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     private String keyboardProfile = "";
     private final java.util.Set<Integer> mappedShortcuts = new java.util.HashSet<>();
     private final java.util.Set<Integer> mappedKeys = new java.util.HashSet<>();
+    private int nextKeymapVaultReqId = 1000;
+    private int pendingKeymapUploadReqId = -1;
+    private int pendingKeymapFetchReqId = -1;
+    private long localKeymapRevision = 0;
+    private long fetchKeymapBaseRevision = 0;
+    private Runnable keymapUploadTimeout;
+    private Runnable keymapFetchTimeout;
 
     private String mappingKey(boolean device) {
         return "keyboardMapping/" + hostPlatform + (device ? "/" + serverKey() + "/" + connectedRemote : "");
+    }
+
+    private String keymapKeyboardField() {
+        return "macos".equals(hostPlatform) ? "keyboard_macos" : "keyboard_windows";
+    }
+
+    private String keymapKeyboardGlobalKey() {
+        return "macos".equals(hostPlatform) ? "keyboardMapping/macos" : "keyboardMapping/windows";
+    }
+
+    private String effectiveKeymapKeyboardProfile() {
+        String profile = preferences.getString(mappingKey(true), null);
+        return profile != null ? profile : preferences.getString(keymapKeyboardGlobalKey(), "");
+    }
+
+    private int nextKeymapVaultRequestId() {
+        nextKeymapVaultReqId = nextKeymapVaultReqId == 0x7FFFFFFF ? 1001 : nextKeymapVaultReqId + 1;
+        return nextKeymapVaultReqId;
+    }
+
+    private void clearKeymapVaultRequests() {
+        pendingKeymapUploadReqId = -1;
+        pendingKeymapFetchReqId = -1;
+        if (keymapUploadTimeout != null) mainHandler.removeCallbacks(keymapUploadTimeout);
+        if (keymapFetchTimeout != null) mainHandler.removeCallbacks(keymapFetchTimeout);
+        keymapUploadTimeout = null;
+        keymapFetchTimeout = null;
     }
 
     private void loadKeyboardMapping() {
@@ -1121,7 +1155,9 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         video.setViewOnly(initialViewOnly);
         if (session != null) session.setViewOnly(initialViewOnly);
         keymapOverlay = new FloatingKeymapOverlay(this, ui, keymapStore, video.mouseInput, new FloatingKeymapOverlay.Host() {
-            public void key(int code, boolean down) { if (ready && session != null && video != null && !video.isViewOnly()) session.key(code, down); }
+            public void key(int code, boolean down) {
+                if (ready && session != null && (!down || video == null || !video.isViewOnly())) session.key(code, down);
+            }
             public void pasteClipboardOneTap() { MainActivity.this.pasteClipboardOneTap(); }
             public void openClipboardDialog() { MainActivity.this.clipboard(); }
             public void openDrawer() { if (controls != null) controls.openDrawer(); }
@@ -1293,6 +1329,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     private void end(String reason){
         if (disconnectDialog != null) disconnectDialog.dismiss();
         releaseKeys();
+        clearKeymapVaultRequests();
         dismissWindowsUnlock();
         dismissPrivacyUnlockDialog();
         if (clipboardDialog != null) clipboardDialog.dismiss();
@@ -1960,27 +1997,51 @@ public final class MainActivity extends Activity implements NativeSession.Listen
 
     private void uploadKeymapToComputer() {
         if (session == null || !ready) { toast(L10n.tr("请先连接电脑")); return; }
+        if (session.isViewOnly() || (video != null && video.isViewOnly())) {
+            toast(L10n.tr("仅观看模式不可上传按键方案"));
+            return;
+        }
         try {
             String floatingRaw = getSharedPreferences("floating_keymap_v1", MODE_PRIVATE).getString("state", "");
             if (floatingRaw == null || floatingRaw.isEmpty()) {
-                // 确保默认方案已写入磁盘
                 keymapStore.save();
                 floatingRaw = getSharedPreferences("floating_keymap_v1", MODE_PRIVATE).getString("state", "");
             }
+            if (floatingRaw == null || floatingRaw.isEmpty()) {
+                toast(L10n.tr("按键方案保存失败"));
+                return;
+            }
             JSONObject data = new JSONObject();
-            if (floatingRaw != null && !floatingRaw.isEmpty()) data.put("floating_keymap", floatingRaw);
-            String kbProfile = preferences.getString("keyboardMapping/windows", "");
-            if (kbProfile != null && !kbProfile.isEmpty()) data.put("keyboard_windows", kbProfile);
+            data.put("floating_keymap", floatingRaw);
+            String kbProfile = effectiveKeymapKeyboardProfile();
+            data.put(keymapKeyboardField(), kbProfile == null ? "" : kbProfile);
             data.put("source_platform", "android");
             JSONObject req = new JSONObject();
             req.put("type", "keymap_vault");
             req.put("version", 1);
             req.put("op", "put");
-            req.put("request_id", 1);
+            int requestId = nextKeymapVaultRequestId();
+            req.put("request_id", requestId);
             req.put("updated_at", System.currentTimeMillis());
             req.put("data", data);
+            if (keymapUploadTimeout != null) mainHandler.removeCallbacks(keymapUploadTimeout);
             boolean sent = session.sendKeymapVault(req.toString());
-            toast(sent ? L10n.tr("已上传到电脑中转存档") : L10n.tr("方案过大或发送失败"));
+            if (!sent) {
+                pendingKeymapUploadReqId = -1;
+                keymapUploadTimeout = null;
+                toast(L10n.tr("方案过大或发送失败"));
+                return;
+            }
+            pendingKeymapUploadReqId = requestId;
+            localKeymapRevision = keymapStore.revision();
+            toast(L10n.tr("正在上传按键方案…"));
+            keymapUploadTimeout = () -> {
+                if (pendingKeymapUploadReqId != requestId) return;
+                pendingKeymapUploadReqId = -1;
+                keymapUploadTimeout = null;
+                toast(L10n.tr("电脑端未确认上传，请确认被控端已升级到 1.8.1"));
+            };
+            mainHandler.postDelayed(keymapUploadTimeout, 6000);
         } catch (Exception e) {
             toast(L10n.tr("上传失败，请重试"));
         }
@@ -1993,32 +2054,96 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             req.put("type", "keymap_vault");
             req.put("version", 1);
             req.put("op", "get");
-            req.put("request_id", 2);
-            session.sendKeymapVault(req.toString());
+            int requestId = nextKeymapVaultRequestId();
+            req.put("request_id", requestId);
+            if (keymapFetchTimeout != null) mainHandler.removeCallbacks(keymapFetchTimeout);
+            fetchKeymapBaseRevision = keymapStore.revision();
+            localKeymapRevision = fetchKeymapBaseRevision;
+            boolean sent = session.sendKeymapVault(req.toString());
+            if (!sent) {
+                pendingKeymapFetchReqId = -1;
+                keymapFetchTimeout = null;
+                toast(L10n.tr("拉取按键方案失败"));
+                return;
+            }
+            pendingKeymapFetchReqId = requestId;
             toast(L10n.tr("正在从电脑拉取按键方案…"));
-        } catch (Exception ignored) { }
+            keymapFetchTimeout = () -> {
+                if (pendingKeymapFetchReqId != requestId) return;
+                pendingKeymapFetchReqId = -1;
+                keymapFetchTimeout = null;
+                toast(L10n.tr("电脑端未响应，请确认被控端已升级到 1.8.1"));
+            };
+            mainHandler.postDelayed(keymapFetchTimeout, 6000);
+        } catch (Exception error) {
+            toast(L10n.tr("拉取按键方案失败"));
+        }
     }
 
     @Override public void keymapVaultReceived(JSONObject event) {
+        if (!"reply".equals(event.optString("op"))) return;
+        int requestId = event.optInt("request_id", -1);
+        if (requestId == pendingKeymapUploadReqId && pendingKeymapUploadReqId != -1) {
+            pendingKeymapUploadReqId = -1;
+            if (keymapUploadTimeout != null) mainHandler.removeCallbacks(keymapUploadTimeout);
+            keymapUploadTimeout = null;
+            if (event.optBoolean("ok", false)) {
+                toast(L10n.tr("已上传到电脑中转存档"));
+            } else {
+                toast(keymapVaultError(event.optString("error", ""), true));
+            }
+            return;
+        }
+        if (requestId != pendingKeymapFetchReqId || pendingKeymapFetchReqId == -1) return;
+        pendingKeymapFetchReqId = -1;
+        if (keymapFetchTimeout != null) mainHandler.removeCallbacks(keymapFetchTimeout);
+        keymapFetchTimeout = null;
+        if (!event.optBoolean("ok", false)) {
+            toast(keymapVaultError(event.optString("error", ""), false));
+            return;
+        }
         try {
-            if (!"reply".equals(event.optString("op")) || !event.optBoolean("ok", false)) return;
             JSONObject data = event.optJSONObject("data");
-            if (data == null) return;
+            if (data == null || data.length() == 0) {
+                toast(L10n.tr("电脑端暂无已保存的按键方案"));
+                return;
+            }
+            boolean layoutChanged = keymapStore.revision() != localKeymapRevision;
+            boolean floatingApplied = false;
             String floating = data.optString("floating_keymap", "");
-            if (!floating.isEmpty()) {
-                new org.json.JSONObject(floating); // validate
-                getSharedPreferences("floating_keymap_v1", MODE_PRIVATE).edit().putString("state", floating).apply();
-                if (keymapStore != null) keymapStore.reload();
+            if (!layoutChanged && !floating.isEmpty()) {
+                JSONObject state = new JSONObject(floating);
+                if (state.optJSONArray("profiles") != null) {
+                    getSharedPreferences("floating_keymap_v1", MODE_PRIVATE).edit()
+                            .putString("state", floating).apply();
+                    keymapStore.reload();
+                    if (keymapOverlay != null) syncKeymapOverlay();
+                    floatingApplied = true;
+                }
             }
-            String kbProfile = data.optString("keyboard_windows", "");
-            if (!kbProfile.isEmpty()) {
-                preferences.edit().putString("keyboardMapping/windows", kbProfile).apply();
-                if ("windows".equals(hostPlatform)) loadKeyboardMapping();
+            String field = keymapKeyboardField();
+            if (data.has(field) && data.opt(field) instanceof String) {
+                String profile = data.optString(field, "");
+                preferences.edit().putString(mappingKey(true), profile).apply();
+                loadKeyboardMapping();
             }
-            toast(L10n.tr("已同步电脑的按键方案"));
-        } catch (Exception ignored) {
+            if (layoutChanged) {
+                toast(L10n.tr("拉取期间本地布局已修改，已保留本地修改（可再次拉取）"));
+            } else if (floatingApplied || data.has(field)) {
+                toast(L10n.tr("已同步电脑的按键方案"));
+            } else {
+                toast(L10n.tr("电脑端暂无已保存的按键方案"));
+            }
+        } catch (Exception error) {
             toast(L10n.tr("同步数据无效"));
         }
+    }
+
+    private String keymapVaultError(String error, boolean upload) {
+        if ("too_large".equals(error)) return L10n.tr("按键方案过大，电脑端拒绝保存");
+        if ("storage_unavailable".equals(error)) return L10n.tr("电脑端存档写入失败，请检查被控端磁盘");
+        if ("frontend_unavailable".equals(error)) return L10n.tr("电脑端界面未就绪，请稍后重试");
+        return upload ? L10n.tr("上传失败：") + error : L10n.tr("拉取失败：") + error;
     }
     private void pasteClipboardOneTap() {
         NativeSession target = session;
@@ -2710,6 +2835,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         return Math.min(config.screenWidthDp, config.screenHeightDp) < 300;
     }
     private void syncKeymapOverlay() {
+        if (keymapStore != null) localKeymapRevision = keymapStore.revision();
         if (keymapOverlay == null) return;
         boolean suppressed = isKeymapOverlaySuppressedByWindow()
                 || (controls != null && controls.isOverlayBlockingKeymap());
@@ -2881,6 +3007,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         if (clipboardDialog != null) clipboardDialog.dismiss();
         if (Build.VERSION.SDK_INT>=35) unregisterReceiver(systemAppearance);
         releaseKeys();
+        clearKeymapVaultRequests();
         getSystemService(InputManager.class).unregisterInputDeviceListener(inputDevices);
         getSystemService(android.net.ConnectivityManager.class).unregisterNetworkCallback(signalingNetwork);dismissPrivacyUnlockDialog();mainHandler.removeCallbacks(documentTimeout);documentSession=null;documentToSave=null;appUpdates.setEnabled(false);pageHost.finish();resetRemoteVersionCheck();cancelVideoSettingsTimeout();cancelDisplayResolutionTimeout();previews.removeListener(previewChanged);if(privacyDialog!=null)privacyDialog.dismiss();if(previewDialog!=null)previewDialog.dismiss();announcementInbox.close();if(disconnectDialog!=null)disconnectDialog.dismiss();if(passwordDialog!=null)passwordDialog.dismiss();if(progressDialog!=null)progressDialog.dismiss();
         if(connectionDialog!=null)connectionDialog.dismiss();

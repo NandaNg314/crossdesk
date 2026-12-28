@@ -11,6 +11,7 @@
 #include "mobile_game_input.h"
 
 #include <chrono>
+#include <map>
 
 namespace crossdesk::mobile_controller {
 
@@ -23,16 +24,37 @@ class MobileKeyboardMapping {
   std::vector<KeyboardMapper::Edge> Apply(int key, bool down, const std::string& encoded,
                                           bool swap) {
     if (mapper_.Empty() && encoded != encoded_) {
-      profile_ = {};
-      profile_.Decode(encoded);
-      encoded_ = encoded;
+      std::string clean = encoded;
+      clean.erase(std::remove(clean.begin(), clean.end(), '\r'), clean.end());
+      KeyboardProfile next;
+      if (next.Decode(clean)) {
+        profile_ = std::move(next);
+        encoded_ = std::move(clean);
+      }
     }
     // Android and iOS deliver generic modifier VKs. With a custom profile
     // use the same left-side VKs that a synthesized shortcut would hold.
     if (!encoded_.empty() && key >= 16 && key <= 18) key = 0xA0 + 2 * (key - 16);
     KeyboardStateKey input{size_t(key), 0, false};
     // Without a profile the platform has already applied its legacy shortcuts.
-    return mapper_.Apply(input, down, profile_, !encoded.empty() && swap);
+    auto edges = mapper_.Apply(input, down, profile_, !encoded_.empty() && swap);
+    edges.erase(std::remove_if(edges.begin(), edges.end(), [&](const auto& edge) {
+      return raw_owners_.count(edge.key.key_value) != 0;
+    }), edges.end());
+    return edges;
+  }
+
+  // One balanced down/up pair per widget. True means send the raw edge.
+  bool ApplyRaw(size_t vk, bool down) {
+    if (down) {
+      if (++raw_owners_[vk] != 1) return false;
+    } else {
+      auto it = raw_owners_.find(vk);
+      if (it == raw_owners_.end() || --it->second != 0) return false;
+      raw_owners_.erase(it);
+    }
+    return std::none_of(Held().begin(), Held().end(),
+                        [vk](const auto& key) { return key.key_value == vk; });
   }
 
   const KeyboardMapper::Keys& Held() const { return mapper_.Held(); }
@@ -53,6 +75,7 @@ class MobileKeyboardMapping {
         if (state.pressed_keys[i].key_value == vk) return;
       state.pressed_keys[state.pressed_count++] = {vk, 0, false};
     };
+    for (const auto& entry : raw_owners_) add(entry.first);
     for (const auto& key : Held()) add(key.key_value);
     for (const auto& [slot, key] : game.HeldBindings())
       if (key > 0) add(key);
@@ -68,6 +91,7 @@ class MobileKeyboardMapping {
   bool was_held_ = false;
   std::chrono::steady_clock::time_point last_heartbeat_{};
   KeyboardMapper mapper_;
+  std::map<size_t, size_t> raw_owners_;
   KeyboardProfile profile_;
   std::string encoded_;
 };

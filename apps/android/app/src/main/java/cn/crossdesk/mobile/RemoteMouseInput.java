@@ -24,7 +24,8 @@ final class RemoteMouseInput {
     Runnable buttonStateChanged;
     private final Sender sender;
     private float x = .5f, y = .5f;
-    private boolean gestureLeft, virtualLeft, virtualRight, virtualMiddle;
+    private boolean gestureLeft;
+    private final int[] virtualButtonCounts = new int[3];
     private int hardwareButtons;
     private final Set<Integer> backButtonDevices = new HashSet<>();
     // Remember where each hover press began, including presses that started in a black margin.
@@ -45,14 +46,17 @@ final class RemoteMouseInput {
 
     float x() { return x; }
     float y() { return y; }
-    boolean hasVirtualButton() { return virtualLeft || virtualRight || virtualMiddle; }
-    boolean hasAnyButton() { return gestureLeft || virtualLeft || virtualRight || virtualMiddle; }
+    boolean hasVirtualButton() {
+        return virtualButtonCounts[BUTTON_LEFT] > 0 || virtualButtonCounts[BUTTON_RIGHT] > 0
+                || virtualButtonCounts[BUTTON_MIDDLE] > 0;
+    }
+    boolean hasAnyButton() { return gestureLeft || hasVirtualButton(); }
     boolean hasPressedButton() { return buttons() != 0; }
     long revision() { return revision; }
     private int buttons() {
-        return hardwareButtons | (gestureLeft || virtualLeft ? 1 : 0)
-                | (virtualRight || !backButtonDevices.isEmpty() ? 2 : 0)
-                | (virtualMiddle || hoverMiddleDevices.containsValue(true) ? 4 : 0);
+        return hardwareButtons | (gestureLeft || virtualButtonCounts[BUTTON_LEFT] > 0 ? 1 : 0)
+                | (virtualButtonCounts[BUTTON_RIGHT] > 0 || !backButtonDevices.isEmpty() ? 2 : 0)
+                | (virtualButtonCounts[BUTTON_MIDDLE] > 0 || hoverMiddleDevices.containsValue(true) ? 4 : 0);
     }
     static boolean isRightButtonBack(KeyEvent event, boolean mouseBackAsRightClick) {
         if (event.getKeyCode() != KeyEvent.KEYCODE_BACK) return false;
@@ -199,22 +203,15 @@ final class RemoteMouseInput {
     }
 
     void virtualButton(int button, boolean down) {
-        boolean current = button == BUTTON_LEFT ? virtualLeft
-                : button == BUTTON_RIGHT ? virtualRight : virtualMiddle;
-        if (current == down) return;
-        if (down) {
-            gestureLeft(false);
-            revision++;
-        }
-        if (aimVirtualPointer != null) aimVirtualPointer.run();
+        if (button < BUTTON_LEFT || button > BUTTON_MIDDLE) return;
+        int previousCount = virtualButtonCounts[button];
+        if (!down && previousCount == 0) return;
+        boolean stateChanged = down ? previousCount == 0 : previousCount == 1;
         int previous = buttons();
-        if (button == BUTTON_LEFT) {
-            virtualLeft = down;
-        } else if (button == BUTTON_RIGHT) {
-            virtualRight = down;
-        } else {
-            virtualMiddle = down;
-        }
+        virtualButtonCounts[button] = down ? previousCount + 1 : previousCount - 1;
+        if (!stateChanged) return;
+        if (aimVirtualPointer != null) aimVirtualPointer.run();
+        revision++;
         sendChanges(previous);
         notifyButtonStateChanged();
     }
@@ -255,12 +252,10 @@ final class RemoteMouseInput {
         int previous = buttons();
         backButtonDevices.clear();
         hoverMiddleDevices.clear();
+        hardwareButtons = 0;
+        gestureLeft = false;
+        java.util.Arrays.fill(virtualButtonCounts, 0);
         sendChanges(previous);
-        hardwareButtons(0);
-        gestureLeft(false);
-        virtualButton(BUTTON_LEFT, false);
-        virtualButton(BUTTON_RIGHT, false);
-        virtualButton(BUTTON_MIDDLE, false);
         revision++;
         if (didCancel != null) didCancel.run();
         for (Runnable listener : cancelListeners) listener.run();

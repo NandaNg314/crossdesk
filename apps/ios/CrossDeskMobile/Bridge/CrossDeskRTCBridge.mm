@@ -15,6 +15,7 @@
 #include <limits>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -22,6 +23,7 @@
 #include <app_version.h>
 #include "../../../../libs/controller/include/file_transfer_core.h"
 #include "../../../../libs/controller/include/mobile_file_browser.h"
+#include "../../../../libs/keymap_sync/include/keymap_sync/floating_keymap.h"
 #include "../../../../libs/keymap_sync/include/keymap_sync/keymap_vault.h"
 #include <remote_action.h>
 #include <stream_names.h>
@@ -97,6 +99,8 @@ struct RTCState {
   crossdesk::mobile_controller::MobileCursorPresentation cursor;
   crossdesk::mobile_controller::GameInput game;
   crossdesk::mobile_controller::MobileKeyboardMapping keyboard_mapping;
+  // Held() only covers mapped keys. Record the union after ownership filtering.
+  std::set<size_t> held_wire_keys;
   crossdesk::mobile_controller::GamePointer game_pointer;
   bool wayland_pointer = false;
   void GameEvent(crossdesk::mobile_controller::GameControl control, float x = 0,
@@ -610,6 +614,18 @@ std::string KeyJSON(NSUInteger key_code, bool is_down) {
   action.k = {static_cast<std::size_t>(key_code), 0, false,
               is_down ? KeyFlag::key_down : KeyFlag::key_up};
   return action.to_json();
+}
+
+void SendKeyEdge(RTCState& state, size_t vk, bool down) {
+  if (down) state.held_wire_keys.insert(vk);
+  else state.held_wire_keys.erase(vk);
+  const auto message = KeyJSON(vk, down);
+  MiniRtcSendReliableDataFrame(state.controller_peer, message.data(), message.size(), kKeyboardStream);
+}
+
+void SendRawKey(RTCState& state, int key, bool down) {
+  const auto vk = crossdesk::keymap_sync::NormalizeVk(key);
+  if (state.keyboard_mapping.ApplyRaw(vk, down)) SendKeyEdge(state, vk, down);
 }
 
 struct KeyMapping {
@@ -1465,7 +1481,8 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
                      y:(float)y
                 action:(CrossDeskPointerAction)action
           focusRequest:(uint32_t)request {
-  if (self.viewOnly) return;
+  if (self.viewOnly && action != CrossDeskPointerActionLeftUp &&
+      action != CrossDeskPointerActionRightUp && action != CrossDeskPointerActionMiddleUp) return;
   RemoteAction pointer{};
   pointer.type = ControlType::mouse;
   pointer.m = {std::clamp(x, 0.0f, 1.0f), std::clamp(y, 0.0f, 1.0f), 0, static_cast<MouseFlag>(action)};
@@ -1511,61 +1528,65 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
   const uint64_t generation = _activeControllerGeneration.load();
   dispatch_async(_rtcQueue, ^{
     if (![self isControllerGenerationActive:generation] || !self->_state->controller_peer) return;
-    auto& mapping = self->_state->keyboard_mapping;
-    for (const auto& edge : mapping.Apply(static_cast<int>(keyCode), isDown, profile.UTF8String ?: "", swap)) {
-      const auto message = KeyJSON(edge.key.key_value, edge.down);
-      MiniRtcSendReliableDataFrame(self->_state->controller_peer, message.data(),
-                                   message.size(), kKeyboardStream);
+    if (self.viewOnly && isDown) return;
+    auto& state = *self->_state;
+    // The mapper decides when a profile requires side-specific modifiers.
+    for (const auto& edge : state.keyboard_mapping.Apply(
+             static_cast<int>(keyCode), isDown, profile.UTF8String, swap)) {
+      SendKeyEdge(state, edge.key.key_value, edge.down);
     }
   });
 }
 
 - (void)sendVirtualKeyCode:(NSUInteger)keyCode isDown:(BOOL)isDown {
   if (!keyCode || keyCode > 255) return;
-  const auto message = KeyJSON(keyCode, isDown);
   const uint64_t generation = _activeControllerGeneration.load();
   dispatch_async(_rtcQueue, ^{
     if (![self isControllerGenerationActive:generation] || !self->_state->controller_peer) return;
-    MiniRtcSendReliableDataFrame(self->_state->controller_peer, message.data(),
-                                 message.size(), kKeyboardStream);
+    if (self.viewOnly && isDown) return; // viewOnly 拦截按下但放行松开防卡键
+    SendRawKey(*self->_state, static_cast<int>(keyCode), isDown);
   });
 }
 
-- (BOOL)sendKeymapVaultMessage:(NSString *)json {
-  if (!json || json.length == 0 || json.length > 60000) return NO;
+- (void)sendKeymapVaultMessage:(NSString *)json completion:(void (^ _Nullable)(BOOL))completion {
+  void (^notify)(BOOL) = ^(BOOL sent) {
+    if (!completion) return;
+    dispatch_async(dispatch_get_main_queue(), ^{
+      completion(sent);
+    });
+  };
   NSData *payload = [json dataUsingEncoding:NSUTF8StringEncoding];
-  if (!payload.length || payload.length > 60000) return NO;
+  if (!payload.length || payload.length > crossdesk::keymap_sync::kMaxFrameBytes) {
+    notify(NO);
+    return;
+  }
   const std::string bytes(static_cast<const char *>(payload.bytes), payload.length);
   const uint64_t generation = _activeControllerGeneration.load();
   dispatch_async(_rtcQueue, ^{
-    if (![self isControllerGenerationActive:generation] || !self->_state->controller_peer) return;
-    MiniRtcSendReliableDataFrame(self->_state->controller_peer, bytes.data(),
-                                 bytes.size(), kControlStream);
+    if (![self isControllerGenerationActive:generation] || !self->_state->controller_peer) {
+      notify(NO);
+      return;
+    }
+    const bool ok = MiniRtcSendReliableDataFrame(self->_state->controller_peer, bytes.data(),
+                                                 bytes.size(), kControlStream) == 0;
+    notify(ok);
   });
-  return YES;
 }
 
 - (void)sendKeyChord:(NSUInteger)keyCode modifiers:(NSArray<NSNumber *> *)modifiers {
   if (!keyCode || keyCode > 255 || modifiers.count > 4) return;
-  std::vector<NSUInteger> keys;
-  for (NSUInteger code : {17u, 16u, 18u, 91u}) {
+  std::vector<int> keys;
+  for (int code : crossdesk::KeyChord::kModifiers) {
     if ([modifiers containsObject:@(code)]) keys.push_back(code);
   }
-  std::vector<std::string> messages;
-  for (NSUInteger code : keys) messages.push_back(KeyJSON(code, true));
-  messages.push_back(KeyJSON(keyCode, true));
-  messages.push_back(KeyJSON(keyCode, false));
-  for (auto it = keys.rbegin(); it != keys.rend(); ++it)
-    messages.push_back(KeyJSON(*it, false));
+  keys.push_back(static_cast<int>(keyCode));
   const uint64_t generation = _activeControllerGeneration.load();
   // A whole chord shares one RTC task and can never spill into a new session.
   dispatch_async(_rtcQueue, ^{
-    if (![self isControllerGenerationActive:generation] ||
+    if (![self isControllerGenerationActive:generation] || self.viewOnly ||
         !self->_state->controller_peer) return;
-    for (const auto& message : messages) {
-      MiniRtcSendReliableDataFrame(self->_state->controller_peer,
-                                  message.data(), message.size(), kKeyboardStream);
-    }
+    for (int key : keys) SendRawKey(*self->_state, key, true);
+    for (auto it = keys.rbegin(); it != keys.rend(); ++it) SendRawKey(*self->_state, *it, false);
   });
 }
 
@@ -1575,28 +1596,16 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
   const std::string bytes(static_cast<const char *>(utf8.bytes), utf8.length);
   const uint64_t generation = _activeControllerGeneration.load();
   dispatch_async(_rtcQueue, ^{
-    if (![self isControllerGenerationActive:generation] ||
+    if (![self isControllerGenerationActive:generation] || self.viewOnly ||
         !self->_state->controller_peer) return;
+    auto& state = *self->_state;
     for (unsigned char character : bytes) {
       KeyMapping mapping = MapASCII(character);
       if (!mapping.valid) continue;
-      if (mapping.shift) {
-        const std::string shift_down = KeyJSON(0x10, true);
-        MiniRtcSendReliableDataFrame(self->_state->controller_peer,
-                              shift_down.data(), shift_down.size(),
-                              kKeyboardStream);
-      }
-      const std::string key_down = KeyJSON(mapping.key_code, true);
-      const std::string key_up = KeyJSON(mapping.key_code, false);
-      MiniRtcSendReliableDataFrame(self->_state->controller_peer, key_down.data(),
-                            key_down.size(), kKeyboardStream);
-      MiniRtcSendReliableDataFrame(self->_state->controller_peer, key_up.data(),
-                            key_up.size(), kKeyboardStream);
-      if (mapping.shift) {
-        const std::string shift_up = KeyJSON(0x10, false);
-        MiniRtcSendReliableDataFrame(self->_state->controller_peer, shift_up.data(),
-                              shift_up.size(), kKeyboardStream);
-      }
+      if (mapping.shift) SendRawKey(state, 0x10, true);
+      SendRawKey(state, static_cast<int>(mapping.key_code), true);
+      SendRawKey(state, static_cast<int>(mapping.key_code), false);
+      if (mapping.shift) SendRawKey(state, 0x10, false);
     }
   });
 }
@@ -1986,11 +1995,12 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
 - (void)destroyControllerPeer {
   _state->microphone.Stop();
   if (_state->controller_peer) {
-    for (const auto& key : _state->keyboard_mapping.Held()) {
-      const auto message = KeyJSON(key.key_value, false);
+    for (size_t vk : _state->held_wire_keys) {
+      const auto message = KeyJSON(vk, false);
       MiniRtcSendReliableDataFrame(_state->controller_peer, message.data(), message.size(), kKeyboardStream);
     }
   }
+  _state->held_wire_keys.clear();
   _state->keyboard_mapping.Reset();
   _state->GameEvent(crossdesk::mobile_controller::GameControl::reset);
   _state->game_pointer = {};

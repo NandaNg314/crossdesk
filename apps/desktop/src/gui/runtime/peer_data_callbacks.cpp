@@ -9,6 +9,10 @@
 #include "keymap_sync/keymap_vault.h"
 #include "path_manager.h"
 
+#if _WIN32
+#include <windows.h>
+#endif
+
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -50,49 +54,100 @@
 namespace crossdesk {
 
 namespace {
-// 方案 B 按键方案中转存档：持久化在被控端 config 目录 keymap_vault.json。
-// 控制端发 {"type":"keymap_vault","op":"put|get"} 到 kControlStream，本端校验合并后回 reply 并广播给其余在线控制端。
+// 按键方案中转存档：持久化在被控端 config 目录 keymap_vault.json。
+// 约束：先落盘成功再更新内存与回包；只向请求发起端回 reply，不向其他控制端推送覆盖本地未保存编辑；
+// 磁盘与回包失败均返回明确错误，且网络发送在释放 g_keymap_vault_mutex 后进行。
 std::mutex g_keymap_vault_mutex;
-std::shared_ptr<crossdesk::keymap_sync::KeymapVaultStore> g_keymap_vault_store;
+std::unique_ptr<crossdesk::keymap_sync::KeymapVaultStore> g_keymap_vault_store;
 std::filesystem::path g_keymap_vault_path;
 
-bool LoadKeymapVaultFromDiskLocked(const std::filesystem::path& path,
-                                   crossdesk::keymap_sync::KeymapVaultStore& store) {
+std::string BuildVaultErrorReply(const char* data, size_t size, const char* error_code) {
+  uint32_t request_id = 0;
   try {
-    std::error_code ec;
-    if (!std::filesystem::exists(path, ec) || ec) return false;
-    const auto size = std::filesystem::file_size(path, ec);
-    if (ec || size == 0 || size > 512 * 1024) return false;
-    std::ifstream in(path, std::ios::binary);
-    if (!in) return false;
-    std::string content((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    return store.RestoreFromFileContent(content);
+    auto req = nlohmann::json::parse(data, data + size, nullptr, false);
+    if (req.is_object()) {
+      auto it = req.find("request_id");
+      if (it != req.end()) {
+        if (it->is_number_unsigned()) {
+          const auto value = it->get<uint64_t>();
+          if (value <= UINT32_MAX) request_id = static_cast<uint32_t>(value);
+        } else if (it->is_number_integer()) {
+          const auto value = it->get<int64_t>();
+          if (value >= 0 && static_cast<uint64_t>(value) <= UINT32_MAX)
+            request_id = static_cast<uint32_t>(value);
+        }
+      }
+    }
+    nlohmann::json reply = {{"type", "keymap_vault"}, {"version", 1}, {"op", "reply"},
+                            {"request_id", request_id}, {"ok", false}, {"error", error_code}};
+    return reply.dump();
   } catch (...) {
-    return false;
+    return {};
   }
 }
 
-bool SaveKeymapVaultToDiskLocked(const std::filesystem::path& path,
-                                 const crossdesk::keymap_sync::KeymapVaultStore& store) {
+// 返回：0 = 成功（missing=true 表示文件不存在，store 保持空）；1 = 读取/解析失败。
+int LoadKeymapVaultFromDisk(const std::filesystem::path& path,
+                            crossdesk::keymap_sync::KeymapVaultStore& store) {
   try {
-    std::filesystem::create_directories(path.parent_path());
+    std::error_code ec;
+    const bool exists = std::filesystem::exists(path, ec);
+    if (ec) return 1;
+    if (!exists) return 0;
+    const auto size = std::filesystem::file_size(path, ec);
+    if (ec || size == 0 || size > 512 * 1024) return 1;
+    std::ifstream in(path, std::ios::binary);
+    if (!in) return 1;
+    std::string content((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    if (in.bad()) return 1;
+    return store.RestoreFromFileContent(content) ? 0 : 1;
+  } catch (...) {
+    return 1;
+  }
+}
+
+bool SaveKeymapVaultToDisk(const std::filesystem::path& path,
+                           const crossdesk::keymap_sync::KeymapVaultStore& store) {
+  try {
+    const auto parent = path.parent_path();
+    std::error_code parent_ec;
+    if (!parent.empty()) {
+      std::filesystem::create_directories(parent, parent_ec);
+      if (parent_ec) return false;
+    }
     const std::string content = store.ExportFileContent();
-    if (content.size() > 512 * 1024) return false;
-    const auto tmp = path.string() + ".tmp";
+    if (content.empty() || content.size() > 512 * 1024) return false;
+    auto tmp = path;
+    tmp += ".tmp";
     {
       std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
       if (!out) return false;
       out.write(content.data(), static_cast<std::streamsize>(content.size()));
-      if (!out.good()) return false;
+      out.flush();
+      if (!out.good()) {
+        out.close();
+        std::filesystem::remove(tmp);
+        return false;
+      }
+      out.close();
+      if (out.fail()) {
+        std::filesystem::remove(tmp);
+        return false;
+      }
     }
-    std::error_code ec;
-    std::filesystem::rename(tmp, path, ec);
-    if (ec) {
-      std::filesystem::remove(path, ec);
-      ec.clear();
-      std::filesystem::rename(tmp, path, ec);
+#if _WIN32
+    // MoveFileExW 原子替换，绝不在替换失败前删除已有良好存档。
+    if (!MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+      DeleteFileW(tmp.c_str());
+      return false;
     }
-    return !ec;
+    return true;
+#else
+    std::error_code rename_ec;
+    std::filesystem::rename(tmp, path, rename_ec);
+    if (rename_ec) { std::filesystem::remove(tmp); return false; }
+    return true;
+#endif
   } catch (...) {
     return false;
   }
@@ -127,45 +182,62 @@ bool PeerEventHandler::HandleKeymapVaultVaultOnHost(const std::string& remote_id
   if (!data || size == 0) return false;
   if (!KeymapVaultClient::MayHandle(std::string_view(data, size))) return false;
 
-  std::lock_guard<std::mutex> lock(g_keymap_vault_mutex);
-  if (runtime->path_manager_) {
-    const auto desired = runtime->path_manager_->GetConfigPath() / "keymap_vault.json";
-    if (desired != g_keymap_vault_path) {
-      g_keymap_vault_path = desired;
-      if (!g_keymap_vault_store)
-        g_keymap_vault_store = std::make_shared<KeymapVaultStore>();
-      LoadKeymapVaultFromDiskLocked(g_keymap_vault_path, *g_keymap_vault_store);
-    }
-  }
-  if (!g_keymap_vault_store) g_keymap_vault_store = std::make_shared<KeymapVaultStore>();
-
-  bool handled = false;
-  bool changed = false;
   const auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
       std::chrono::system_clock::now().time_since_epoch()).count();
   std::string reply;
-  try {
-    reply = g_keymap_vault_store->HandleHostMessage(std::string_view(data, size), now_ms, &handled, &changed);
-  } catch (...) {
-    return true;
-  }
-  if (!handled) return false;
+  bool handled = false;
 
-  if (changed && !g_keymap_vault_path.empty()) {
-    SaveKeymapVaultToDiskLocked(g_keymap_vault_path, *g_keymap_vault_store);
-  }
-  if (!reply.empty()) {
-    runtime->SendControllerData(remote_id, reply.data(), reply.size(),
-                                runtime->control_data_label_.c_str());
-    if (changed) {
-      auto peers = runtime->ConnectedControllers(nullptr);
-      for (const auto& other : peers) {
-        if (other == remote_id) continue;
-        runtime->SendControllerData(other, reply.data(), reply.size(),
-                                    runtime->control_data_label_.c_str());
+  {
+    std::lock_guard<std::mutex> lock(g_keymap_vault_mutex);
+    if (!runtime->path_manager_) {
+      reply = BuildVaultErrorReply(data, size, "storage_unavailable");
+      handled = true;
+    } else {
+      const auto desired = runtime->path_manager_->GetConfigPath() / "keymap_vault.json";
+      // 确保当前内存 store 对应 desired 路径；换路径时加载新目录的存档而非沿用旧路径数据。
+      std::unique_ptr<KeymapVaultStore> base;
+      if (g_keymap_vault_store && g_keymap_vault_path == desired) {
+        base = std::make_unique<KeymapVaultStore>(*g_keymap_vault_store);
+      } else {
+        base = std::make_unique<KeymapVaultStore>();
+        if (LoadKeymapVaultFromDisk(desired, *base) != 0) {
+          reply = BuildVaultErrorReply(data, size, "storage_unavailable");
+          handled = true;
+        }
+      }
+
+      if (reply.empty()) {
+        // 在候选副本上执行合并，只有落盘成功后才提交到全局缓存（避免内存与磁盘不一致）。
+        KeymapVaultStore candidate = *base;
+        bool changed = false;
+        std::string candidate_reply = candidate.HandleHostMessage(
+            std::string_view(data, size), now_ms, &handled, &changed);
+        if (handled && !candidate_reply.empty()) {
+          // 区分“写失败/读失败错误包”与成功包：若 changed 为真才需要写盘
+          if (changed) {
+            if (SaveKeymapVaultToDisk(desired, candidate)) {
+              g_keymap_vault_store = std::make_unique<KeymapVaultStore>(std::move(candidate));
+              g_keymap_vault_path = desired;
+              reply = std::move(candidate_reply);
+            } else {
+              reply = BuildVaultErrorReply(data, size, "storage_unavailable");
+            }
+          } else {
+            reply = std::move(candidate_reply);
+            g_keymap_vault_store = std::make_unique<KeymapVaultStore>(std::move(candidate));
+            g_keymap_vault_path = desired;
+          }
+        }
       }
     }
+  }  // 释放 g_keymap_vault_mutex 后再做网络发送，避免阻塞其他 vault 请求与 GUI IPC 循环
+
+  if (handled && !reply.empty()) {
+    runtime->SendControllerData(remote_id, reply.data(), reply.size(),
+                                runtime->control_data_label_.c_str());
   }
+  // MayHandle 已确认这是 keymap_vault 帧。即使 store 不处理 reply 或未知 op，
+  // 也必须消费它，避免落入 RemoteAction::from_json 并产生回复回环。
   return true;
 }
 

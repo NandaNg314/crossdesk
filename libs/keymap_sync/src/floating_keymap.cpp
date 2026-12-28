@@ -162,6 +162,13 @@ std::string NextDeterministicId(const char* prefix, std::size_t* counter,
   return candidate;
 }
 
+std::string UniqueId(const std::string& id, std::unordered_set<std::string>& used) {
+  std::string candidate = id;
+  for (std::size_t suffix = 2; !used.insert(candidate).second; ++suffix)
+    candidate = id + "-" + std::to_string(suffix);
+  return candidate;
+}
+
 Widget ParseWidget(const json& object, double fallback_opacity, std::size_t* widget_counter,
                    std::unordered_set<std::string>* widget_ids,
                    std::unordered_set<std::string>* profile_widget_ids) {
@@ -169,16 +176,9 @@ Widget ParseWidget(const json& object, double fallback_opacity, std::size_t* wid
   widget.id = ReadString(object, "id");
   if (widget.id.empty()) {
     widget.id = NextDeterministicId("w-", widget_counter, *widget_ids);
-  } else if (profile_widget_ids->find(widget.id) != profile_widget_ids->end()) {
-    const std::string original_id = widget.id;
-    std::size_t suffix = 2;
-    do {
-      widget.id = original_id + "-" + std::to_string(suffix);
-      ++suffix;
-    } while (profile_widget_ids->find(widget.id) != profile_widget_ids->end());
   }
+  widget.id = UniqueId(widget.id, *profile_widget_ids);
   widget_ids->insert(widget.id);
-  profile_widget_ids->insert(widget.id);
 
   const std::string type = ReadString(object, "type");
   widget.type = IsWidgetType(type) ? type : "SINGLE_KEY";
@@ -224,7 +224,7 @@ Profile ParseProfile(const json& object, double fallback_opacity, std::size_t* p
   if (profile.id.empty()) {
     profile.id = NextDeterministicId("p-", profile_counter, *profile_ids);
   }
-  profile_ids->insert(profile.id);
+  profile.id = UniqueId(profile.id, *profile_ids);
   profile.name = CleanText(ReadString(object, "name"), 32);
   if (profile.name.empty()) profile.name = "默认效率方案";
 
@@ -452,13 +452,12 @@ FloatingKeymap ParseFloatingKeymap(std::string_view json_text, bool* ok) {
     std::unordered_set<std::string> profile_ids;
     std::unordered_set<std::string> widget_ids;
     const auto profiles = root.find("profiles");
-    if (profiles != root.end() && profiles->is_array()) {
-      for (const json& item : *profiles) {
-        if (result.profiles.size() >= kMaxProfiles) break;
-        if (!item.is_object()) continue;
-        result.profiles.push_back(ParseProfile(item, result.globalOpacity, &profile_counter,
-                                               &widget_counter, &profile_ids, &widget_ids));
-      }
+    if (profiles == root.end() || !profiles->is_array()) return result;
+    for (const json& item : *profiles) {
+      if (result.profiles.size() >= kMaxProfiles) break;
+      if (!item.is_object()) continue;
+      result.profiles.push_back(ParseProfile(item, result.globalOpacity, &profile_counter,
+                                             &widget_counter, &profile_ids, &widget_ids));
     }
     if (result.profiles.empty()) result.profiles.push_back(BuildDefaultFloatingProfile());
     const bool active_found = std::any_of(

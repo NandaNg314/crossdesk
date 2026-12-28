@@ -50,7 +50,7 @@ struct FloatingKeymapWidget: Codable, Identifiable, Equatable {
          sizeDp: Int = 48, opacity: Double = 0.78) {
         self.id = id.isEmpty ? UUID().uuidString : id
         self.type = FloatingWidgetType(rawValue: type)?.rawValue ?? FloatingWidgetType.SINGLE_KEY.rawValue
-        self.label = String(label.trimmingCharacters(in: .whitespacesAndNewlines).prefix(24))
+        self.label = truncateScalarPrefix(label.trimmingCharacters(in: .whitespacesAndNewlines), limit: 24)
         self.key = FloatingKeymapCatalog.normalizeVk(key)
         self.modifiers = FloatingKeymapCatalog.normalizeModifiers(modifiers)
         self.normX = min(max(normX.isFinite ? normX : 0.5, 0.04), 0.96)
@@ -93,7 +93,10 @@ struct FloatingKeymapWidget: Codable, Identifiable, Equatable {
     }
 
     func displayLabel(platform: String) -> String {
-        if !label.isEmpty { return label }
+        label.isEmpty ? automaticLabel(platform: platform) : label
+    }
+
+    func automaticLabel(platform: String) -> String {
         let p = platform.lowercased()
         switch widgetType {
         case .SINGLE_KEY: return FloatingKeymapCatalog.keyLabel(key, platform: p)
@@ -119,7 +122,7 @@ struct FloatingKeymapProfile: Codable, Identifiable, Equatable {
     init(id: String = UUID().uuidString, name: String = "默认效率方案", widgets: [FloatingKeymapWidget] = []) {
         self.id = id.isEmpty ? UUID().uuidString : id
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        self.name = String((trimmed.isEmpty ? "默认效率方案" : trimmed).prefix(32))
+        self.name = truncateScalarPrefix((trimmed.isEmpty ? "默认效率方案" : trimmed), limit: 32)
         self.widgets = Array(widgets.prefix(48))
     }
 
@@ -192,10 +195,22 @@ struct FloatingKeymapState: Codable, Equatable {
     }
 }
 
+private func truncateScalarPrefix(_ text: String, limit: Int) -> String {
+    var result = ""
+    var count = 0
+    for scalar in text.unicodeScalars {
+        if count >= limit { break }
+        result.unicodeScalars.append(scalar)
+        count += 1
+    }
+    return result
+}
+
 // MARK: - VK 与标签目录（对齐安卓 KeyCatalog）
 
 enum FloatingKeymapCatalog {
     static func normalizeVk(_ code: Int) -> Int {
+        guard (0...255).contains(code) else { return 0 }
         switch code {
         case 0x10: return 0xA0
         case 0x11: return 0xA2
@@ -307,38 +322,46 @@ enum FloatingKeymapCatalog {
 // MARK: - 本地持久化 Store（与方案 B 同步直接互通）
 
 final class FloatingKeymapStoreModel: ObservableObject {
-    static let defaultsKey = "crossdesk.floating_keymap_v1"
-    @Published private(set) var state: FloatingKeymapState
+    @Published private(set) var state = FloatingKeymapState()
+    @Published private(set) var saveFailed = false
 
     init() {
-        if let raw = UserDefaults.standard.string(forKey: Self.defaultsKey),
-           let data = raw.data(using: .utf8),
-           let decoded = try? JSONDecoder().decode(FloatingKeymapState.self, from: data) {
-            state = decoded
-        } else {
-            state = FloatingKeymapState()
+        reloadFromDefaults()
+    }
+
+    func reloadFromDefaults() {
+        let data = Data(CrossDeskKeymapVault.localFloatingKeymapJSON().utf8)
+        do {
+            let normalized = try JSONDecoder().decode(FloatingKeymapState.self, from: data)
+            if normalized != state { state = normalized }
+            if saveFailed { saveFailed = false }
+        } catch {
+            preconditionFailure("Cannot decode normalized floating keymap: \(error)")
         }
     }
 
-    var activeProfile: FloatingKeymapProfile {
-        state.profiles.first(where: { $0.id == state.activeProfileId }) ?? state.profiles[0]
+    private var activeProfileIndex: Int {
+        // The normalized layout always contains its active profile.
+        state.profiles.firstIndex { $0.id == state.activeProfileId }!
     }
+
+    var activeProfile: FloatingKeymapProfile { state.profiles[activeProfileIndex] }
 
     func save() {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        if let data = try? encoder.encode(state), let str = String(data: data, encoding: .utf8) {
-            UserDefaults.standard.set(str, forKey: Self.defaultsKey)
-            // 触发 C++ 侧规范化兜底（保持双端完全一致）
-            _ = CrossDeskKeymapVault.setLocalFloatingKeymapJSON(str)
+        if !replaceState(state) {
+            reloadFromDefaults()
+            saveFailed = true
         }
     }
 
-    func replaceState(_ next: FloatingKeymapState) {
-        state = FloatingKeymapState(enabled: next.enabled, globalOpacity: next.globalOpacity,
-                                    globalScale: next.globalScale, activeProfileId: next.activeProfileId,
-                                    profiles: next.profiles)
-        save()
+    func replaceState(_ next: FloatingKeymapState) -> Bool {
+        // Publish only the canonical IDs returned by the shared parser.
+        guard let data = try? JSONEncoder().encode(next),
+              CrossDeskKeymapVault.setLocalFloatingKeymapJSON(String(decoding: data, as: UTF8.self)) else {
+            return false
+        }
+        reloadFromDefaults()
+        return true
     }
 
     func setEnabled(_ enabled: Bool) {
@@ -359,9 +382,9 @@ final class FloatingKeymapStoreModel: ObservableObject {
     }
 
     func updateProfile(name: String? = nil, widgets: [FloatingKeymapWidget]) {
-        let idx = state.profiles.firstIndex(where: { $0.id == activeProfile.id }) ?? 0
+        let idx = activeProfileIndex
         if let name {
-            let clean = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(32))
+            let clean = truncateScalarPrefix(name.trimmingCharacters(in: .whitespacesAndNewlines), limit: 32)
             if !clean.isEmpty { state.profiles[idx].name = clean }
         }
         state.profiles[idx].widgets = Array(widgets.prefix(48)).map { widget in
@@ -371,7 +394,7 @@ final class FloatingKeymapStoreModel: ObservableObject {
             w.sizeDp = min(max(w.sizeDp, 36), 88)
             w.opacity = min(max(w.opacity, 0.20), 1.0)
             w.modifiers = FloatingKeymapCatalog.normalizeModifiers(w.modifiers)
-            w.label = String(w.label.trimmingCharacters(in: .whitespacesAndNewlines).prefix(24))
+            w.label = truncateScalarPrefix(w.label.trimmingCharacters(in: .whitespacesAndNewlines), limit: 24)
             return w
         }
         save()
@@ -390,23 +413,21 @@ final class FloatingKeymapStoreModel: ObservableObject {
         guard state.profiles.count < 16 else { return }
         let src = activeProfile
         let widgets = src.widgets.map { var w = $0; w.id = UUID().uuidString; return w }
-        let p = FloatingKeymapProfile(name: String((src.name + " 副本").prefix(32)), widgets: widgets)
+        let p = FloatingKeymapProfile(name: truncateScalarPrefix(src.name + " 副本", limit: 32), widgets: widgets)
         state.profiles.append(p)
         state.activeProfileId = p.id
         save()
     }
 
     func deleteActiveProfile() {
-        guard state.profiles.count > 1 else {
-            state.profiles = [FloatingKeymapState.buildDefaultProfile()]
-            state.activeProfileId = state.profiles[0].id
-            save()
-            return
+        var next = state
+        if next.profiles.count == 1 {
+            next.profiles = [FloatingKeymapState.buildDefaultProfile()]
+        } else {
+            next.profiles.remove(at: activeProfileIndex)
         }
-        state.profiles.removeAll { $0.id == activeProfile.id }
-        if !state.profiles.contains(where: { $0.id == state.activeProfileId }) {
-            state.activeProfileId = state.profiles[0].id
-        }
+        next.activeProfileId = next.profiles[0].id
+        state = next
         save()
     }
 

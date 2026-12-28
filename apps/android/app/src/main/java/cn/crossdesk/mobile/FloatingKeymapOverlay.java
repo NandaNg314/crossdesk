@@ -445,7 +445,7 @@ final class FloatingKeymapOverlay extends FrameLayout {
             view.setOnTouchListener(new OnTouchListener() {
                 int pointer = -1;
                 int startedGen;
-                float downY, lastY;
+                float downX, downY, lastY;
                 boolean scrolled;
 
                 @Override public boolean onTouch(View v, MotionEvent event) {
@@ -453,6 +453,7 @@ final class FloatingKeymapOverlay extends FrameLayout {
                     if (action == MotionEvent.ACTION_DOWN) {
                         pointer = event.getPointerId(0);
                         startedGen = generation;
+                        downX = event.getRawX();
                         downY = lastY = event.getRawY();
                         wheelAccumulator.reset();
                         scrolled = false;
@@ -466,7 +467,9 @@ final class FloatingKeymapOverlay extends FrameLayout {
                             float y = event.getRawY() + (event.getY(p) - event.getY());
                             float dy = y - lastY;
                             lastY = y;
+                            float x = event.getRawX() + (event.getX(p) - event.getX());
                             if (Math.abs(y - downY) > touchSlop) scrolled = true;
+                            if (Math.abs(x - downX) > touchSlop) scrolled = true;
                             wheelView.advance(dy);
                             int ticks = wheelAccumulator.consume(dy, stepPx, false);
                             if (ticks != 0) {
@@ -483,7 +486,11 @@ final class FloatingKeymapOverlay extends FrameLayout {
                     if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL
                             || (action == MotionEvent.ACTION_POINTER_UP
                             && event.getPointerId(event.getActionIndex()) == pointer)) {
-                        if (action == MotionEvent.ACTION_UP && !scrolled) {
+                        boolean insideVerticalSlop = event.getY() >= -ui.dp(8)
+                                && event.getY() <= v.getHeight() + ui.dp(8);
+                        boolean insideHorizontalSlop = Math.abs(event.getRawX() - downX) <= touchSlop;
+                        if (action == MotionEvent.ACTION_UP && !scrolled
+                                && insideVerticalSlop && insideHorizontalSlop) {
                             v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
                             boolean topHalf = event.getY() < v.getHeight() / 2f;
                             wheelView.advance(topHalf ? -ui.dp(10) : ui.dp(10));
