@@ -96,6 +96,7 @@ public:
                                 void *user_data);
 
 private:
+  bool HandleKeymapVaultVaultOnHost(const std::string& remote_id, const char* data, size_t size);
 #ifdef _WIN32
   friend class GuiRuntime;
   friend class DeviceRegistration;

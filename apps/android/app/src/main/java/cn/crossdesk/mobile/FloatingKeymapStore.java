@@ -336,6 +336,11 @@ final class FloatingKeymapStore {
         }
     }
 
+    void reload() {
+        load();
+        revision++;
+    }
+
     void save() {
         revision++;
         JSONObject root = new JSONObject();

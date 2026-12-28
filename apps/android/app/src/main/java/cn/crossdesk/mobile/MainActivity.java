@@ -1137,6 +1137,8 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             public void display() { selectDisplay(); }
             public void clipboard() { MainActivity.this.clipboard(); }
             public void pasteClipboardOneTap() { MainActivity.this.pasteClipboardOneTap(); }
+            public void uploadKeymapToComputer() { MainActivity.this.uploadKeymapToComputer(); }
+            public void fetchKeymapFromComputer() { MainActivity.this.fetchKeymapFromComputer(); }
             public void sendFile() { chooseFile(); }
             public void saveFile(java.io.File file) { saveReceivedFile(file); }
             public void secureAttention() { MainActivity.this.secureAttention(); }
@@ -1954,6 +1956,69 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     }
     @Override public void controlFeedback(String message){
         toast(message);
+    }
+
+    private void uploadKeymapToComputer() {
+        if (session == null || !ready) { toast(L10n.tr("请先连接电脑")); return; }
+        try {
+            String floatingRaw = getSharedPreferences("floating_keymap_v1", MODE_PRIVATE).getString("state", "");
+            if (floatingRaw == null || floatingRaw.isEmpty()) {
+                // 确保默认方案已写入磁盘
+                keymapStore.save();
+                floatingRaw = getSharedPreferences("floating_keymap_v1", MODE_PRIVATE).getString("state", "");
+            }
+            JSONObject data = new JSONObject();
+            if (floatingRaw != null && !floatingRaw.isEmpty()) data.put("floating_keymap", floatingRaw);
+            String kbProfile = preferences.getString("keyboardMapping/windows", "");
+            if (kbProfile != null && !kbProfile.isEmpty()) data.put("keyboard_windows", kbProfile);
+            data.put("source_platform", "android");
+            JSONObject req = new JSONObject();
+            req.put("type", "keymap_vault");
+            req.put("version", 1);
+            req.put("op", "put");
+            req.put("request_id", 1);
+            req.put("updated_at", System.currentTimeMillis());
+            req.put("data", data);
+            boolean sent = session.sendKeymapVault(req.toString());
+            toast(sent ? L10n.tr("已上传到电脑中转存档") : L10n.tr("方案过大或发送失败"));
+        } catch (Exception e) {
+            toast(L10n.tr("上传失败，请重试"));
+        }
+    }
+
+    private void fetchKeymapFromComputer() {
+        if (session == null || !ready) { toast(L10n.tr("请先连接电脑")); return; }
+        try {
+            JSONObject req = new JSONObject();
+            req.put("type", "keymap_vault");
+            req.put("version", 1);
+            req.put("op", "get");
+            req.put("request_id", 2);
+            session.sendKeymapVault(req.toString());
+            toast(L10n.tr("正在从电脑拉取按键方案…"));
+        } catch (Exception ignored) { }
+    }
+
+    @Override public void keymapVaultReceived(JSONObject event) {
+        try {
+            if (!"reply".equals(event.optString("op")) || !event.optBoolean("ok", false)) return;
+            JSONObject data = event.optJSONObject("data");
+            if (data == null) return;
+            String floating = data.optString("floating_keymap", "");
+            if (!floating.isEmpty()) {
+                new org.json.JSONObject(floating); // validate
+                getSharedPreferences("floating_keymap_v1", MODE_PRIVATE).edit().putString("state", floating).apply();
+                if (keymapStore != null) keymapStore.reload();
+            }
+            String kbProfile = data.optString("keyboard_windows", "");
+            if (!kbProfile.isEmpty()) {
+                preferences.edit().putString("keyboardMapping/windows", kbProfile).apply();
+                if ("windows".equals(hostPlatform)) loadKeyboardMapping();
+            }
+            toast(L10n.tr("已同步电脑的按键方案"));
+        } catch (Exception ignored) {
+            toast(L10n.tr("同步数据无效"));
+        }
     }
     private void pasteClipboardOneTap() {
         NativeSession target = session;

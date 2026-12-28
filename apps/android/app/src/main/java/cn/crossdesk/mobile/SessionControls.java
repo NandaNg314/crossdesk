@@ -41,6 +41,8 @@ final class SessionControls extends FrameLayout implements RemoteVideoView.Deskt
         void display();
         void clipboard();
         default void pasteClipboardOneTap() { }
+        default void uploadKeymapToComputer() { }
+        default void fetchKeymapFromComputer() { }
         void key(int code);
         default void keyHold(int code, boolean down) {
             if (down) key(code);

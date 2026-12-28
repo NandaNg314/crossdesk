@@ -40,6 +40,7 @@ final class NativeSession implements AutoCloseable {
         void statistics(RemoteNetworkStatistics.Snapshot value);
         default void filesChanged(String feedback) { }
         default void fileBrowserChanged(JSONObject event) { }
+        default void keymapVaultReceived(JSONObject event) { }
         default void controlFeedback(String message) { }
         default void disconnectLockChanged() { }
         default void microphoneChanged() { }
@@ -536,6 +537,13 @@ final class NativeSession implements AutoCloseable {
                 if (connected) nFileBrowser(handle, bytes, true, supportsFileBrowser && !viewOnly);
                 return;
             }
+            if (type == 16) {
+                try {
+                    JSONObject kv = new JSONObject(new String(bytes, StandardCharsets.UTF_8));
+                    ui(() -> { if (connected) listener.keymapVaultReceived(kv); });
+                } catch (Exception ignored) { }
+                return;
+            }
             try {
                 String value = new String(bytes, StandardCharsets.UTF_8);
                 if (type == 3) {
@@ -835,6 +843,17 @@ final class NativeSession implements AutoCloseable {
                 nGameInput(handle, control, x, y, binding, supportsRelativeMouse);
         });
     }
+    boolean sendKeymapVault(String json) {
+        if (json == null || json.isEmpty()) return false;
+        byte[] payload = json.getBytes(StandardCharsets.UTF_8);
+        if (payload.length > 60000) return false;
+        final boolean[] result = {false};
+        if (connected) {
+            result[0] = nKeymapVault(handle, payload);
+        }
+        return result[0];
+    }
+
     void key(int code, boolean down) {
         if (viewOnly) return;
         int normalized = KeyCatalog.normalizeVk(code);
@@ -1164,6 +1183,7 @@ final class NativeSession implements AutoCloseable {
     private static native void nFileDirectory(long handle,String directory);
     private static native boolean nSendFile(long handle,String path,byte[] name);
     private static native void nFileBrowser(long handle, byte[] bytes, boolean incoming, boolean supported);
+    private static native boolean nKeymapVault(long handle, byte[] bytes);
     private static native boolean nPumpFiles(long handle);
     private static native boolean nRefreshWaitingVideo(long handle);
     private static native void nSurface(long handle, Surface surface);

@@ -557,6 +557,15 @@ void Data(const char* data, size_t size, const char* sender, size_t sender_size,
       return;
     }
     if (name == kControlStream) {
+      // 方案 B：按键方案中转存档同步信封（type == "keymap_vault"），直接抛给 Java 层处理。
+      if (size > 0 && size <= 60000 &&
+          std::string_view(data, size).find("keymap_vault") != std::string_view::npos) {
+        auto parsed = json::parse(data, data + size, nullptr, false);
+        if (parsed.is_object() && parsed.value("type", json{}) == "keymap_vault") {
+          s->Event(16, data, size);
+          return;
+        }
+      }
       // Serialize browser replies with UI requests and timers on NativeSession.RTC.
       if (mobile_controller::MobileFileBrowser::MayHandle(std::string_view(data, size))) {
         s->Event(14, data, size);
@@ -1350,6 +1359,22 @@ extern "C" JNIEXPORT void JNICALL JNI_METHOD(nFileBrowser)(
     if (incoming) s->browser.Handle(data);
     else s->browser.Command(data);
   } catch (...) {}
+}
+extern "C" JNIEXPORT jboolean JNICALL JNI_METHOD(nKeymapVault)(
+    JNIEnv* env, jclass, jlong handle, jbyteArray bytes) {
+  try {
+    auto s = LookupSession(handle);
+    if (!s || s->stopping || !bytes || !s->controller) return JNI_FALSE;
+    const auto size = env->GetArrayLength(bytes);
+    if (env->ExceptionCheck() || size <= 0 || size > 60000) return JNI_FALSE;
+    std::string data(static_cast<size_t>(size), '\0');
+    env->GetByteArrayRegion(bytes, 0, size, reinterpret_cast<jbyte*>(data.data()));
+    if (env->ExceptionCheck()) { env->ExceptionClear(); return JNI_FALSE; }
+    if (data.empty()) return JNI_FALSE;
+    return MiniRtcSendReliableDataFrame(s->controller, data.data(), data.size(), kControlStream) == 0 ? JNI_TRUE : JNI_FALSE;
+  } catch (...) {
+    return JNI_FALSE;
+  }
 }
 extern "C" JNIEXPORT jboolean JNICALL JNI_METHOD(nPumpFiles)(JNIEnv*, jclass, jlong handle) {
   try {

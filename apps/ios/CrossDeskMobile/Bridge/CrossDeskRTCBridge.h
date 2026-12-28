@@ -164,6 +164,8 @@ typedef struct {
 - (void)rtcBridge:(CrossDeskRTCBridge *)bridge
     didReceiveFileBrowser:(NSData *)event;
 - (void)rtcBridge:(CrossDeskRTCBridge *)bridge
+    didReceiveKeymapVault:(NSData *)data;
+- (void)rtcBridge:(CrossDeskRTCBridge *)bridge
     didUpdateFile:(uint32_t)fileID
              name:(NSString *)name
          progress:(double)progress
@@ -266,7 +268,11 @@ typedef struct {
              amount:(NSInteger)amount precise:(BOOL)precise;
 - (void)sendWindowsKeyCode:(NSUInteger)keyCode isDown:(BOOL)isDown
                    profile:(NSString *)profile swap:(BOOL)swap;
+/// 悬浮自定义按键直发原始 VK（不经过物理键盘 profile 映射，与安卓 session.key 行为一致）。
+- (void)sendVirtualKeyCode:(NSUInteger)keyCode isDown:(BOOL)isDown;
 - (void)sendKeyChord:(NSUInteger)keyCode modifiers:(NSArray<NSNumber *> *)modifiers;
+/// 发送方案 B 按键同步信封（type=keymap_vault，走可靠 control_data 流）。
+- (BOOL)sendKeymapVaultMessage:(NSString *)json;
 - (void)sendText:(NSString *)text;
 - (void)sendCommittedText:(NSString *)text;
 - (void)switchToDisplay:(NSInteger)displayIndex;

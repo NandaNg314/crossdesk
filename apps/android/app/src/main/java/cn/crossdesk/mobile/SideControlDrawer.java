@@ -337,6 +337,14 @@ final class SideControlDrawer extends LinearLayout {
             host.openKeymapEditor();
         });
         cardDivider(keymapCard);
+        drawerRow(keymapCard, "keymap", L10n.tr("上传到电脑中转"), L10n.tr("同步到其他设备"), () -> {
+            actions.uploadKeymapToComputer();
+        });
+        cardDivider(keymapCard);
+        drawerRow(keymapCard, "edit", L10n.tr("从电脑拉取方案"), L10n.tr("手机/iPad 互传"), () -> {
+            actions.fetchKeymapFromComputer();
+        });
+        cardDivider(keymapCard);
         drawerRow(keymapCard, "settings", L10n.tr("其他设置"), "", () -> openSubPage("other"));
         body.addView(keymapCard);
 

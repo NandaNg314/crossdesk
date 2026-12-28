@@ -22,6 +22,7 @@
 #include <app_version.h>
 #include "../../../../libs/controller/include/file_transfer_core.h"
 #include "../../../../libs/controller/include/mobile_file_browser.h"
+#include "../../../../libs/keymap_sync/include/keymap_sync/keymap_vault.h"
 #include <remote_action.h>
 #include <stream_names.h>
 #include "../../../../libs/controller/include/system_audio_stream.h"
@@ -1519,6 +1520,31 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
   });
 }
 
+- (void)sendVirtualKeyCode:(NSUInteger)keyCode isDown:(BOOL)isDown {
+  if (!keyCode || keyCode > 255) return;
+  const auto message = KeyJSON(keyCode, isDown);
+  const uint64_t generation = _activeControllerGeneration.load();
+  dispatch_async(_rtcQueue, ^{
+    if (![self isControllerGenerationActive:generation] || !self->_state->controller_peer) return;
+    MiniRtcSendReliableDataFrame(self->_state->controller_peer, message.data(),
+                                 message.size(), kKeyboardStream);
+  });
+}
+
+- (BOOL)sendKeymapVaultMessage:(NSString *)json {
+  if (!json || json.length == 0 || json.length > 60000) return NO;
+  NSData *payload = [json dataUsingEncoding:NSUTF8StringEncoding];
+  if (!payload.length || payload.length > 60000) return NO;
+  const std::string bytes(static_cast<const char *>(payload.bytes), payload.length);
+  const uint64_t generation = _activeControllerGeneration.load();
+  dispatch_async(_rtcQueue, ^{
+    if (![self isControllerGenerationActive:generation] || !self->_state->controller_peer) return;
+    MiniRtcSendReliableDataFrame(self->_state->controller_peer, bytes.data(),
+                                 bytes.size(), kControlStream);
+  });
+  return YES;
+}
+
 - (void)sendKeyChord:(NSUInteger)keyCode modifiers:(NSArray<NSNumber *> *)modifiers {
   if (!keyCode || keyCode > 255 || modifiers.count > 4) return;
   std::vector<NSUInteger> keys;
@@ -2596,6 +2622,17 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
   if (!data || size == 0 || !sourceID) return;
   const std::string source(sourceID, sourceIDSize);
   if (source == kControlStream) {
+    if (crossdesk::keymap_sync::KeymapVaultClient::MayHandle(std::string_view(data, size))) {
+      NSData *packet = [NSData dataWithBytes:data length:size];
+      DispatchMain(^{
+        if (![self isControllerGenerationActive:generation]) return;
+        id<CrossDeskRTCBridgeDelegate> delegate = self.delegate;
+        if ([delegate respondsToSelector:@selector(rtcBridge:didReceiveKeymapVault:)]) {
+          [delegate rtcBridge:self didReceiveKeymapVault:packet];
+        }
+      });
+      return;
+    }
     if (crossdesk::mobile_controller::MobileFileBrowser::MayHandle(std::string_view(data, size))) {
       const std::string packet(data, size);
       dispatch_async(_rtcQueue, ^{

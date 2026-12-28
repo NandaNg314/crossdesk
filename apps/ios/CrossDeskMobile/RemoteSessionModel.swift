@@ -845,6 +845,10 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     @Published private(set) var remoteUpdateMessage: String?
     @Published private(set) var remotePlatform: RemoteHostPlatform = .unknown
     @Published private(set) var keyboardProfile = ""
+    let floatingKeymap = FloatingKeymapStoreModel()
+    @Published var floatingToastMessage: String?
+    private var floatingToastTask: Task<Void, Never>?
+    private var pendingKeymapFetchAnnounce = false
     private(set) var mappedTypingKeys = Set<Int>()
     private(set) var mappedShortcuts = Set<Int>()
 
@@ -862,6 +866,92 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         mappedTypingKeys = Set(mapping?.typing ?? [])
         mappedShortcuts = Set(mapping?.shortcuts ?? [])
         keyboardProfile = profile
+    }
+
+    func showFloatingToast(_ message: String) {
+        floatingToastTask?.cancel()
+        floatingToastMessage = message
+        floatingToastTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 2_400_000_000)
+            if !Task.isCancelled { self?.floatingToastMessage = nil }
+        }
+    }
+
+    /// 方案 B：把本机按键方案上传到当前连接的电脑被控端存档中转。
+    func uploadKeymapToRemoteHost() {
+        guard isConnected else {
+            showFloatingToast(NSLocalizedString("请先连接到电脑再同步按键方案", comment: ""))
+            return
+        }
+        let defaults = UserDefaults.standard
+        let winProfile = remotePlatform == .windows ? keyboardProfile : (defaults.string(forKey: "crossdesk.keyboard.windows") ?? "")
+        let vault = CrossDeskKeymapVault()
+        guard let json = vault.buildPutRequestJSON(withKeyboardProfile: winProfile, isMacRemote: false) else {
+            showFloatingToast(NSLocalizedString("按键方案过大，无法同步", comment: ""))
+            return
+        }
+        let sent = bridge.sendKeymapVaultMessage(json)
+        showFloatingToast(sent ? NSLocalizedString("已上传到电脑中转存档", comment: "") : NSLocalizedString("发送失败，请重试", comment: ""))
+    }
+
+    /// 方案 B：从当前连接的电脑被控端拉取中转存档。
+    func fetchKeymapFromRemoteHost(notifyIfEmpty: Bool = true) {
+        guard isConnected else {
+            if notifyIfEmpty { showFloatingToast(NSLocalizedString("请先连接到电脑再拉取按键方案", comment: "")) }
+            return
+        }
+        pendingKeymapFetchAnnounce = notifyIfEmpty
+        let vault = CrossDeskKeymapVault()
+        guard let json = vault.buildGetRequestJSON() else { return }
+        _ = bridge.sendKeymapVaultMessage(json)
+        // 4 秒未收到回包（如被控端未升级支持中转），手动拉取时给出明确提示
+        if notifyIfEmpty {
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 4_000_000_000)
+                if let self, self.pendingKeymapFetchAnnounce, self.isConnected {
+                    self.pendingKeymapFetchAnnounce = false
+                    self.showFloatingToast(NSLocalizedString("电脑端未响应，请确认被控端已升级到 1.8.0", comment: ""))
+                }
+            }
+        }
+    }
+
+    private func applyKeymapVaultPayload(_ jsonString: String, announce: Bool) {
+        guard let result = CrossDeskKeymapVault.parseIncomingReplyJSON(jsonString) else { return }
+        pendingKeymapFetchAnnounce = false
+        let ok = result["ok"] as? Bool ?? false
+        guard ok else {
+            if announce {
+                let err = result["error"] as? String ?? ""
+                showFloatingToast(err == "too_large"
+                    ? NSLocalizedString("远端按键方案过大，拉取失败", comment: "")
+                    : NSLocalizedString("拉取按键方案失败", comment: ""))
+            }
+            return
+        }
+        let floatingJSON = result["floatingJSON"] as? String ?? ""
+        if !floatingJSON.isEmpty {
+            if CrossDeskKeymapVault.setLocalFloatingKeymapJSON(floatingJSON),
+               let data = floatingJSON.data(using: .utf8),
+               let decoded = try? JSONDecoder().decode(FloatingKeymapState.self, from: data) {
+                floatingKeymap.replaceState(decoded)
+            }
+        }
+        let kbProfile = (result["keyboardProfile"] as? String) ?? ""
+        if !kbProfile.isEmpty, kbProfile.utf8.count <= 16384 {
+            if HardwareKeyMapping.load(kbProfile, mac: remotePlatform == .macos) != nil {
+                UserDefaults.standard.set(kbProfile, forKey: keyboardMappingKey(device: false))
+                reloadKeyboardMapping()
+            }
+        }
+        if announce {
+            showFloatingToast(NSLocalizedString("已同步电脑的按键方案", comment: ""))
+        }
+    }
+
+    func rtcBridge(_ bridge: CrossDeskRTCBridge, didReceiveKeymapVault data: Data) {
+        guard let json = String(data: data, encoding: .utf8) else { return }
+        applyKeymapVaultPayload(json, announce: pendingKeymapFetchAnnounce)
     }
 
     var canSwapCtrlAndCommand: Bool { remotePlatform == .windows || remotePlatform == .linux || remotePlatform == .macos }
@@ -1425,39 +1515,9 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     }
 
     private func checkRemoteVersionIfNeeded() {
-        guard hasNetworkConsent, isConnected, remoteHostInfoReceived,
-              !remoteVersionCheckAttempted else { return }
-        remoteVersionCheckAttempted = true
-        if remoteAppVersion.isEmpty {
-            remoteUpdateMessage = Self.remoteUpdateNotice
-            return
-        }
-        let generation = remoteVersionCheckGeneration
-        let appVersion = remoteAppVersion
-        // Only public release metadata is fetched; no peer ID or version is sent.
-        let url = URL(string: "https://version.crossdesk.cn/version.json")!
-        let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData,
-                                 timeoutInterval: 15)
-        remoteVersionCheckTask = URLSession.shared.dataTask(with: request) {
-            [weak self] data, response, error in
-            let latest: String?
-            if error == nil, let data,
-               (response as? HTTPURLResponse)?.statusCode == 200 {
-                latest = CrossDeskRTCBridge.availableUpdate(appVersion: appVersion,
-                                                            releaseJSON: data)
-            } else {
-                latest = nil
-            }
-            DispatchQueue.main.async { [weak self] in
-                guard let self,
-                      self.remoteVersionCheckGeneration == generation,
-                      self.isConnected else { return }
-                self.remoteVersionCheckTask = nil
-                guard latest != nil else { return }
-                self.remoteUpdateMessage = Self.remoteUpdateNotice
-            }
-        }
-        remoteVersionCheckTask?.resume()
+        // 个人定制版不拉取官方 version.crossdesk.cn 版本公告：避免自建/定制被控端被误判为“版本过低”，
+        // 同时避免 remoteUpdateMessage 非空时锁死触控与手柄输入。
+        remoteUpdateMessage = nil
     }
 
     @Published private(set) var windowsUnlockPrompt = false

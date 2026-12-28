@@ -192,6 +192,7 @@ struct RemoteSessionView: View {
     @State private var disconnectConfirmationVisible = false
     @State private var cursorPosition: CGPoint?
     @State private var statusMenuVisible = false
+    @State private var floatingKeymapEditorVisible = false
     private static let orbDiameter: CGFloat = 54
     @State private var statusOrbIdle = false
     @State private var statusOrbHovered = false
@@ -388,6 +389,29 @@ struct RemoteSessionView: View {
                 .zIndex(20)
             }
 
+            // 悬浮自定义按键层（多指独立触控，按键外触摸自动穿透给远程画面）
+            if session.isConnected && session.hasVideoFrame {
+                FloatingKeymapOverlayRepresentable(
+                    store: session.floatingKeymap,
+                    platform: session.remotePlatform.rawValue,
+                    viewOnly: session.viewOnly,
+                    suppressed: gameActive || statusMenuVisible || floatingKeymapEditorVisible ||
+                        session.pictureInPicture.isRendering || session.privacyScreen.unlockNotice ||
+                        disconnectConfirmationVisible,
+                    mouseInput: mouseInput,
+                    onRawKey: { code, down in
+                        session.bridge.sendVirtualKeyCode(UInt(code), isDown: down)
+                    },
+                    onPaste: { pasteLocalClipboardToRemote() },
+                    onOpenMenu: { statusMenuVisible.toggle() },
+                    onToggleKeyboard: {
+                        keyboardMode = .system
+                        keyboardInputVisible.toggle()
+                    }
+                )
+                .zIndex(22)
+            }
+
             floatingStatusControls(mouseLayout: mouseLayout)
                 .zIndex(30)
 
@@ -406,7 +430,7 @@ struct RemoteSessionView: View {
         }
         .overlay(alignment: .top) {
             VStack(spacing: 8) {
-                if let toast = hudToastMessage {
+                if let toast = hudToastMessage ?? session.floatingToastMessage {
                     Text(toast)
                         .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(Color(red: 0xED / 255.0, green: 0xED / 255.0, blue: 0xEF / 255.0))
@@ -440,6 +464,15 @@ struct RemoteSessionView: View {
             if !Task.isCancelled { showViewOnlyNotice = false }
         }
         .onValueChange(of: session.viewOnly) { if !$0 { showViewOnlyNotice = false } }
+        .fullScreenCover(isPresented: $floatingKeymapEditorVisible) {
+            FloatingKeymapEditorSheet(
+                session: session,
+                store: session.floatingKeymap,
+                onUploadToHost: { session.uploadKeymapToRemoteHost() },
+                onFetchFromHost: { session.fetchKeymapFromRemoteHost() },
+                onCloseOverlay: { session.floatingKeymap.save() }
+            )
+        }
         .onPreferenceChange(PrivacyControlFrames.self) { privacyControlFrames = $0 }
         .statusBarHidden(hideSystemOverlays || hasVerticalSystemBar)
         .persistentSystemOverlays(hideSystemOverlays ? .hidden : .automatic)
@@ -766,6 +799,11 @@ struct RemoteSessionView: View {
                         FloatingSessionMenu(
                             session: session,
                             columnCount: menuColumns,
+                            floatingStore: session.floatingKeymap,
+                            openFloatingEditor: {
+                                statusMenuVisible = false
+                                floatingKeymapEditorVisible = true
+                            },
                             gameActive: gameActive,
                             toggleViewOnly: {
                                 mouseInput.releaseAll()
@@ -1831,10 +1869,16 @@ private struct FloatingSessionMenu: View {
     let editGameControls: () -> Void
     let toggleMouse: () -> Void
     let releaseMouse: () -> Void
+    let floatingStore: FloatingKeymapStoreModel
+    let openFloatingEditor: () -> Void
     private enum Page { case controls, videoSettings, networkStats, clipboard, files, browser }
     @State private var clipboardDraft = ""
     @State private var page: Page = .controls
-    @State private var showingMapping = false
+    private enum MappingSheet: Identifiable {
+        case keyboard, floating
+        var id: Int { self == .keyboard ? 1 : 2 }
+    }
+    @State private var activeMappingSheet: MappingSheet?
     @State private var endpointsExpanded = false
     @State private var displayedNetworkSnapshot: RemoteNetworkSnapshot
     @State private var displayedFrameSize: CGSize
@@ -1860,6 +1904,8 @@ private struct FloatingSessionMenu: View {
 
     init(session: RemoteSessionModel,
          columnCount: Int,
+         floatingStore: FloatingKeymapStoreModel,
+         openFloatingEditor: @escaping () -> Void,
          gameActive: Bool,
          toggleViewOnly: @escaping () -> Void,
          toggleGame: @escaping () -> Void,
@@ -1871,6 +1917,8 @@ private struct FloatingSessionMenu: View {
          close: @escaping () -> Void,
          disconnect: @escaping () -> Void) {
         self.session = session
+        self.floatingStore = floatingStore
+        self.openFloatingEditor = openFloatingEditor
         self.columnCount = columnCount
         self.gameActive = gameActive
         self.toggleViewOnly = toggleViewOnly
@@ -1897,8 +1945,22 @@ private struct FloatingSessionMenu: View {
             }
             panel(scrolls: true)
         }
-        .sheet(isPresented: $showingMapping) { KeyboardMappingSheet(session: session) }
+        .sheet(item: $activeMappingSheet) { sheet in
+            switch sheet {
+            case .keyboard:
+                KeyboardMappingSheet(session: session)
+            case .floating:
+                FloatingKeymapEditorSheet(
+                    session: session,
+                    store: floatingStore,
+                    onUploadToHost: { session.uploadKeymapToRemoteHost() },
+                    onFetchFromHost: { session.fetchKeymapFromRemoteHost() },
+                    onCloseOverlay: { floatingStore.save() }
+                )
+            }
+        }
         .preferredColorScheme(.dark)
+        .environment(\.colorScheme, .dark)
         .padding(12)
         .background {
             RoundedRectangle(cornerRadius: 18, style: .continuous)
@@ -2087,7 +2149,11 @@ private struct FloatingSessionMenu: View {
                         if session.remotePlatform != .unknown {
                             FloatingControlButton(title: NSLocalizedString("按键映射", comment: ""),
                                                   symbol: "keyboard", selected: !session.keyboardProfile.isEmpty) {
-                                showingMapping = true
+                                activeMappingSheet = .keyboard
+                            }
+                            FloatingControlButton(title: NSLocalizedString("悬浮按键", comment: ""),
+                                                  symbol: "square.grid.3x3.topleft.filled", selected: floatingStore.state.enabled) {
+                                activeMappingSheet = .floating
                             }
                         }
                         if !session.nativeTouchEnabled && !(session.preferences.virtualMouseVisible && session.preferences.fixedMousePointer) {
@@ -2605,7 +2671,11 @@ private struct FloatingNetworkStatistics: View {
     let snapshot: RemoteNetworkSnapshot
     let platform: RemoteHostPlatform
     let version: String
-    private static let localVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—"
+    private static let localVersion: String = {
+        let v = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—"
+        let b = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
+        return b.isEmpty ? v : "\(v) (\(b))"
+    }()
     let frameSize: CGSize
     @Binding var endpointsExpanded: Bool
 
@@ -3005,11 +3075,15 @@ private struct FloatingControlLabel<Icon: View>: View {
                 .multilineTextAlignment(.center)
                 .minimumScaleFactor(0.72)
         }
-        .foregroundStyle(selected ? MobileTheme.accent : MobileTheme.ink)
+        .foregroundStyle(selected ? Color.white : Color(red: 0xED / 255, green: 0xED / 255, blue: 0xEF / 255))
         .frame(maxWidth: .infinity)
         .frame(height: 52)
-        .background(selected ? MobileTheme.accent.opacity(0.16) : MobileTheme.ink.opacity(0.07),
+        .background(selected ? Color(red: 0x0A / 255, green: 0x84 / 255, blue: 1.0) : Color.white.opacity(0.08),
                     in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(selected ? Color.white.opacity(0.24) : Color.white.opacity(0.12), lineWidth: 0.8)
+        }
     }
 }
 
@@ -3262,6 +3336,16 @@ private struct KeyboardMappingSheet: View {
                             Text("远端按键")
                         }
                     }
+                }
+                Section("跨设备同步（经被控电脑中转）") {
+                    Button("上传按键方案到电脑中转") {
+                        session.uploadKeymapToRemoteHost()
+                    }
+                    .disabled(!session.isConnected || session.viewOnly)
+                    Button("从电脑拉取按键方案") {
+                        session.fetchKeymapFromRemoteHost()
+                    }
+                    .disabled(!session.isConnected)
                 }
                 Section {
                     Button("恢复默认") { load(restore: true) }

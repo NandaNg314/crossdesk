@@ -6,12 +6,16 @@
 #include <remote_action.h>
 #include <stream_names.h>
 #include <nlohmann/json.hpp>
+#include "keymap_sync/keymap_vault.h"
+#include "path_manager.h"
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <memory>
 #include <mutex>
 #include <shared_mutex>
@@ -46,6 +50,56 @@
 namespace crossdesk {
 
 namespace {
+// 方案 B 按键方案中转存档：持久化在被控端 config 目录 keymap_vault.json。
+// 控制端发 {"type":"keymap_vault","op":"put|get"} 到 kControlStream，本端校验合并后回 reply 并广播给其余在线控制端。
+std::mutex g_keymap_vault_mutex;
+std::shared_ptr<crossdesk::keymap_sync::KeymapVaultStore> g_keymap_vault_store;
+std::filesystem::path g_keymap_vault_path;
+
+bool LoadKeymapVaultFromDiskLocked(const std::filesystem::path& path,
+                                   crossdesk::keymap_sync::KeymapVaultStore& store) {
+  try {
+    std::error_code ec;
+    if (!std::filesystem::exists(path, ec) || ec) return false;
+    const auto size = std::filesystem::file_size(path, ec);
+    if (ec || size == 0 || size > 512 * 1024) return false;
+    std::ifstream in(path, std::ios::binary);
+    if (!in) return false;
+    std::string content((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    return store.RestoreFromFileContent(content);
+  } catch (...) {
+    return false;
+  }
+}
+
+bool SaveKeymapVaultToDiskLocked(const std::filesystem::path& path,
+                                 const crossdesk::keymap_sync::KeymapVaultStore& store) {
+  try {
+    std::filesystem::create_directories(path.parent_path());
+    const std::string content = store.ExportFileContent();
+    if (content.size() > 512 * 1024) return false;
+    const auto tmp = path.string() + ".tmp";
+    {
+      std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+      if (!out) return false;
+      out.write(content.data(), static_cast<std::streamsize>(content.size()));
+      if (!out.good()) return false;
+    }
+    std::error_code ec;
+    std::filesystem::rename(tmp, path, ec);
+    if (ec) {
+      std::filesystem::remove(path, ec);
+      ec.clear();
+      std::filesystem::rename(tmp, path, ec);
+    }
+    return !ec;
+  } catch (...) {
+    return false;
+  }
+}
+
+
+
 #if _WIN32
 bool BuildAbsoluteMousePosition(const std::vector<DisplayInfo>& displays,
                                 int display_index, float normalized_x,
@@ -62,8 +116,58 @@ bool BuildAbsoluteMousePosition(const std::vector<DisplayInfo>& displays,
 }
 
 #endif
+}
 
-} // namespace
+// 方案 B 按键方案中转存档的磁盘读写辅助函数位于匿名命名空间。
+
+bool PeerEventHandler::HandleKeymapVaultVaultOnHost(const std::string& remote_id,
+                                                    const char* data, size_t size) {
+  GuiRuntime* runtime = &owner_;
+  using namespace crossdesk::keymap_sync;
+  if (!data || size == 0) return false;
+  if (!KeymapVaultClient::MayHandle(std::string_view(data, size))) return false;
+
+  std::lock_guard<std::mutex> lock(g_keymap_vault_mutex);
+  if (runtime->path_manager_) {
+    const auto desired = runtime->path_manager_->GetConfigPath() / "keymap_vault.json";
+    if (desired != g_keymap_vault_path) {
+      g_keymap_vault_path = desired;
+      if (!g_keymap_vault_store)
+        g_keymap_vault_store = std::make_shared<KeymapVaultStore>();
+      LoadKeymapVaultFromDiskLocked(g_keymap_vault_path, *g_keymap_vault_store);
+    }
+  }
+  if (!g_keymap_vault_store) g_keymap_vault_store = std::make_shared<KeymapVaultStore>();
+
+  bool handled = false;
+  bool changed = false;
+  const auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+      std::chrono::system_clock::now().time_since_epoch()).count();
+  std::string reply;
+  try {
+    reply = g_keymap_vault_store->HandleHostMessage(std::string_view(data, size), now_ms, &handled, &changed);
+  } catch (...) {
+    return true;
+  }
+  if (!handled) return false;
+
+  if (changed && !g_keymap_vault_path.empty()) {
+    SaveKeymapVaultToDiskLocked(g_keymap_vault_path, *g_keymap_vault_store);
+  }
+  if (!reply.empty()) {
+    runtime->SendControllerData(remote_id, reply.data(), reply.size(),
+                                runtime->control_data_label_.c_str());
+    if (changed) {
+      auto peers = runtime->ConnectedControllers(nullptr);
+      for (const auto& other : peers) {
+        if (other == remote_id) continue;
+        runtime->SendControllerData(other, reply.data(), reply.size(),
+                                    runtime->control_data_label_.c_str());
+      }
+    }
+  }
+  return true;
+}
 
 bool PeerEventHandler::QueueEarlyData(const char* data, size_t size,
                                       const char* label, size_t label_size) {
@@ -144,6 +248,10 @@ void PeerEventHandler::OnReceiveDataBuffer(
   // MiniRTC reports the browser's reliable control channel as data-stream.
   if ((source_id == runtime->control_data_label_ || source_id == kWebControlStream) &&
       runtime->transfers_.HandleBrowser(data, size, handler, remote_id)) return;
+  // 方案 B 按键方案中转存档：由前台用户会话统一存取 keymap_vault.json（服务模式经 ForwardUserSessionData 转到此处）。
+  if (source_id == runtime->control_data_label_ && !runtime->unattended_host_ &&
+      runtime->IsAuthorizedController(remote_id) &&
+      handler->HandleKeymapVaultVaultOnHost(remote_id, data, size)) return;
   if (source_id == web_clipboard::kStream) {
     runtime->clipboard_.ReceiveWeb(
         data, size, remote_id, handler);

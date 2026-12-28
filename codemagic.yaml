@@ -11,8 +11,8 @@ workflows:
         CI_XCODE_CLOUD: "TRUE"
         HOMEBREW_NO_AUTO_UPDATE: "1"
         HOMEBREW_NO_INSTALL_CLEANUP: "1"
-        IOS_VERSION_BASE: "1.7.13"
-        IOS_PATCH_TAG: "1.7.13-11"
+        IOS_VERSION_BASE: "1.8.0"
+        IOS_PATCH_TAG: "1.8.0"
         IOS_DEPLOYMENT_TARGET: "16.0"
         CROSSDESK_ALLOW_IOS_OPENH264: "1"
 
@@ -63,7 +63,7 @@ workflows:
           EXECUTABLE_PATH="$APP_PATH/CrossDeskMobile"
           INFO_PLIST="$APP_PATH/Info.plist"
           IPA_DIR="$CM_BUILD_DIR/build/ipa"
-          IPA_PATH="$IPA_DIR/CrossDesk-iOS-v${IOS_PATCH_TAG}-b15-unsigned.ipa"
+          IPA_PATH="$IPA_DIR/CrossDesk-iOS-v${IOS_VERSION_BASE}-unsigned.ipa"
 
           test -x "$EXECUTABLE_PATH"
           xcrun lipo "$EXECUTABLE_PATH" -verify_arch arm64
