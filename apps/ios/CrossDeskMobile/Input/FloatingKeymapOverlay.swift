@@ -653,8 +653,8 @@ struct FloatingKeymapEditorSheet: View {
             }
             if w.widgetType == .SINGLE_KEY || w.widgetType == .COMBO_KEY {
                 Picker("按键", selection: binding.key) {
-                    ForEach(FloatingKeymapCatalog.catalogEntries, id: \.self) { entry in
-                        Text(entry.1).tag(entry.0)
+                    ForEach(FloatingKeymapCatalog.catalogEntries) { entry in
+                        Text(entry.label).tag(entry.id)
                     }
                 }
             }
@@ -662,14 +662,14 @@ struct FloatingKeymapEditorSheet: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("组合修饰键")
                     HStack {
-                        ForEach([(0xA2, "Ctrl"), (0xA0, "Shift"), (0xA4, "Alt"), (0x5B, "Win")], id: \.self) { item in
-                            let on = w.modifiers.contains(item.0)
-                            Button(item.1) {
+                        ForEach(FloatingKeymapCatalog.modifierOptions) { item in
+                            let on = w.modifiers.contains(item.id)
+                            Button(item.label) {
                                 var next = binding.wrappedValue
                                 if on {
-                                    next.modifiers.removeAll { $0 == item.0 }
+                                    next.modifiers.removeAll { $0 == item.id }
                                 } else {
-                                    next.modifiers.append(item.0)
+                                    next.modifiers.append(item.id)
                                 }
                                 binding.wrappedValue = next
                             }

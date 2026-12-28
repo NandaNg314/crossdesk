@@ -269,20 +269,39 @@ enum FloatingKeymapCatalog {
         return parts.isEmpty ? keyLabel(key, platform: platform) : parts.joined(separator: "+")
     }
 
-    /// 可选键目录：(VK, 名称)，供编辑悬浮单键/组合键时使用。
-    static var catalogEntries: [(Int, String)] {
-        var list: [(Int, String)] = [
-            (0x1B, "Esc"), (0x09, "Tab"), (0x14, "Caps Lock"), (0x20, "Space"), (0x0D, "Enter"), (0x08, "Backspace"),
-            (0x2D, "Insert"), (0x2E, "Delete"), (0x24, "Home"), (0x23, "End"), (0x21, "PageUp"), (0x22, "PageDown"),
-            (0x2C, "Print Screen"), (0x13, "Pause"), (0x26, "↑"), (0x28, "↓"), (0x25, "←"), (0x27, "→")
+    struct KeyOption: Identifiable, Hashable {
+        let id: Int
+        let label: String
+    }
+
+    /// 可选键目录，供编辑悬浮单键/组合键时使用。
+    static var catalogEntries: [KeyOption] {
+        var list: [KeyOption] = [
+            KeyOption(id: 0x1B, label: "Esc"), KeyOption(id: 0x09, label: "Tab"), KeyOption(id: 0x14, label: "Caps Lock"),
+            KeyOption(id: 0x20, label: "Space"), KeyOption(id: 0x0D, label: "Enter"), KeyOption(id: 0x08, label: "Backspace"),
+            KeyOption(id: 0x2D, label: "Insert"), KeyOption(id: 0x2E, label: "Delete"), KeyOption(id: 0x24, label: "Home"),
+            KeyOption(id: 0x23, label: "End"), KeyOption(id: 0x21, label: "PageUp"), KeyOption(id: 0x22, label: "PageDown"),
+            KeyOption(id: 0x2C, label: "Print Screen"), KeyOption(id: 0x13, label: "Pause"),
+            KeyOption(id: 0x26, label: "↑"), KeyOption(id: 0x28, label: "↓"), KeyOption(id: 0x25, label: "←"), KeyOption(id: 0x27, label: "→")
         ]
-        for c in 65...90 { list.append((c, String(UnicodeScalar(c)!))) }
-        for c in 48...57 { list.append((c, String(UnicodeScalar(c)!))) }
-        for f in 1...24 { list.append((0x70 + f - 1, "F\(f)")) }
-        list.append(contentsOf: [(0xBA, ";"), (0xBB, "="), (0xBD, "-"), (0xBF, "/"), (0xC0, "`"), (0xDB, "["), (0xDD, "]")])
-        list.append(contentsOf: [(0xA2, "Ctrl"), (0xA0, "Shift"), (0xA4, "Alt"), (0x5B, "Win")])
+        for c in 65...90 { if let u = UnicodeScalar(c) { list.append(KeyOption(id: c, label: String(u))) } }
+        for c in 48...57 { if let u = UnicodeScalar(c) { list.append(KeyOption(id: c, label: String(u))) } }
+        for f in 1...24 { list.append(KeyOption(id: 0x70 + f - 1, label: "F\(f)")) }
+        list.append(contentsOf: [
+            KeyOption(id: 0xBA, label: ";"), KeyOption(id: 0xBB, label: "="), KeyOption(id: 0xBD, label: "-"),
+            KeyOption(id: 0xBF, label: "/"), KeyOption(id: 0xC0, label: "`"), KeyOption(id: 0xDB, label: "["), KeyOption(id: 0xDD, label: "]")
+        ])
+        list.append(contentsOf: [
+            KeyOption(id: 0xA2, label: "Ctrl"), KeyOption(id: 0xA0, label: "Shift"),
+            KeyOption(id: 0xA4, label: "Alt"), KeyOption(id: 0x5B, label: "Win")
+        ])
         return list
     }
+
+    static let modifierOptions: [KeyOption] = [
+        KeyOption(id: 0xA2, label: "Ctrl"), KeyOption(id: 0xA0, label: "Shift"),
+        KeyOption(id: 0xA4, label: "Alt"), KeyOption(id: 0x5B, label: "Win")
+    ]
 }
 
 // MARK: - 本地持久化 Store（与方案 B 同步直接互通）
