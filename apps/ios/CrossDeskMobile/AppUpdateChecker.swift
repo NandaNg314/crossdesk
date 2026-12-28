@@ -44,21 +44,65 @@ final class AppUpdateChecker: ObservableObject {
     }
 
     func setEnabled(_ value: Bool) {
-        // 个人定制版不启用 App Store 官方更新检查。
-        enabled = false
-        _ = value
+        guard enabled != value else { return }
+        enabled = value
+        if enabled { checkIfNeeded(); return }
+        generation = UUID()
+        cancelRequest?()
+        cancelRequest = nil
+        if status == .checking {
+            status = statusBeforeCheck
+        }
     }
 
     /// Reuse this run's result for six hours; failed requests can retry after 15 minutes.
     func checkIfNeeded() {
-        return
+        if let nextAutomaticCheck, now() < nextAutomaticCheck { return }
+        checkNow()
     }
 
     /// Manual checks bypass the automatic cooldown, but still require consent and foreground.
     func checkNow() {
         // 个人定制版经巨魔侧载分发，不查询 App Store 官方版本以免出现“有新版本”误报红点。
         return
-    }
+        statusBeforeCheck = status
+        status = .checking
+        let token = UUID()
+        generation = token
+        cancelRequest = fetch { [weak self] data in
+            guard let self, self.enabled, self.generation == token else { return }
+            self.cancelRequest = nil
+            // A cancelled request does not consume the automatic-check interval.
+            self.nextAutomaticCheck = self.now().addingTimeInterval(15 * 60)
+            guard let data, let result = Self.parseRelease(data, bundleIdentifier: self.bundleIdentifier,
+                                                          appStoreID: self.appStoreID) else {
+                self.status = .failed
+                return
+            }
+            switch result {
+            case .unavailable:
+                self.clearUpdate()
+                self.status = .unavailable
+            case .release(let release):
+                guard let newer = Self.isNewerVersion(release.version, than: self.currentVersion),
+                      let requiresNewerOS = Self.isNewerVersion(release.minimumOsVersion, than: self.systemVersion) else {
+                    self.status = .failed
+                    return
+                }
+                self.clearUpdate()
+                if newer && requiresNewerOS {
+                    self.requiredOSVersion = release.minimumOsVersion
+                    self.status = .requiresNewerOS
+                } else if newer {
+                    self.availableVersion = release.version
+                    self.appStoreURL = URL(string: "https://apps.apple.com/app/id\(release.trackId)")
+                    self.status = .available
+                } else {
+                    self.status = .upToDate
+                }
+            }
+            self.nextAutomaticCheck = self.now().addingTimeInterval(6 * 60 * 60)
+        }
     }
 
     private func clearUpdate() {
