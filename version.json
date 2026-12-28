@@ -1,37 +1,37 @@
 {
-  "version": "1.8.0",
+  "version": "1.8.1",
   "releaseDate": "2026-12-28",
-  "patch": "1. 新增按键方案跨设备同步（方案 B）：通过已连接的 Windows 被控端本地中转存档（keymap_vault.json），支持上传/拉取悬浮自定义按键方案与 Windows 键盘映射；iPadOS 与 Android 侧抽屉均提供「上传到电脑中转」「从电脑拉取方案」入口\n2. iOS 新增与安卓完全互通的悬浮自定义按键：支持单键、组合键、鼠标左/中/右键、滚轮条、一键粘贴、操作菜单、键盘呼出；多指独立触控（按住悬浮键同时另一根手指划屏），支持拖动调位置、编辑按键、缩放/透明度与安卓 JSON 导入导出\n3. 修复 iOS 浮球菜单特别暗：强制 colorScheme 为 dark 并将按钮统一为高对比浅色文字 + 半透明白底 / 蓝色选中态\n4. 移除个人定制版误报「被控端版本过低」强制弹窗（不再锁定触控/手柄）与 App Store 官方更新红点；版本号统一为规范三段式 1.8.0（iOS 内部 Build 16，文件名 CrossDesk-iOS-v1.8.0-unsigned.ipa 彻底避免同名缓存）",
+  "patch": "1. 按键方案跨设备同步可靠性增强：电脑被控端先原子写入本地存档再确认，写入失败或存档损坏不再误报成功也不破坏旧存档；只回执给发起请求的设备，不再覆盖其他已连接设备的本地未保存修改\n2. 同步交互与防误覆盖：上传回执只提示成功/失败（过大、磁盘异常等明确原因），拉取只接收本次请求的回包并保护拉取期间的本地修改；支持显式清空键盘映射、CRLF 自动归一化与严格格式校验，设备间时钟不准也不再拒绝上传\n3. 按键按住稳定性修复：修复悬浮按住 Ctrl/Shift 等修饰键在物理键盘或游戏键触发心跳时被提前松开的问题（统一引用计数合并进心跳快照）；修复切换仅观看模式时松键信号丢失导致卡键的问题\n4. 悬浮自定义按键体验优化：滑出按键松开不再误触动作、鼠标拖拽越过阈值后连续跟手、多个按键共享鼠标键不提前松开、新键自动错位排布且标签随键值自动更新、透明度滑块即时生效、emoji 标签不再截断乱码\n5. 版本号 1.8.1（Android versionCode 10801，iOS Build 17），IPA 文件名 CrossDesk-iOS-v1.8.1-unsigned.ipa",
   "downloads": {
     "windows-x64": {
-      "version": "1.8.0",
-      "filename": "crossdesk-win-x64-v1.8.0.exe",
-      "url": "https://github.com/NandaNg314/crossdesk/releases/download/v1.8.0/crossdesk-win-x64-v1.8.0.exe",
-      "size": 23540970,
-      "sha256": "6888c71f48e051adbff3ef911262f3495b2f751ac8862a4168b1c0a4fc076903"
+      "version": "1.8.1",
+      "filename": "crossdesk-win-x64-v1.8.1.exe",
+      "url": "https://github.com/NandaNg314/crossdesk/releases/download/v1.8.1/crossdesk-win-x64-v1.8.1.exe",
+      "size": 23539179,
+      "sha256": "33ca6f253d384f27268ee39116656521fc41450e8f3d1ee5e0659744324cc25f"
     },
     "windows-x64-portable": {
-      "version": "1.8.0",
-      "filename": "crossdesk-win-x64-portable-v1.8.0.zip",
-      "url": "https://github.com/NandaNg314/crossdesk/releases/tag/v1.8.0"
+      "version": "1.8.1",
+      "filename": "crossdesk-win-x64-portable-v1.8.1.zip",
+      "url": "https://github.com/NandaNg314/crossdesk/releases/tag/v1.8.1"
     },
     "android-arm64": {
-      "version": "1.8.0",
+      "version": "1.8.1",
       "releaseDate": "2026-12-28",
-      "patch": "1. 支持方案 B 按键方案经 Windows 被控端中转同步：侧抽屉按键映射新增「上传到电脑中转」「从电脑拉取方案」，安卓手机按键可直接同步到 iPad\n2. 版本号规范化为 1.8.0 (versionCode 10800)，兼容现有签名覆盖升级",
-      "filename": "CrossDesk-Android-v1.8.0-release-signed.apk",
-      "url": "https://github.com/NandaNg314/crossdesk/releases/download/v1.8.0/CrossDesk-Android-v1.8.0-release-signed.apk",
-      "size": 29303116,
-      "sha256": "76e42c43a944c0319b003c683facdefee287aa562a89d12b70a96e282ff2f5aa"
+      "patch": "1. 按键方案跨设备同步可靠性增强：电脑被控端先原子写入本地存档再确认，写入失败或存档损坏不再误报成功也不破坏旧存档；只回执给发起请求的设备，不再覆盖其他已连接设备的本地未保存修改\n2. 同步交互与防误覆盖：上传回执只提示成功/失败（过大、磁盘异常等明确原因），拉取只接收本次请求的回包并保护拉取期间的本地修改；支持显式清空键盘映射、CRLF 自动归一化与严格格式校验，设备间时钟不准也不再拒绝上传\n3. 按键按住稳定性修复：修复悬浮按住 Ctrl/Shift 等修饰键在物理键盘或游戏键触发心跳时被提前松开的问题（统一引用计数合并进心跳快照）；修复切换仅观看模式时松键信号丢失导致卡键的问题\n4. 悬浮自定义按键体验优化：滑出按键松开不再误触动作、鼠标拖拽越过阈值后连续跟手、多个按键共享鼠标键不提前松开、新键自动错位排布且标签随键值自动更新、透明度滑块即时生效、emoji 标签不再截断乱码\n5. 版本号 1.8.1（Android versionCode 10801，iOS Build 17），IPA 文件名 CrossDesk-iOS-v1.8.1-unsigned.ipa",
+      "filename": "CrossDesk-Android-v1.8.1-release-signed.apk",
+      "url": "https://github.com/NandaNg314/crossdesk/releases/download/v1.8.1/CrossDesk-Android-v1.8.1-release-signed.apk",
+      "size": 29307212,
+      "sha256": "3a66c9e06dbb0750a2b6783a7e31c71928f38687bf87c0cd928f67593ec81cc7"
     },
     "ios-arm64": {
-      "version": "1.8.0",
+      "version": "1.8.1",
       "releaseDate": "2026-12-28",
-      "patch": "1. 新增按键方案跨设备同步（方案 B）：通过已连接的 Windows 被控端本地中转存档（keymap_vault.json），支持上传/拉取悬浮自定义按键方案与 Windows 键盘映射；iPadOS 与 Android 侧抽屉均提供「上传到电脑中转」「从电脑拉取方案」入口\n2. iOS 新增与安卓完全互通的悬浮自定义按键：支持单键、组合键、鼠标左/中/右键、滚轮条、一键粘贴、操作菜单、键盘呼出；多指独立触控（按住悬浮键同时另一根手指划屏），支持拖动调位置、编辑按键、缩放/透明度与安卓 JSON 导入导出\n3. 修复 iOS 浮球菜单特别暗：强制 colorScheme 为 dark 并将按钮统一为高对比浅色文字 + 半透明白底 / 蓝色选中态\n4. 移除个人定制版误报「被控端版本过低」强制弹窗（不再锁定触控/手柄）与 App Store 官方更新红点；版本号统一为规范三段式 1.8.0（iOS 内部 Build 16，文件名 CrossDesk-iOS-v1.8.0-unsigned.ipa 彻底避免同名缓存）",
-      "filename": "CrossDesk-iOS-v1.8.0-unsigned.ipa",
-      "url": "https://github.com/NandaNg314/crossdesk/releases/download/v1.8.0/CrossDesk-iOS-v1.8.0-unsigned.ipa",
-      "size": 11311596,
-      "sha256": "dfeb70f41483f26e986aafe37ae9a70d7f868eae6e572c21f2a0b833b503d688"
+      "patch": "1. 按键方案跨设备同步可靠性增强：电脑被控端先原子写入本地存档再确认，写入失败或存档损坏不再误报成功也不破坏旧存档；只回执给发起请求的设备，不再覆盖其他已连接设备的本地未保存修改\n2. 同步交互与防误覆盖：上传回执只提示成功/失败（过大、磁盘异常等明确原因），拉取只接收本次请求的回包并保护拉取期间的本地修改；支持显式清空键盘映射、CRLF 自动归一化与严格格式校验，设备间时钟不准也不再拒绝上传\n3. 按键按住稳定性修复：修复悬浮按住 Ctrl/Shift 等修饰键在物理键盘或游戏键触发心跳时被提前松开的问题（统一引用计数合并进心跳快照）；修复切换仅观看模式时松键信号丢失导致卡键的问题\n4. 悬浮自定义按键体验优化：滑出按键松开不再误触动作、鼠标拖拽越过阈值后连续跟手、多个按键共享鼠标键不提前松开、新键自动错位排布且标签随键值自动更新、透明度滑块即时生效、emoji 标签不再截断乱码\n5. 版本号 1.8.1（Android versionCode 10801，iOS Build 17），IPA 文件名 CrossDesk-iOS-v1.8.1-unsigned.ipa",
+      "filename": "CrossDesk-iOS-v1.8.1-unsigned.ipa",
+      "url": "https://github.com/NandaNg314/crossdesk/releases/download/v1.8.1/CrossDesk-iOS-v1.8.1-unsigned.ipa",
+      "size": 11349569,
+      "sha256": "a451deadf58321974b8bd4393123f441d19b9d23f7c061aaf158b97eba18c4f4"
     }
   }
 }
