@@ -1348,12 +1348,21 @@ private struct DevicePairingView: View {
 struct SettingsSegments: UIViewRepresentable {
     let labels: [String]
     let selectedIndex: Int?
+    var forcedDark: Bool = false
     let select: (Int) -> Void
 
-    func makeUIView(context: Context) -> Control { Control() }
+    func makeUIView(context: Context) -> Control {
+        let control = Control()
+        control.applyStyle()
+        return control
+    }
 
     func updateUIView(_ control: Control, context: Context) {
         control.select = select
+        if control.forcedDark != forcedDark {
+            control.forcedDark = forcedDark
+            control.applyStyle()
+        }
         control.setLabels(labels)
         let index = selectedIndex ?? UISegmentedControl.noSegment
         if control.selectedSegmentIndex != index { control.selectedSegmentIndex = index }
@@ -1369,6 +1378,35 @@ struct SettingsSegments: UIViewRepresentable {
         private var labels: [String] = []
         private var minimumWidthForEqualSegments: CGFloat = 0
         var select: ((Int) -> Void)?
+        var forcedDark = false
+
+        // 深色玻璃浮层内强制固定深色外观，避免浅色系统 trait 解析为黑字/白底。
+        func applyStyle() {
+            overrideUserInterfaceStyle = forcedDark ? .dark : .unspecified
+            if forcedDark {
+                backgroundColor = UIColor(white: 1, alpha: 0.10)
+                selectedSegmentTintColor = UIColor(red: 0x0A / 255, green: 0x84 / 255, blue: 1.0, alpha: 1)
+                setTitleTextAttributes([
+                    .foregroundColor: UIColor.white,
+                    .font: UIFont.systemFont(ofSize: 13, weight: .semibold)
+                ], for: .selected)
+                setTitleTextAttributes([
+                    .foregroundColor: UIColor(red: 0xED / 255, green: 0xED / 255, blue: 0xEF / 255, alpha: 0.86),
+                    .font: UIFont.systemFont(ofSize: 13, weight: .regular)
+                ], for: .normal)
+            } else {
+                backgroundColor = MobileTheme.dynamic(0x000000, 0xFFFFFF, lightAlpha: 0.05, darkAlpha: 0.06)
+                selectedSegmentTintColor = MobileTheme.dynamic(0xFFFFFF, 0x282830)
+                setTitleTextAttributes([
+                    .foregroundColor: MobileTheme.dynamic(0x1D1D1F, 0xEDEDEF),
+                    .font: UIFont.systemFont(ofSize: 13, weight: .medium)
+                ], for: .selected)
+                setTitleTextAttributes([
+                    .foregroundColor: MobileTheme.dynamic(0x6E6E73, 0x9898A0),
+                    .font: UIFont.systemFont(ofSize: 13, weight: .regular)
+                ], for: .normal)
+            }
+        }
 
         func setLabels(_ titles: [String]) {
             guard labels != titles else { return }

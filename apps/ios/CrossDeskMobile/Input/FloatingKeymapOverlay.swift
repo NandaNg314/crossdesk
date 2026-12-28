@@ -592,7 +592,9 @@ final class FloatingKeymapHostView: UIView {
                         Label("导入 / 导出安卓悬浮按键 JSON", systemImage: "doc.text")
                     }
 
-                    Text("手机（安卓）连上新版电脑点「上传」，iPad 连同一台电脑点「从电脑拉取」，即可把安卓上的整套按键和键盘映射同步过来。")
+                    Text(session.remotePlatform == .unknown
+                         ? "当前未识别远端系统类型，上传将仅同步悬浮按键（不影响电脑端已存键盘映射）。"
+                         : "手机（安卓）连上新版电脑点「上传」，iPad 连同一台电脑点「从电脑拉取」，即可把安卓上的整套按键和键盘映射同步过来。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 } header: {
@@ -865,8 +867,18 @@ struct KeymapNotice: View {
             Text(message)
                 .font(.callout)
                 .multilineTextAlignment(.center)
-                .padding()
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                .foregroundStyle(Color(red: 0xED / 255, green: 0xED / 255, blue: 0xEF / 255))
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .background(
+                    Color(red: 0x16 / 255, green: 0x16 / 255, blue: 0x1A / 255).opacity(0.94),
+                    in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                )
+                .overlay {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.8)
+                }
+                .shadow(color: .black.opacity(0.28), radius: 8, y: 3)
                 .padding(.horizontal)
         }
     }

@@ -11,8 +11,8 @@ workflows:
         CI_XCODE_CLOUD: "TRUE"
         HOMEBREW_NO_AUTO_UPDATE: "1"
         HOMEBREW_NO_INSTALL_CLEANUP: "1"
-        IOS_VERSION_BASE: "1.8.1"
-        IOS_PATCH_TAG: "1.8.1"
+        IOS_VERSION_BASE: "1.8.2"
+        IOS_PATCH_TAG: "1.8.2"
         IOS_DEPLOYMENT_TARGET: "16.0"
         CROSSDESK_ALLOW_IOS_OPENH264: "1"
 

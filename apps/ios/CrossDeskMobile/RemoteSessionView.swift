@@ -623,30 +623,43 @@ struct RemoteSessionView: View {
 
     private var privacyUnlockOverlay: some View {
         ZStack {
-            Color.black.opacity(0.28).ignoresSafeArea().contentShape(Rectangle()).onTapGesture { }
+            Color.black.opacity(0.36).ignoresSafeArea().contentShape(Rectangle()).onTapGesture { }
             VStack(spacing: 0) {
                 VStack(spacing: 12) {
                     Text(NSLocalizedString("隐私屏已被解锁", comment: "")).font(.headline)
+                        .foregroundStyle(FloatingGlass.textPrimary)
                     Text(NSLocalizedString("被控端已通过组合键解除隐私屏。点击“锁定”将重新开启隐私屏，并禁止本机使用组合键解锁。", comment: ""))
-                        .font(.subheadline).foregroundStyle(MobileTheme.secondary)
+                        .font(.subheadline).foregroundStyle(FloatingGlass.textSecondary)
                     let feedback = session.privacyScreen.feedback(at: session.privacyClock)
-                    if !feedback.isEmpty { Text(feedback).font(.caption).foregroundStyle(MobileTheme.secondary) }
+                    if !feedback.isEmpty {
+                        Text(feedback).font(.caption).foregroundStyle(FloatingGlass.textSecondary)
+                    }
                 }.padding(24)
-                Divider()
+                FloatingGlassDivider()
                 HStack(spacing: 0) {
                     Button(NSLocalizedString("确认", comment: "")) { session.privacyScreen.unlockNotice = false }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(FloatingGlass.accent)
                         .frame(maxWidth: .infinity, minHeight: 48)
-                    Divider().frame(height: 48)
+                    Rectangle().fill(FloatingGlass.hairline).frame(width: 0.5, height: 48)
                     Button(NSLocalizedString("锁定", comment: "")) { session.lockPrivacyScreen() }
-                        .fontWeight(.semibold).frame(maxWidth: .infinity, minHeight: 48)
+                        .buttonStyle(.plain)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(FloatingGlass.accent)
+                        .frame(maxWidth: .infinity, minHeight: 48)
                         .disabled(session.viewOnly || !session.privacyScreen.canLock(at: session.privacyClock))
                 }
             }
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
-            .clipShape(RoundedRectangle(cornerRadius: 16))
-            .shadow(color: .black.opacity(0.2), radius: 18, y: 7)
+            .background(FloatingGlass.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(FloatingGlass.hairline, lineWidth: 1)
+            }
+            .shadow(color: .black.opacity(0.35), radius: 18, y: 7)
             .frame(maxWidth: 380).padding(20)
         }
+        .environment(\.colorScheme, .dark)
         .accessibilityAddTraits(.isModal)
     }
 
@@ -663,42 +676,46 @@ struct RemoteSessionView: View {
     private func disconnectRow(_ label: LocalizedStringKey, color: Color, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(label).font(.body.weight(.medium))
+                .foregroundStyle(color)
                 .frame(maxWidth: .infinity, minHeight: 48)
                 .padding(.horizontal, 16)
                 .contentShape(Rectangle())
         }
-        .tint(color)
+        .buttonStyle(.plain)
     }
 
     private var disconnectOptions: some View {
         VStack(spacing: 0) {
             VStack(spacing: 6) {
                 Text("断开远程连接？").font(.headline)
+                    .foregroundStyle(FloatingGlass.textPrimary)
                 Text(disconnectMessage).font(.subheadline)
-                    .foregroundStyle(MobileTheme.secondary)
+                    .foregroundStyle(FloatingGlass.textSecondary)
             }
             .multilineTextAlignment(.center)
             .padding(18)
-            Divider()
-            disconnectRow("断开连接", color: MobileTheme.error) {
+            FloatingGlassDivider()
+            disconnectRow("断开连接", color: FloatingGlass.error) {
                 disconnectConfirmationVisible = false
                 session.disconnect()
             }
             if session.lockOnDisconnect == false && !session.viewOnly {
-                Divider()
-                disconnectRow("锁屏并断开", color: MobileTheme.accent) { session.requestDisconnectLock() }
+                FloatingGlassDivider()
+                disconnectRow("锁屏并断开", color: FloatingGlass.accent) { session.requestDisconnectLock() }
                     .disabled(session.otherControllersConnected)
+                    .opacity(session.otherControllersConnected ? 0.42 : 1)
             }
-            Divider()
-            disconnectRow("取消", color: MobileTheme.accent) { disconnectConfirmationVisible = false }
+            FloatingGlassDivider()
+            disconnectRow("取消", color: FloatingGlass.accent) { disconnectConfirmationVisible = false }
         }
         .disabled(session.disconnectLockRequest != 0)
+        .opacity(session.disconnectLockRequest != 0 ? 0.55 : 1)
     }
 
     private var disconnectConfirmationOverlay: some View {
         GeometryReader { proxy in
             ZStack {
-                Color.black.opacity(0.28).ignoresSafeArea()
+                Color.black.opacity(0.36).ignoresSafeArea()
                     .onTapGesture {
                         if session.disconnectLockRequest == 0 { disconnectConfirmationVisible = false }
                     }
@@ -707,14 +724,20 @@ struct RemoteSessionView: View {
                     ScrollView { disconnectOptions }
                 }
                 .frame(width: min(320, proxy.size.width - 32))
-                .background(Color(uiColor: MobileTheme.document))
+                .background(FloatingGlass.surface,
+                            in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .shadow(color: .black.opacity(0.2), radius: 18, y: 7)
+                .overlay {
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .strokeBorder(FloatingGlass.hairline, lineWidth: 1)
+                }
+                .shadow(color: .black.opacity(0.35), radius: 18, y: 7)
                 .padding(.vertical, 8)
                 .accessibilityAddTraits(.isModal)
             }
             .frame(width: proxy.size.width, height: proxy.size.height)
         }
+        .environment(\.colorScheme, .dark)
     }
 
     private func floatingStatusControls(mouseLayout: VirtualMouseLayout?) -> some View {
@@ -821,6 +844,7 @@ struct RemoteSessionView: View {
                                 statusMenuVisible = false
                             },
                             releaseMouse: mouseInput.releaseAll,
+                            pasteClipboard: pasteLocalClipboardToRemote,
                             showKeyboard: {
                                 statusMenuVisible = false
                                 if !keyboardInputVisible { keyboardMode = .system }
@@ -1845,6 +1869,56 @@ private struct PrivacyWarningLayout: Layout {
     }
 }
 
+// 深色玻璃浮层固定色板：不依赖系统浅/深色 trait，避免 HakiOS / iPadOS 浅色模式下
+// 动态 UIColor 解析为黑字导致浮球菜单不可读。
+private enum FloatingGlass {
+    static let surface = Color(red: 0x16 / 255, green: 0x16 / 255, blue: 0x1A / 255).opacity(0.92)
+    static let hairline = Color.white.opacity(0.14)
+    static let textPrimary = Color(red: 0xED / 255, green: 0xED / 255, blue: 0xEF / 255)
+    static let textSecondary = Color.white.opacity(0.72)
+    static let textMuted = Color.white.opacity(0.45)
+    static let accent = Color(red: 0x0A / 255, green: 0x84 / 255, blue: 1.0)
+    static let success = Color(red: 0x30 / 255, green: 0xD1 / 255, blue: 0x58 / 255)
+    static let warning = Color(red: 0xFF / 255, green: 0x9F / 255, blue: 0x0A / 255)
+    static let error = Color(red: 0xFF / 255, green: 0x45 / 255, blue: 0x3A / 255)
+    static let destructiveFill = Color(red: 0xC8 / 255, green: 0x23 / 255, blue: 0x2C / 255)
+    static let teal = Color(red: 0x65 / 255, green: 0xDD / 255, blue: 0xCD / 255)
+    static let controlFill = Color.white.opacity(0.10)
+    static let controlBorder = Color.white.opacity(0.14)
+    static let selectedBorder = Color.white.opacity(0.24)
+    static let inputFill = Color.white.opacity(0.08)
+    static let badgeFill = Color.white.opacity(0.12)
+}
+
+private struct FloatingGlassDivider: View {
+    var body: some View {
+        Rectangle().fill(FloatingGlass.hairline).frame(height: 0.5)
+    }
+}
+
+private struct FloatingGlassButtonStyle: ButtonStyle {
+    var prominent = false
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.subheadline.weight(.medium))
+            .foregroundStyle(prominent ? Color.white : FloatingGlass.textPrimary)
+            .lineLimit(2)
+            .minimumScaleFactor(0.8)
+            .frame(maxWidth: .infinity, minHeight: 36)
+            .padding(.horizontal, 8)
+            .background(prominent ? FloatingGlass.accent : FloatingGlass.controlFill,
+                        in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(prominent ? FloatingGlass.selectedBorder : FloatingGlass.controlBorder,
+                                  lineWidth: 0.8)
+            }
+            .opacity(!isEnabled ? 0.42 : (configuration.isPressed ? 0.72 : 1))
+    }
+}
+
 private struct FloatingSessionMenu: View {
     @ObservedObject var session: RemoteSessionModel
     let gameActive: Bool
@@ -1853,6 +1927,7 @@ private struct FloatingSessionMenu: View {
     let editGameControls: () -> Void
     let toggleMouse: () -> Void
     let releaseMouse: () -> Void
+    let pasteClipboard: () -> Void
     @ObservedObject var floatingStore: FloatingKeymapStoreModel
     private enum Page { case controls, videoSettings, networkStats, clipboard, files, browser }
     @State private var clipboardDraft = ""
@@ -1894,6 +1969,7 @@ private struct FloatingSessionMenu: View {
          editGameControls: @escaping () -> Void,
          toggleMouse: @escaping () -> Void,
          releaseMouse: @escaping () -> Void,
+         pasteClipboard: @escaping () -> Void,
          showKeyboard: @escaping () -> Void,
          chooseFile: @escaping () -> Void,
          close: @escaping () -> Void,
@@ -1907,6 +1983,7 @@ private struct FloatingSessionMenu: View {
         self.editGameControls = editGameControls
         self.toggleMouse = toggleMouse
         self.releaseMouse = releaseMouse
+        self.pasteClipboard = pasteClipboard
         self.showKeyboard = showKeyboard
         self.chooseFile = chooseFile
         self.close = close
@@ -1945,12 +2022,12 @@ private struct FloatingSessionMenu: View {
         .padding(12)
         .background {
             RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(MobileTheme.glassSurface)
+                .fill(FloatingGlass.surface)
                 .shadow(color: .black.opacity(0.42), radius: 20, y: 8)
         }
         .overlay {
             RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .stroke(MobileTheme.glassHairline, lineWidth: 1)
+                .stroke(FloatingGlass.hairline, lineWidth: 1)
         }
         .task(id: session.selectedDisplay) {
             // Sample while the menu is open, including when video is idle.
@@ -1995,6 +2072,18 @@ private struct FloatingSessionMenu: View {
         }
     }
 
+    private static let appVersionText: String = {
+        let short = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let build = (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !short.isEmpty || !build.isEmpty else { return "v—" }
+        let version = short.isEmpty ? "" : (short.lowercased().hasPrefix("v") ? short : "v\(short)")
+        if build.isEmpty { return version }
+        if version.isEmpty { return "v\(build)" }
+        return "\(version) (\(build))"
+    }()
+
     @ViewBuilder private var menuHeader: some View {
         HStack(spacing: 8) {
             if page != .controls {
@@ -2002,6 +2091,7 @@ private struct FloatingSessionMenu: View {
                     page = page == .browser ? .files : .controls
                 } label: {
                     Image(systemName: "chevron.left")
+                        .foregroundStyle(FloatingGlass.textPrimary)
                         .frame(width: 28, height: 32)
                 }
                 .buttonStyle(.plain)
@@ -2009,19 +2099,36 @@ private struct FloatingSessionMenu: View {
                     NSLocalizedString("返回控制栏", comment: ""))
                 Text(pageTitle)
                     .font(page == .files || page == .browser ? .headline : .subheadline.weight(.semibold))
+                    .foregroundStyle(FloatingGlass.textPrimary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
             } else {
                 Circle()
-                    .fill(session.isConnected ? MobileTheme.success : MobileTheme.warning)
+                    .fill(session.isConnected ? FloatingGlass.success : FloatingGlass.warning)
                     .frame(width: 9, height: 9)
                 Text(session.connectionStatus)
                     .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(FloatingGlass.textPrimary)
                     .lineLimit(1)
+                    .layoutPriority(1)
             }
-            Spacer()
+            Spacer(minLength: 4)
+            Text(Self.appVersionText)
+                .font(.system(size: 10, weight: .medium, design: .monospaced))
+                .foregroundStyle(FloatingGlass.textSecondary)
+                .lineLimit(1)
+                .fixedSize()
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3)
+                .background(FloatingGlass.badgeFill, in: Capsule())
+                .overlay {
+                    Capsule().strokeBorder(FloatingGlass.controlBorder, lineWidth: 0.6)
+                }
+                .accessibilityLabel(NSLocalizedString("应用版本", comment: "") + " " + Self.appVersionText)
             Button(action: close) {
                 Image(systemName: "xmark.circle.fill")
                     .font(.title3)
-                    .foregroundStyle(MobileTheme.secondary)
+                    .foregroundStyle(FloatingGlass.textSecondary)
             }
             .buttonStyle(.plain)
             .accessibilityLabel(NSLocalizedString("关闭控制栏", comment: ""))
@@ -2031,12 +2138,14 @@ private struct FloatingSessionMenu: View {
             Group {
                 if session.videoSettings.failed {
                     Button(session.videoSettingsFeedback, action: session.retryVideoSettings)
+                        .buttonStyle(.plain)
+                        .foregroundStyle(FloatingGlass.accent)
                 } else {
                     Text(session.videoSettingsFeedback)
                 }
             }
                 .font(.caption)
-                .foregroundStyle(MobileTheme.secondary)
+                .foregroundStyle(FloatingGlass.textSecondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
@@ -2048,9 +2157,9 @@ private struct FloatingSessionMenu: View {
             if session.isConnected && !session.viewOnly {
                 HStack(spacing: 10) {
                     FileAction(title: NSLocalizedString("发送文件", comment: ""), icon: "square.and.arrow.up",
-                               tint: MobileTheme.accent, action: chooseFile)
+                               tint: FloatingGlass.accent, action: chooseFile)
                     FileAction(title: NSLocalizedString("远端文件", comment: ""), icon: "desktopcomputer",
-                               tint: FileBadge.teal) {
+                               tint: FloatingGlass.teal) {
                         session.remoteFiles.open(session.remoteFiles.path)
                         page = .browser
                     }
@@ -2063,12 +2172,29 @@ private struct FloatingSessionMenu: View {
                 Toggle(NSLocalizedString("双向自动同步文本剪贴板", comment: ""),
                        isOn: Binding(get: { session.clipboardSyncEnabled }, set: session.setClipboardSync))
                     .font(.subheadline)
+                    .foregroundStyle(FloatingGlass.textPrimary)
+                    .tint(FloatingGlass.accent)
                 Text(NSLocalizedString("仅本次会话。返回前台时会发送新复制的文本。远端复制的文本会覆盖本机剪贴板。", comment: ""))
-                    .font(.caption).foregroundStyle(MobileTheme.secondary)
+                    .font(.caption).foregroundStyle(FloatingGlass.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
                 TextField(NSLocalizedString("要发送到远端的文本", comment: ""), text: $clipboardDraft, axis: .vertical)
-                    .lineLimit(2...4).textFieldStyle(.roundedBorder)
-                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())]) {
+                    .lineLimit(2...4)
+                    .textFieldStyle(.plain)
+                    .foregroundStyle(FloatingGlass.textPrimary)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                    .background(FloatingGlass.inputFill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .strokeBorder(FloatingGlass.controlBorder, lineWidth: 0.8)
+                    }
+                Button {
+                    pasteClipboard()
+                } label: {
+                    Label(NSLocalizedString("一键粘贴本机剪贴板到远端", comment: ""), systemImage: "doc.on.clipboard.fill")
+                }
+                .buttonStyle(FloatingGlassButtonStyle(prominent: true))
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 6) {
                     Button(NSLocalizedString("从本机粘贴", comment: "")) {
                         if let text = session.localClipboardText() { clipboardDraft = text }
                     }
@@ -2078,8 +2204,9 @@ private struct FloatingSessionMenu: View {
                     }
                     Button(NSLocalizedString("复制到本机", comment: ""), action: session.copyReceivedClipboard)
                         .disabled(session.receivedClipboard.isEmpty)
-                }.buttonStyle(.bordered)
-                Text(session.clipboardStatus).font(.caption).foregroundStyle(MobileTheme.secondary)
+                }
+                .buttonStyle(FloatingGlassButtonStyle())
+                Text(session.clipboardStatus).font(.caption).foregroundStyle(FloatingGlass.textSecondary)
             }.disabled(!session.isConnected || session.viewOnly)
         } else if page == .networkStats {
             FloatingNetworkStatistics(snapshot: displayedNetworkSnapshot,
@@ -2132,10 +2259,11 @@ private struct FloatingSessionMenu: View {
                                                   symbol: "keyboard", selected: !session.keyboardProfile.isEmpty) {
                                 activeMappingSheet = .keyboard
                             }
-                            FloatingControlButton(title: NSLocalizedString("悬浮按键", comment: ""),
-                                                  symbol: "square.grid.3x3.topleft.filled", selected: floatingStore.state.enabled) {
-                                activeMappingSheet = .floating
-                            }
+                        }
+                        // 悬浮按键不依赖远端平台识别，避免平台延迟/未知时入口消失。
+                        FloatingControlButton(title: NSLocalizedString("悬浮按键", comment: ""),
+                                              symbol: "square.grid.3x3.topleft.filled", selected: floatingStore.state.enabled) {
+                            activeMappingSheet = .floating
                         }
                         if !session.nativeTouchEnabled && !(session.preferences.virtualMouseVisible && session.preferences.fixedMousePointer) {
                             FloatingControlButton(
@@ -2207,6 +2335,13 @@ private struct FloatingSessionMenu: View {
                                               selected: session.clipboardSyncEnabled,
                                               action: { page = .clipboard })
                     }
+                    if session.isConnected && !session.viewOnly {
+                        FloatingControlButton(title: NSLocalizedString("直接粘贴", comment: ""),
+                                              symbol: "doc.on.clipboard.fill") {
+                            close()
+                            pasteClipboard()
+                        }
+                    }
                     if !session.viewOnly {
                         FloatingControlButton(title: NSLocalizedString("文件传输", comment: ""),
                                               symbol: "folder", action: { page = .files })
@@ -2232,14 +2367,14 @@ private struct FloatingSessionMenu: View {
 
                 let privacyFeedback = session.privacyScreen.feedback(at: session.privacyClock)
                 if !privacyFeedback.isEmpty {
-                    Text(privacyFeedback).font(.caption2).foregroundStyle(MobileTheme.secondary)
+                    Text(privacyFeedback).font(.caption2).foregroundStyle(FloatingGlass.textSecondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 if !session.controlStatus.isEmpty {
-                    Text(session.controlStatus).font(.caption2).foregroundStyle(MobileTheme.secondary)
+                    Text(session.controlStatus).font(.caption2).foregroundStyle(FloatingGlass.textSecondary)
                 }
                 if !session.clipboardStatus.isEmpty {
-                    Text(session.clipboardStatus).font(.caption2).foregroundStyle(MobileTheme.secondary)
+                    Text(session.clipboardStatus).font(.caption2).foregroundStyle(FloatingGlass.textSecondary)
                 }
 
                 TransferSummary(transfers: session.transfers) { page = .files }
@@ -2251,11 +2386,13 @@ private struct FloatingSessionMenu: View {
         Button(role: .destructive, action: disconnect) {
             Text(NSLocalizedString("断开连接", comment: ""))
                 .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.white)
                 .frame(maxWidth: .infinity)
                 .frame(height: 34)
+                .background(FloatingGlass.destructiveFill,
+                            in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
-        .buttonStyle(.borderedProminent)
-        .tint(.red)
+        .buttonStyle(.plain)
     }
 }
 
@@ -2278,10 +2415,10 @@ private extension SessionTransfers.Item {
     var statusColor: Color {
         switch state {
         case .completed, .saved:
-            return MobileTheme.success
-        case .failed: return MobileTheme.error
-        case .sending, .receiving: return MobileTheme.accent
-        case .queued: return MobileTheme.secondary
+            return FloatingGlass.success
+        case .failed: return FloatingGlass.error
+        case .sending, .receiving: return FloatingGlass.accent
+        case .queued: return FloatingGlass.textSecondary
         }
     }
 }
@@ -2305,7 +2442,7 @@ private struct TransferSummary: View {
     var body: some View {
         if transfers.importFailed {
             Text(NSLocalizedString("无法读取所选文件，请重试", comment: ""))
-                .font(.caption).foregroundStyle(MobileTheme.error)
+                .font(.caption).foregroundStyle(FloatingGlass.error)
         }
         if !transfers.items.isEmpty {
             VStack(alignment: .leading, spacing: 5) {
@@ -2313,10 +2450,12 @@ private struct TransferSummary: View {
                     HStack {
                         Text(NSLocalizedString("文件传输", comment: "") + " (\(transfers.items.count))")
                         Spacer()
-                        Text(counts).foregroundStyle(transfers.failedCount > 0 ? MobileTheme.error : MobileTheme.secondary)
+                        Text(counts).foregroundStyle(transfers.failedCount > 0 ? FloatingGlass.error : FloatingGlass.textSecondary)
                         Image(systemName: "chevron.right")
                     }
+                    .foregroundStyle(FloatingGlass.textPrimary)
                 }
+                .buttonStyle(.plain)
                 .font(.caption.weight(.semibold))
                 ForEach(transfers.latestItems) { item in
                     HStack {
@@ -2324,11 +2463,11 @@ private struct TransferSummary: View {
                         Text(item.name).lineLimit(1).truncationMode(.middle)
                         Spacer(minLength: 0)
                         if let file = item.receivedURL {
-                            ShareLink(item: file).labelStyle(.iconOnly)
+                            ShareLink(item: file).labelStyle(.iconOnly).tint(FloatingGlass.accent)
                         }
                     }
                     .font(.caption2)
-                    .foregroundStyle(item.state == .failed ? MobileTheme.error : MobileTheme.secondary)
+                    .foregroundStyle(item.state == .failed ? FloatingGlass.error : FloatingGlass.textSecondary)
                 }
             }
         }
@@ -2350,13 +2489,16 @@ private struct FileAction: View {
             .foregroundStyle(tint)
             .padding(.horizontal, 4)
             .frame(maxWidth: .infinity, minHeight: 50)
-            .background(tint.opacity(0.11), in: RoundedRectangle(cornerRadius: 12))
+            .background(tint.opacity(0.14), in: RoundedRectangle(cornerRadius: 12))
+            .overlay {
+                RoundedRectangle(cornerRadius: 12).strokeBorder(FloatingGlass.controlBorder, lineWidth: 0.8)
+            }
         }.buttonStyle(.plain)
     }
 }
 
 private struct FileBadge: View {
-    static let teal = Color(uiColor: MobileTheme.adaptive(UIColor(red: 0.03, green: 0.49, blue: 0.47, alpha: 1), 0x65DDCD))
+    static let teal = FloatingGlass.teal
     let name: String
     var directory = false
     var size: CGFloat = 40
@@ -2365,13 +2507,13 @@ private struct FileBadge: View {
         if directory { return ("folder.fill", .orange) }
         switch (name as NSString).pathExtension.lowercased() {
         case "pdf": return ("doc.richtext", .red)
-        case "doc", "docx", "txt", "md", "rtf", "odt": return ("doc.text", MobileTheme.accent)
+        case "doc", "docx", "txt", "md", "rtf", "odt": return ("doc.text", FloatingGlass.accent)
         case "xls", "xlsx", "csv", "ods": return ("tablecells", .green)
         case "zip", "rar", "7z", "tar", "gz": return ("shippingbox", .orange)
         case "jpg", "jpeg", "png", "gif", "webp", "heic", "svg": return ("photo", Self.teal)
         case "mp4", "mov", "mkv", "avi", "webm": return ("play.rectangle", .purple)
         case "mp3", "wav", "aac", "m4a", "flac": return ("music.note", .pink)
-        default: return ("doc", MobileTheme.secondary)
+        default: return ("doc", FloatingGlass.textSecondary)
         }
     }
 
@@ -2394,16 +2536,17 @@ private struct RemoteFileList: View {
         VStack(spacing: 8) {
             if browser.state == "unsupported" {
                 Text(NSLocalizedString("远端不支持文件浏览，请从电脑发送文件。", comment: ""))
-                    .font(.subheadline).foregroundStyle(MobileTheme.secondary)
+                    .font(.subheadline).foregroundStyle(FloatingGlass.textSecondary)
             } else {
                 HStack {
-                    Image(systemName: "desktopcomputer").foregroundStyle(MobileTheme.secondary)
+                    Image(systemName: "desktopcomputer").foregroundStyle(FloatingGlass.textSecondary)
                     Text(browser.path == "@roots" ? NSLocalizedString("磁盘", comment: "") : browser.path)
                         .font(.footnote).lineLimit(1).truncationMode(.middle)
+                        .foregroundStyle(FloatingGlass.textPrimary)
                 }
                 .padding(.horizontal, 10)
                 .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
-                .background(MobileTheme.input, in: RoundedRectangle(cornerRadius: 10))
+                .background(FloatingGlass.inputFill, in: RoundedRectangle(cornerRadius: 10))
                 HStack(spacing: 4) {
                     navigation(NSLocalizedString("主目录", comment: ""), icon: "house", path: "")
                     navigation(NSLocalizedString("磁盘", comment: ""), icon: "externaldrive", path: "@roots")
@@ -2411,17 +2554,22 @@ private struct RemoteFileList: View {
                     Button { browser.open(browser.path) } label: {
                         Label(NSLocalizedString("刷新", comment: ""), systemImage: "arrow.clockwise")
                             .labelStyle(.iconOnly).frame(width: 40, height: 40)
+                            .foregroundStyle(FloatingGlass.textPrimary)
                     }
+                    .buttonStyle(.plain)
                 }
-                Divider()
+                .foregroundStyle(FloatingGlass.textPrimary)
+                FloatingGlassDivider()
                 if browser.state == "error" {
                     Button(NSLocalizedString("加载失败，点击重试", comment: ""), action: browser.reload)
+                        .buttonStyle(.plain)
+                        .foregroundStyle(FloatingGlass.accent)
                 } else if browser.state == "failed" {
-                    Text(NSLocalizedString("下载失败，请重试", comment: "")).foregroundStyle(MobileTheme.error)
+                    Text(NSLocalizedString("下载失败，请重试", comment: "")).foregroundStyle(FloatingGlass.error)
                 } else if browser.state == "loading" {
-                    ProgressView()
+                    ProgressView().tint(FloatingGlass.accent)
                 } else if browser.entries.isEmpty {
-                    Text(NSLocalizedString("空文件夹", comment: "")).foregroundStyle(MobileTheme.secondary)
+                    Text(NSLocalizedString("空文件夹", comment: "")).foregroundStyle(FloatingGlass.textSecondary)
                 }
                 ScrollView {
                     LazyVStack(spacing: 0) {
@@ -2437,6 +2585,8 @@ private struct RemoteFileList: View {
             }
         }
         .font(.subheadline)
+        .foregroundStyle(FloatingGlass.textPrimary)
+        .tint(FloatingGlass.accent)
         .disabled(browser.pending)
         .onChange(of: browser.queued) { _ in showTransfers() }
         .onDisappear { browser.close() }
@@ -2448,9 +2598,12 @@ private struct RemoteFileList: View {
                 Image(systemName: icon)
                 Text(title).font(.caption.weight(.semibold)).lineLimit(2).minimumScaleFactor(0.8)
             }
+            .foregroundStyle(FloatingGlass.textPrimary)
             .frame(maxWidth: .infinity, minHeight: 40)
+            .background(FloatingGlass.controlFill, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
             .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
     }
 
     private var downloadBar: some View {
@@ -2463,15 +2616,16 @@ private struct RemoteFileList: View {
         return HStack {
             VStack(alignment: .leading, spacing: 2) {
                 Text(count).font(.subheadline.weight(.semibold))
+                    .foregroundStyle(FloatingGlass.textPrimary)
                 Text(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))
-                    .font(.caption).foregroundStyle(MobileTheme.secondary)
+                    .font(.caption).foregroundStyle(FloatingGlass.textSecondary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             Button(action: browser.download) {
                 Label(NSLocalizedString("下载", comment: ""), systemImage: "arrow.down.to.line")
                     .font(.subheadline.weight(.semibold)).foregroundStyle(.white)
                     .frame(maxWidth: .infinity, minHeight: 44)
-                    .background(Color(uiColor: MobileTheme.primaryFill), in: RoundedRectangle(cornerRadius: 12))
+                    .background(FloatingGlass.accent, in: RoundedRectangle(cornerRadius: 12))
             }.buttonStyle(.plain)
         }
     }
@@ -2486,20 +2640,21 @@ private struct RemoteFileList: View {
             HStack {
                 FileBadge(name: item.name, directory: item.directory, size: 34)
                 Text(item.name).lineLimit(2).truncationMode(.middle).multilineTextAlignment(.leading)
+                    .foregroundStyle(FloatingGlass.textPrimary)
                 Spacer(minLength: 4)
                 if item.directory {
-                    Image(systemName: "chevron.right").foregroundStyle(MobileTheme.secondary)
+                    Image(systemName: "chevron.right").foregroundStyle(FloatingGlass.textSecondary)
                 } else {
                     Text(ByteCountFormatter.string(fromByteCount: item.size, countStyle: .file))
-                        .font(.caption).foregroundStyle(MobileTheme.secondary)
+                        .font(.caption).foregroundStyle(FloatingGlass.textSecondary)
                     Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                        .font(.title3).foregroundStyle(selected ? MobileTheme.accent : MobileTheme.placeholder)
+                        .font(.title3).foregroundStyle(selected ? FloatingGlass.accent : FloatingGlass.textMuted)
                         .accessibilityHidden(true)
                 }
             }
             .padding(.horizontal, 7)
             .frame(minHeight: 50).contentShape(Rectangle())
-            .background(MobileTheme.accent.opacity(selected ? 0.11 : 0), in: RoundedRectangle(cornerRadius: 12))
+            .background(FloatingGlass.accent.opacity(selected ? 0.14 : 0), in: RoundedRectangle(cornerRadius: 12))
         }
         .buttonStyle(.plain)
         .disabled(!item.directory && !selected && browser.selected.count >= 256)
@@ -2516,22 +2671,23 @@ private struct TransferList: View {
         LazyVStack(alignment: .leading, spacing: 0) {
             if transfers.importFailed {
                 Text(NSLocalizedString("无法读取所选文件，请重试", comment: ""))
-                    .font(.caption).foregroundStyle(MobileTheme.error)
+                    .font(.caption).foregroundStyle(FloatingGlass.error)
             }
             if transfers.items.isEmpty {
                 VStack(spacing: 10) {
                     Image(systemName: "clock.arrow.circlepath").font(.largeTitle)
                     Text(NSLocalizedString("暂无传输记录", comment: "")).font(.subheadline)
                 }
-                .foregroundStyle(MobileTheme.secondary)
+                .foregroundStyle(FloatingGlass.textSecondary)
                 .frame(maxWidth: .infinity, minHeight: 160)
             } else {
                 HStack {
                     Text(NSLocalizedString("传输记录", comment: "")).font(.subheadline.weight(.semibold))
+                        .foregroundStyle(FloatingGlass.textPrimary)
                     Text(String(transfers.items.count)).font(.caption.bold())
-                        .foregroundStyle(MobileTheme.secondary)
+                        .foregroundStyle(FloatingGlass.textSecondary)
                         .padding(.horizontal, 7).padding(.vertical, 3)
-                        .background(MobileTheme.badge, in: Capsule())
+                        .background(FloatingGlass.badgeFill, in: Capsule())
                 }.frame(minHeight: 36)
             }
             ForEach(transfers.items) { item in
@@ -2540,26 +2696,38 @@ private struct TransferList: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(item.name).lineLimit(1).minimumScaleFactor(0.88).truncationMode(.middle)
                             .font(.subheadline.weight(.medium))
+                            .foregroundStyle(FloatingGlass.textPrimary)
                             .accessibilityLabel(item.name)
-                        Text("\(Text(item.prefix).foregroundColor(MobileTheme.secondary))\(Text(item.status).foregroundColor(item.statusColor))")
+                        Text("\(Text(item.prefix).foregroundColor(FloatingGlass.textSecondary))\(Text(item.status).foregroundColor(item.statusColor))")
                             .font(.caption)
                         if item.state == .sending || item.state == .receiving {
-                            ProgressView(value: item.progress)
+                            ProgressView(value: item.progress).tint(FloatingGlass.accent)
                         }
                     }
                     Spacer(minLength: 0)
                     if item.sending && item.state == .failed && canSend {
                         Button(NSLocalizedString("重试", comment: "")) { transfers.retry(item) }
-                            .buttonStyle(.bordered).tint(MobileTheme.error)
+                            .buttonStyle(.plain)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 10)
+                            .frame(minHeight: 32)
+                            .background(FloatingGlass.destructiveFill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                     } else if let file = item.receivedURL {
                         Button(NSLocalizedString("保存", comment: "")) { export = item }
-                            .buttonStyle(.bordered).tint(MobileTheme.accent)
-                        ShareLink(item: file).labelStyle(.iconOnly)
+                            .buttonStyle(.plain)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 10)
+                            .frame(minHeight: 32)
+                            .background(FloatingGlass.accent, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        ShareLink(item: file).labelStyle(.iconOnly).tint(FloatingGlass.accent)
                     }
                 }.frame(minHeight: 68)
-                Divider().padding(.leading, 48)
+                FloatingGlassDivider().padding(.leading, 48)
             }
         }
+        .foregroundStyle(FloatingGlass.textPrimary)
         .sheet(item: $export) { item in
             if let url = item.receivedURL {
                 TransferDocumentPicker(mode: .export(url)) { _ in transfers.didExport(item) }
@@ -2664,17 +2832,18 @@ private struct FloatingNetworkStatistics: View {
         VStack(spacing: 10) {
             VStack(spacing: 0) {
                 trafficRow("", inbound: NSLocalizedString("接收", comment: ""), outbound: NSLocalizedString("发送", comment: ""), loss: NSLocalizedString("丢包率", comment: ""))
-                    .foregroundStyle(MobileTheme.secondary)
+                    .foregroundStyle(FloatingGlass.textSecondary)
                 trafficRow(NSLocalizedString("视频", comment: ""), statistics: snapshot.report?.video)
                 trafficRow(NSLocalizedString("音频", comment: ""), statistics: snapshot.report?.audio)
                 trafficRow(NSLocalizedString("数据", comment: ""), statistics: snapshot.report?.data)
                 trafficRow(NSLocalizedString("合计", comment: ""), statistics: snapshot.report?.total)
                     .fontWeight(.semibold)
-                    .background(MobileTheme.accent.opacity(0.07), in: RoundedRectangle(cornerRadius: 5))
+                    .background(FloatingGlass.accent.opacity(0.10), in: RoundedRectangle(cornerRadius: 5))
             }
             .font(.caption2.monospacedDigit())
+            .foregroundStyle(FloatingGlass.textPrimary)
 
-            Divider()
+            FloatingGlassDivider()
 
             VStack(spacing: 7) {
                 detail(NSLocalizedString("帧率", comment: ""), value: "\(snapshot.framesPerSecond) FPS")
@@ -2686,14 +2855,16 @@ private struct FloatingNetworkStatistics: View {
                         endpointsExpanded.toggle()
                     } label: {
                         HStack(spacing: 4) {
-                            Text(NSLocalizedString("连接方式", comment: "")).foregroundStyle(MobileTheme.secondary)
+                            Text(NSLocalizedString("连接方式", comment: "")).foregroundStyle(FloatingGlass.textSecondary)
                             Spacer(minLength: 8)
-                            Text(snapshot.connectionMode)
+                            Text(snapshot.connectionMode).foregroundStyle(FloatingGlass.textPrimary)
                             Image(systemName: endpointsExpanded ? "chevron.down" : "chevron.right")
                                 .font(.caption2).accessibilityHidden(true)
+                                .foregroundStyle(FloatingGlass.textSecondary)
                         }
                         .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
                     if endpointsExpanded {
                         detail(NSLocalizedString("本端地址", comment: ""), value: report.localEndpoint)
                         detail(NSLocalizedString("对端地址", comment: ""), value: report.remoteEndpoint)
@@ -2703,14 +2874,14 @@ private struct FloatingNetworkStatistics: View {
                 }
                 HStack {
                     Text(NSLocalizedString("媒体加密", comment: ""))
-                        .foregroundStyle(MobileTheme.secondary)
+                        .foregroundStyle(FloatingGlass.textSecondary)
                     Spacer(minLength: 8)
                     if let report = snapshot.report {
                         Label(report.srtpActive ? NSLocalizedString("SRTP 已启用", comment: "") : NSLocalizedString("未启用", comment: ""),
                               systemImage: report.srtpActive ? "lock.shield" : "lock.open")
-                            .foregroundStyle(report.srtpActive ? MobileTheme.success : MobileTheme.secondary)
+                            .foregroundStyle(report.srtpActive ? FloatingGlass.success : FloatingGlass.textSecondary)
                     } else {
-                        Text("—")
+                        Text("—").foregroundStyle(FloatingGlass.textSecondary)
                     }
                 }
                 .accessibilityElement(children: .combine)
@@ -2721,6 +2892,7 @@ private struct FloatingNetworkStatistics: View {
                 codec(NSLocalizedString("控制端解码器", comment: ""), value: snapshot.localVideoDecoder)
             }
             .font(.caption.monospacedDigit())
+            .foregroundStyle(FloatingGlass.textPrimary)
         }
         .padding(.vertical, 2)
     }
@@ -2737,17 +2909,18 @@ private struct FloatingNetworkStatistics: View {
 
     private func detail(_ title: String, value: String) -> some View {
         HStack {
-            Text(title).foregroundStyle(MobileTheme.secondary)
+            Text(title).foregroundStyle(FloatingGlass.textSecondary)
             Spacer(minLength: 8)
-            Text(value)
+            Text(value).foregroundStyle(FloatingGlass.textPrimary)
         }
         .accessibilityElement(children: .combine)
     }
 
     private func codec(_ title: String, value: String) -> some View {
         HStack(spacing: 8) {
-            Text(title).foregroundStyle(MobileTheme.secondary).fixedSize()
+            Text(title).foregroundStyle(FloatingGlass.textSecondary).fixedSize()
             ScrollingCodecName(value: value.isEmpty ? "—" : value)
+                .foregroundStyle(FloatingGlass.textPrimary)
         }
         .accessibilityElement(children: .combine)
     }
@@ -2797,24 +2970,31 @@ private struct FloatingVideoSettings: View {
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 5) {
                 Text(NSLocalizedString("被控端分辨率", comment: ""))
-                    .font(.caption).foregroundStyle(MobileTheme.secondary)
+                    .font(.caption).foregroundStyle(FloatingGlass.textSecondary)
                 Button {
                     showingResolutions = true
                 } label: {
                     HStack {
                         Text(display?.current.label ?? NSLocalizedString("设备不支持", comment: ""))
+                            .foregroundStyle(FloatingGlass.textPrimary)
                         Spacer()
                         Image(systemName: "chevron.forward")
+                            .foregroundStyle(FloatingGlass.textSecondary)
                             .accessibilityHidden(true)
                     }
                     .font(.subheadline).padding(8)
-                    .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .background(FloatingGlass.inputFill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(FloatingGlass.controlBorder, lineWidth: 0.8)
+                    }
                 }
+                .buttonStyle(.plain)
                 .disabled(!canChooseResolution)
                 if session.displayResolutions.pending {
-                    Text(NSLocalizedString("等待电脑端确认…", comment: "")).font(.caption).foregroundStyle(MobileTheme.secondary)
+                    Text(NSLocalizedString("等待电脑端确认…", comment: "")).font(.caption).foregroundStyle(FloatingGlass.textSecondary)
                 } else if session.displayResolutions.failed {
-                    Text(NSLocalizedString("调整失败，请重试。", comment: "")).font(.caption).foregroundStyle(MobileTheme.secondary)
+                    Text(NSLocalizedString("调整失败，请重试。", comment: "")).font(.caption).foregroundStyle(FloatingGlass.textSecondary)
                 }
             }
             settingRow(NSLocalizedString("画面质量", comment: ""), options: [NSLocalizedString("低", comment: ""), NSLocalizedString("中", comment: ""), NSLocalizedString("高", comment: "")],
@@ -2897,17 +3077,17 @@ private struct FloatingVideoSettings: View {
             HStack {
                 Text(title)
                     .font(.caption)
-                    .foregroundStyle(MobileTheme.secondary)
+                    .foregroundStyle(FloatingGlass.textSecondary)
                 Spacer()
                 Button {
                     onCustom()
                 } label: {
                     Text(isCustom ? "\(NSLocalizedString("自定义", comment: "")) (\(label(current)))" : NSLocalizedString("自定义", comment: ""))
                         .font(.caption2.weight(.medium))
-                        .foregroundStyle(isCustom ? Color.white : MobileTheme.accent)
+                        .foregroundStyle(isCustom ? Color.white : FloatingGlass.accent)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3)
-                        .background(isCustom ? MobileTheme.accent : Color.white.opacity(0.08),
+                        .background(isCustom ? FloatingGlass.accent : FloatingGlass.controlFill,
                                     in: Capsule())
                 }
                 .buttonStyle(.plain)
@@ -2922,10 +3102,10 @@ private struct FloatingVideoSettings: View {
                         } label: {
                             Text(label(value))
                                 .font(.caption.weight(selected ? .semibold : .regular))
-                                .foregroundStyle(selected ? Color.white : MobileTheme.ink)
+                                .foregroundStyle(selected ? Color.white : FloatingGlass.textPrimary)
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 6)
-                                .background(selected ? MobileTheme.accent : Color.white.opacity(0.08),
+                                .background(selected ? FloatingGlass.accent : FloatingGlass.controlFill,
                                             in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                         }
                         .buttonStyle(.plain)
@@ -2941,9 +3121,10 @@ private struct FloatingVideoSettings: View {
         VStack(alignment: .leading, spacing: 5) {
             Text(title)
                 .font(.caption)
-                .foregroundStyle(MobileTheme.secondary)
+                .foregroundStyle(FloatingGlass.textSecondary)
             let showSelection = session.videoSettings.pending || session.videoSettings.hasConfirmation
-            SettingsSegments(labels: options, selectedIndex: showSelection ? values.firstIndex(of: selection.wrappedValue) : nil) {
+            SettingsSegments(labels: options, selectedIndex: showSelection ? values.firstIndex(of: selection.wrappedValue) : nil,
+                             forcedDark: true) {
                 selection.wrappedValue = values[$0]
             }
             .disabled(!session.canChangeVideoSettings)
@@ -3056,14 +3237,14 @@ private struct FloatingControlLabel<Icon: View>: View {
                 .multilineTextAlignment(.center)
                 .minimumScaleFactor(0.72)
         }
-        .foregroundStyle(selected ? Color.white : Color(red: 0xED / 255, green: 0xED / 255, blue: 0xEF / 255))
+        .foregroundStyle(selected ? Color.white : FloatingGlass.textPrimary)
         .frame(maxWidth: .infinity)
         .frame(height: 52)
-        .background(selected ? Color(red: 0x0A / 255, green: 0x84 / 255, blue: 1.0) : Color.white.opacity(0.08),
+        .background(selected ? FloatingGlass.accent : FloatingGlass.controlFill,
                     in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(selected ? Color.white.opacity(0.24) : Color.white.opacity(0.12), lineWidth: 0.8)
+                .strokeBorder(selected ? FloatingGlass.selectedBorder : FloatingGlass.controlBorder, lineWidth: 0.8)
         }
     }
 }
