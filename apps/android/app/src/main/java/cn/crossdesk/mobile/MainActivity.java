@@ -2570,7 +2570,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         restoreMicrophoneIfReady();
         if(!canUsePictureInPicture())prepareBackgroundSession(true);
         if(videoSettings.supported&&videoSettings.requestId==0)updateVideoSettings(videoSettings.selection, 0);
-        if(foreground&&preferences.getBoolean("networkConsent",false))remoteVersionCheck.connected();
+        // 对齐 iOS 个人定制版策略：不在连接自建/定制被控端时按 version.json 误报“被控端版本过低”弹窗，也不发起多余版本请求。
     }
     @Override public void ended(String reason){
         if(session!=null)end(reason);
@@ -2612,14 +2612,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     }
     private void cancelVideoSettingsTimeout(){if(videoSettingsTimeout!=null)mainHandler.removeCallbacks(videoSettingsTimeout);videoSettingsTimeout=null;}
     private void showRemoteUpdate(){
-        if(!ready||session==null||!foreground||pictureInPictureUi||isInPictureInPictureMode()||isFinishing()||!preferences.getBoolean("networkConsent",false))return;
-        MobileUi.GlassDialog dialog=ui.glassDialog(L10n.tr("升级提示"))
-                .message(L10n.tr(RemoteVersionCheck.NOTICE))
-                .buttons(null,L10n.tr("知道了"),false,null)
-                .setCanceledOnTouchOutside(false);
-        remoteUpdateDialog=dialog;
-        dialog.setOnDismiss(()->{if(remoteUpdateDialog==dialog)remoteUpdateDialog=null;});
-        dialog.show();
+        // 对齐 iOS 个人定制版策略：已禁用“被控端版本过低”模态提示，保留 RemoteVersionCheck 供 AppUpdateChecker 与单测复用。
     }
     private void resetRemoteVersionCheck(){
         remoteVersionCheck.reset();
@@ -2718,7 +2711,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             if(!videoSettings.supported)cancelVideoSettingsTimeout();
             if(controls!=null)controls.videoSettings(videoSettings);
             if(videoSettings.supported&&!wasSupported)updateVideoSettings(videoSettings.selection, 0);
-            if(foreground&&preferences.getBoolean("networkConsent",false))remoteVersionCheck.hostInfo(info);
+            // 对齐 iOS 个人定制版策略：不触发被控端版本过低检查与弹窗。
             restoreMicrophoneIfReady();
         }
     }
