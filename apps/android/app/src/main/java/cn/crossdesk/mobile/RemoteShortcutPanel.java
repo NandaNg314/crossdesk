@@ -1,6 +1,5 @@
 package cn.crossdesk.mobile;
 
-import android.app.AlertDialog;
 import android.content.Context;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -35,7 +34,7 @@ final class RemoteShortcutPanel {
     private final Runnable changed;
     private String platform = "windows";
     private boolean editing;
-    private AlertDialog activeDialog;
+    private MobileUi.GlassDialog activeDialog;
 
     RemoteShortcutPanel(Context context, MobileUi ui, Consumer<RemoteShortcuts.Item> send, Runnable changed) {
         this.context = context;
@@ -242,21 +241,23 @@ final class RemoteShortcutPanel {
     }
 
     void promptResetDefaults() {
-        activeDialog = new AlertDialog.Builder(context)
-                .setTitle(L10n.tr("还原默认快捷键？"))
-                .setMessage(L10n.tr("将恢复初始预设列表，自定义添加或排序更改将被重置。"))
-                .setNegativeButton(L10n.tr("取消"), null)
-                .setPositiveButton(L10n.tr("还原"), (d, w) -> {
+        MobileUi.GlassDialog dialog = ui.glassDialog(L10n.tr("还原默认快捷键？"))
+                .message(L10n.tr("将恢复初始预设列表，自定义添加或排序更改将被重置。"))
+                .buttons(L10n.tr("取消"), L10n.tr("还原"), true, () -> {
                     store.resetDefaults();
                     editing = false;
                     changed.run();
-                })
-                .show();
+                });
+        activeDialog = dialog;
+        dialog.setOnDismiss(() -> {
+            if (activeDialog == dialog) activeDialog = null;
+        });
+        dialog.show();
     }
 
     private void openEditorDialog(RemoteShortcuts.Item existing) {
+        MobileUi.GlassDialog dialog = ui.glassDialog(L10n.tr(existing == null ? "添加快捷键" : "编辑快捷键"));
         LinearLayout body = ui.column();
-        body.setPadding(ui.dp(18), ui.dp(10), ui.dp(18), ui.dp(6));
 
         final boolean[] modChecked = new boolean[4];
         if (existing != null) {
@@ -270,31 +271,25 @@ final class RemoteShortcutPanel {
         }
         final int[] chosenKey = {existing != null ? existing.key : 'K'};
 
-        EditText nameInput = new EditText(context);
-        nameInput.setSingleLine(true);
-        nameInput.setInputType(InputType.TYPE_CLASS_TEXT);
+        EditText nameInput = dialog.input(L10n.tr("快捷键名称（如：终端粘贴）"), InputType.TYPE_CLASS_TEXT);
         nameInput.setText(existing == null ? "" : existing.title());
-        nameInput.setHint(L10n.tr("快捷键名称（如：终端粘贴）"));
-        nameInput.setTextSize(15);
-        nameInput.setTextColor(ui.ink);
-        nameInput.setHintTextColor(ui.secondary);
-        nameInput.setPadding(ui.dp(12), 0, ui.dp(12), 0);
-        nameInput.setBackground(ui.background(ui.input, 10));
         nameInput.setFilters(new InputFilter[]{new InputFilter.LengthFilter(32)});
+        if (existing != null && !existing.title().isEmpty()) nameInput.setSelection(existing.title().length());
 
         TextView preview = ui.text("", 14, true);
-        preview.setTextColor(ui.blue);
+        preview.setTextColor(SessionControls.GLASS_ACCENT);
 
         TextView errorLabel = ui.text("", 12, false);
-        errorLabel.setTextColor(ui.red);
+        errorLabel.setTextColor(SessionControls.GLASS_RED);
 
-        TextView keyPickerBtn = ui.action("", ui.ink, null);
+        TextView keyPickerBtn = ui.action("", SessionControls.GLASS_TEXT_PRIMARY, null);
         keyPickerBtn.setTextSize(13);
         keyPickerBtn.setMinHeight(ui.dp(44));
         keyPickerBtn.setSingleLine(true);
         keyPickerBtn.setEllipsize(TextUtils.TruncateAt.END);
         keyPickerBtn.setPadding(ui.dp(10), 0, ui.dp(10), 0);
-        keyPickerBtn.setBackground(ui.background(ui.control, 10));
+        keyPickerBtn.setBackground(SessionControls.glassShape(ui,
+                SessionControls.GLASS_CONTROL, SessionControls.GLASS_HAIRLINE, 10));
         SessionControls.bindPressScale(keyPickerBtn);
 
         Runnable updatePreview = () -> {
@@ -310,10 +305,8 @@ final class RemoteShortcutPanel {
         LinearLayout modRow = ui.row();
         for (int i = 0; i < 4; i++) {
             final int idx = i;
-            CheckBox cb = new CheckBox(context);
-            cb.setText(KeyCatalog.modifierName(KeyCatalog.MODIFIERS[i], platform));
+            CheckBox cb = dialog.checkBox(KeyCatalog.modifierName(KeyCatalog.MODIFIERS[i], platform), modChecked[i]);
             cb.setTextSize(12);
-            cb.setChecked(modChecked[i]);
             cb.setOnCheckedChangeListener((b, checked) -> {
                 modChecked[idx] = checked;
                 updatePreview.run();
@@ -327,7 +320,7 @@ final class RemoteShortcutPanel {
             updatePreview.run();
         }));
         keyRow.addView(keyPickerBtn, new LinearLayout.LayoutParams(0, ui.dp(44), 1f));
-        TextView modOnlyBtn = ui.action(L10n.tr("仅修饰键"), ui.secondary, () -> {
+        TextView modOnlyBtn = ui.action(L10n.tr("仅修饰键"), SessionControls.GLASS_TEXT_SECONDARY, () -> {
             chosenKey[0] = 0;
             updatePreview.run();
         });
@@ -338,9 +331,11 @@ final class RemoteShortcutPanel {
         SessionControls.bindPressScale(modOnlyBtn);
         keyRow.addView(modOnlyBtn);
 
+        TextView modTitle = ui.text(L10n.tr("修饰键"), 12, false);
+        modTitle.setTextColor(SessionControls.GLASS_TEXT_SECONDARY);
         body.addView(nameInput, ui.size(-1, 46));
         ui.gap(body, 10);
-        body.addView(ui.text(L10n.tr("修饰键"), 12, false));
+        body.addView(modTitle);
         body.addView(modRow);
         ui.gap(body, 8);
         body.addView(keyRow);
@@ -349,40 +344,31 @@ final class RemoteShortcutPanel {
         body.addView(errorLabel);
         updatePreview.run();
 
-        ScrollView scroll = new ScrollView(context);
-        scroll.setVerticalScrollBarEnabled(false);
-        scroll.addView(body);
-
-        AlertDialog dialog = new AlertDialog.Builder(context)
-                .setTitle(L10n.tr(existing == null ? "添加快捷键" : "编辑快捷键"))
-                .setView(scroll)
-                .setNegativeButton(L10n.tr("取消"), null)
-                .setPositiveButton(L10n.tr("保存"), null)
-                .show();
         activeDialog = dialog;
-        dialog.setOnDismissListener(d -> {
-            if (activeDialog == dialog) activeDialog = null;
-        });
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
-            List<Integer> mods = new ArrayList<>();
-            for (int i = 0; i < 4; i++) if (modChecked[i]) mods.add(KeyCatalog.MODIFIERS[i]);
-            int[] arr = mods.stream().mapToInt(Integer::intValue).toArray();
-            String err = existing == null
-                    ? store.addCustom(nameInput.getText().toString(), chosenKey[0], arr)
-                    : store.updateItem(existing.id, nameInput.getText().toString(), chosenKey[0], arr);
-            if (!err.isEmpty()) {
-                errorLabel.setText(err);
-                return;
-            }
-            dialog.dismiss();
-            changed.run();
-        });
+        dialog.add(body)
+                .buttonsKeepOpen(L10n.tr("取消"), L10n.tr("保存"), false, () -> {
+                    List<Integer> mods = new ArrayList<>();
+                    for (int i = 0; i < 4; i++) if (modChecked[i]) mods.add(KeyCatalog.MODIFIERS[i]);
+                    int[] arr = mods.stream().mapToInt(Integer::intValue).toArray();
+                    String err = existing == null
+                            ? store.addCustom(nameInput.getText().toString(), chosenKey[0], arr)
+                            : store.updateItem(existing.id, nameInput.getText().toString(), chosenKey[0], arr);
+                    if (!err.isEmpty()) {
+                        errorLabel.setText(err);
+                        return;
+                    }
+                    dialog.dismiss();
+                    changed.run();
+                })
+                .setOnDismiss(() -> {
+                    if (activeDialog == dialog) activeDialog = null;
+                })
+                .show();
     }
 
     private void showKeyCatalogPicker(int currentKey, Consumer<KeyCatalog.Entry> picked) {
-        AlertDialog[] holder = new AlertDialog[1];
+        MobileUi.GlassDialog dialog = ui.glassDialog(L10n.tr("选择按键"));
         LinearLayout root = ui.column();
-        root.setPadding(ui.dp(14), ui.dp(10), ui.dp(14), ui.dp(8));
 
         HorizontalScrollView catScroll = new HorizontalScrollView(context);
         catScroll.setHorizontalScrollBarEnabled(false);
@@ -392,12 +378,9 @@ final class RemoteShortcutPanel {
                 LinearLayout.LayoutParams.MATCH_PARENT, ui.dp(44)));
         ui.gap(root, 8);
 
-        ScrollView keyScroll = new ScrollView(context);
-        keyScroll.setVerticalScrollBarEnabled(false);
         LinearLayout keyGrid = ui.column();
-        keyScroll.addView(keyGrid);
-        root.addView(keyScroll, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, ui.dp(240)));
+        root.addView(keyGrid, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
         String[] cats = KeyCatalog.categoryTitles();
         TextView[] catTabs = new TextView[cats.length];
@@ -405,8 +388,10 @@ final class RemoteShortcutPanel {
         java.util.function.IntConsumer selectCat = catIndex -> {
             for (int i = 0; i < catTabs.length; i++) {
                 boolean active = i == catIndex;
-                catTabs[i].setTextColor(active ? Color.WHITE : ui.ink);
-                catTabs[i].setBackground(ui.background(active ? ui.primaryFill : ui.control, 10));
+                catTabs[i].setTextColor(active ? Color.WHITE : SessionControls.GLASS_TEXT_SECONDARY);
+                catTabs[i].setBackground(SessionControls.glassShape(ui,
+                        active ? SessionControls.GLASS_ACCENT : SessionControls.GLASS_CONTROL,
+                        active ? Color.TRANSPARENT : SessionControls.GLASS_HAIRLINE, 10));
             }
             keyGrid.removeAllViews();
             List<KeyCatalog.Entry> items = KeyCatalog.byCategory(catIndex);
@@ -425,16 +410,18 @@ final class RemoteShortcutPanel {
                     boolean active = entry.code == currentKey;
                     TextView btn = ui.action(KeyCatalog.isModifier(entry.code)
                                     ? KeyCatalog.modifierName(entry.code, platform) : entry.shortLabel,
-                            active ? Color.WHITE : ui.ink,
+                            active ? Color.WHITE : SessionControls.GLASS_TEXT_PRIMARY,
                             () -> {
-                                if (holder[0] != null) holder[0].dismiss();
+                                dialog.dismiss();
                                 picked.accept(entry);
                             });
                     btn.setTextSize(12);
                     btn.setMinHeight(ui.dp(44));
                     btn.setSingleLine(true);
                     btn.setEllipsize(TextUtils.TruncateAt.END);
-                    btn.setBackground(ui.background(active ? ui.primaryFill : ui.control, 10));
+                    btn.setBackground(SessionControls.glassShape(ui,
+                            active ? SessionControls.GLASS_ACCENT : SessionControls.GLASS_CONTROL,
+                            active ? Color.TRANSPARENT : SessionControls.GLASS_HAIRLINE, 10));
                     SessionControls.bindPressScale(btn);
                     row.addView(btn, cell);
                 }
@@ -454,7 +441,7 @@ final class RemoteShortcutPanel {
         }
         for (int i = 0; i < cats.length; i++) {
             final int cat = i;
-            TextView tab = ui.action(cats[i], ui.ink, () -> selectCat.accept(cat));
+            TextView tab = ui.action(cats[i], SessionControls.GLASS_TEXT_PRIMARY, () -> selectCat.accept(cat));
             tab.setTextSize(12);
             tab.setMinHeight(ui.dp(40));
             tab.setSingleLine(true);
@@ -468,10 +455,8 @@ final class RemoteShortcutPanel {
         }
         selectCat.accept(initialCat);
 
-        holder[0] = new AlertDialog.Builder(context)
-                .setTitle(L10n.tr("选择按键"))
-                .setView(root)
-                .setNegativeButton(L10n.tr("取消"), null)
+        dialog.add(root)
+                .buttons(L10n.tr("取消"), null, false, null)
                 .show();
     }
 }

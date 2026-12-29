@@ -149,8 +149,41 @@ struct MobileSessionPreferences: Codable {
         get { storedClipboardSync ?? true }
         set { storedClipboardSync = newValue }
     }
+    // 持久化归一化 [0, 1] 坐标；兼容历史绝对像素坐标（x > 1 || y > 1）。
     var manualMouseBarCenter: CGPoint?
     var collapsedMouseCenter: CGPoint?
+
+    static func normalizedMouseCenter(_ center: CGPoint, in size: CGSize) -> CGPoint {
+        guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0,
+              center.x.isFinite, center.y.isFinite else { return CGPoint(x: 0.5, y: 0.5) }
+        return CGPoint(x: min(max(center.x / size.width, 0), 1),
+                       y: min(max(center.y / size.height, 0), 1))
+    }
+
+    static func resolvedMouseCenter(_ stored: CGPoint?, in size: CGSize) -> CGPoint? {
+        guard let stored, size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0,
+              stored.x.isFinite, stored.y.isFinite else { return nil }
+        if stored.x > 1 || stored.y > 1 { return stored }
+        return CGPoint(x: min(max(stored.x, 0), 1) * size.width,
+                       y: min(max(stored.y, 0), 1) * size.height)
+    }
+
+    @discardableResult
+    mutating func migrateLegacyMouseCenters(in size: CGSize) -> Bool {
+        guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0 else { return false }
+        var changed = false
+        if let manual = manualMouseBarCenter,
+           !manual.x.isFinite || !manual.y.isFinite || manual.x > 1 || manual.y > 1 {
+            manualMouseBarCenter = Self.normalizedMouseCenter(manual, in: size)
+            changed = true
+        }
+        if let collapsed = collapsedMouseCenter,
+           !collapsed.x.isFinite || !collapsed.y.isFinite || collapsed.x > 1 || collapsed.y > 1 {
+            collapsedMouseCenter = Self.normalizedMouseCenter(collapsed, in: size)
+            changed = true
+        }
+        return changed
+    }
     private var storedFixedMousePointer: Bool?
     private var storedMouseBarFollowsPointer: Bool?
     private var uuMouseMigrated: Bool?

@@ -1,10 +1,11 @@
 package cn.crossdesk.mobile;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.SharedPreferences;
+import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.*;
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -21,7 +22,7 @@ final class KeyboardMappingDialog {
     private final boolean mac;
     private final Runnable saved;
     private final LinearLayout content;
-    private final AlertDialog dialog;
+    private final MobileUi.GlassDialog dialog;
     private final boolean device, swap;
     private boolean reset;
     private JSONObject draft;
@@ -38,13 +39,17 @@ final class KeyboardMappingDialog {
         this.saved = saved;
         device = prefs.contains(deviceKey);
         content = ui.column();
-        content.setPadding(ui.dp(20), ui.dp(12), ui.dp(20), ui.dp(4));
-        ScrollView scroll = new ScrollView(context);
-        ui.hideScrollbars(scroll);
-        scroll.addView(content);
-        dialog = new AlertDialog.Builder(context).setTitle(tr("按键映射")).setView(scroll)
-                .setPositiveButton(tr("保存"), null).setNegativeButton(tr("取消"), null)
-                .setNeutralButton(tr("恢复默认"), null).create();
+        dialog = ui.glassDialog(tr("按键映射"));
+        dialog.add(content)
+                .buttons3(tr("取消"), tr("恢复默认"), tr("保存"), false, false,
+                        () -> load(true), () -> {
+                            SharedPreferences.Editor editor = prefs.edit();
+                            if (reset) editor.remove(deviceKey);
+                            else editor.putString(device ? deviceKey : platformKey, draft.optString("profile"));
+                            editor.apply();
+                            saved.run();
+                            dialog.dismiss();
+                        });
     }
 
     static JSONObject model(String profile, boolean mac, boolean swap, String op, int row, int index) {
@@ -66,15 +71,6 @@ final class KeyboardMappingDialog {
 
     void show() {
         dialog.show();
-        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> load(true));
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
-            SharedPreferences.Editor editor = prefs.edit();
-            if (reset) editor.remove(deviceKey);
-            else editor.putString(device ? deviceKey : platformKey, draft.optString("profile"));
-            editor.apply();
-            saved.run();
-            dialog.dismiss();
-        });
         load(false);
     }
 
@@ -105,20 +101,47 @@ final class KeyboardMappingDialog {
     }
 
     private TextView text(String value) {
-        return ui.text(value, 14, false);
+        TextView tv = ui.text(value, 14, false);
+        tv.setTextColor(SessionControls.GLASS_TEXT_PRIMARY);
+        return tv;
     }
 
     private void picker(String label, String op, int row, int selected, String... values) {
-        Spinner picker = new Spinner(context, Spinner.MODE_DIALOG);
+        Spinner picker = new Spinner(context, Spinner.MODE_DROPDOWN);
         picker.setPrompt(label);
-        ArrayAdapter<String> adapter = new ArrayAdapter<>(context, android.R.layout.simple_spinner_item, values);
-        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        picker.setPopupBackgroundDrawable(SessionControls.glassShape(ui,
+                SessionControls.GLASS_CARD, SessionControls.GLASS_HAIRLINE_STRONG, 12));
+        picker.setBackground(SessionControls.glassShape(ui,
+                SessionControls.GLASS_CONTROL, SessionControls.GLASS_HAIRLINE, 10));
+        picker.setPadding(ui.dp(10), ui.dp(4), ui.dp(10), ui.dp(4));
+        ArrayAdapter<String> adapter = new ArrayAdapter<String>(context, android.R.layout.simple_spinner_item, values) {
+            @Override public View getView(int position, View convertView, ViewGroup parent) {
+                TextView tv = (TextView) super.getView(position, convertView, parent);
+                tv.setTextColor(SessionControls.GLASS_TEXT_PRIMARY);
+                tv.setTextSize(14);
+                tv.setSingleLine(true);
+                tv.setGravity(Gravity.CENTER_VERTICAL);
+                return tv;
+            }
+            @Override public View getDropDownView(int position, View convertView, ViewGroup parent) {
+                TextView tv = (TextView) super.getDropDownView(position, convertView, parent);
+                tv.setTextColor(SessionControls.GLASS_TEXT_PRIMARY);
+                tv.setTextSize(14);
+                tv.setMinHeight(ui.dp(44));
+                tv.setGravity(Gravity.CENTER_VERTICAL);
+                tv.setPadding(ui.dp(14), ui.dp(8), ui.dp(14), ui.dp(8));
+                tv.setBackgroundColor(position == selected
+                        ? SessionControls.GLASS_ACCENT_SOFT : SessionControls.GLASS_CARD);
+                return tv;
+            }
+        };
         picker.setAdapter(adapter);
         picker.setSelection(selected);
         LinearLayout line = ui.row();
         line.setMinimumHeight(ui.dp(48));
+        line.setPadding(0, ui.dp(4), 0, ui.dp(4));
         line.addView(text(label), new LinearLayout.LayoutParams(0, -2, 2));
-        line.addView(picker, new LinearLayout.LayoutParams(0, -2, 3));
+        line.addView(picker, new LinearLayout.LayoutParams(0, ui.dp(42), 3));
         content.addView(line);
         picker.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             public void onNothingSelected(AdapterView<?> parent) {}
@@ -133,7 +156,7 @@ final class KeyboardMappingDialog {
         JSONArray selected = draft.optJSONArray("selected");
         JSONArray sources = draft.optJSONArray("sources");
         JSONArray targets = draft.optJSONArray("targets");
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(selected != null);
+        dialog.setPositiveEnabled(selected != null);
         if (selected == null || sources == null || targets == null) {
             content.addView(text(tr("保存失败，请重试")));
             return;
@@ -149,7 +172,7 @@ final class KeyboardMappingDialog {
         }
         ui.gap(content, 8);
         TextView note = ui.text(device && !reset ? tr("仅此设备") : tr("部分快捷键可能只在本机生效，远端不会响应。"), 12, false);
-        note.setTextColor(ui.secondary);
+        note.setTextColor(SessionControls.GLASS_TEXT_SECONDARY);
         content.addView(note);
     }
 }

@@ -339,11 +339,17 @@ final class RemoteKeyboard extends LinearLayout {
 
     private int keyAreaHeight() {
         int height = heights.get(sizeKey(), 0);
+        int parentHeight = getParent() instanceof View ? ((View) getParent()).getMeasuredHeight() : 0;
         if (height == 0) {
             Configuration c = getResources().getConfiguration();
-            height = ui.dp(c.screenWidthDp > c.screenHeightDp ? 240 : 292);
+            if (c.screenWidthDp > c.screenHeightDp) {
+                int fallback = parentHeight > 0 ? parentHeight : getResources().getDisplayMetrics().heightPixels;
+                height = Math.min(ui.dp(240), Math.max(ui.dp(172), Math.round(fallback * 0.54f)));
+            } else {
+                height = ui.dp(292);
+            }
         }
-        int available = getParent() instanceof View ? ((View) getParent()).getMeasuredHeight() - ui.dp(40) : height;
+        int available = parentHeight > 0 ? parentHeight - ui.dp(40) : height;
         return available > 0 ? Math.min(height, available) : height;
     }
 

@@ -182,7 +182,9 @@ final class SessionControls extends FrameLayout implements RemoteVideoView.Deskt
     private View drawerScrim;
     private final SideControlDrawer drawer;
     private boolean drawerOpen;
+    private boolean drawerClosing;
 
+    private FrameLayout keymapEditorHost;
     private FloatingKeymapEditor keymapEditor;
     private View filePanelScrim;
     private LinearLayout filePanel;
@@ -343,9 +345,11 @@ final class SessionControls extends FrameLayout implements RemoteVideoView.Deskt
         drawer.setVisibility(GONE);
         drawer.setClickable(true);
         drawer.setOnGenericMotionListener(CONSUME_MOUSE_BUTTONS);
-        int initialDrawerWidth = Math.min(ui.dp(336),
-                (int) (getResources().getDisplayMetrics().widthPixels * 0.86f));
-        addView(drawer, new LayoutParams(initialDrawerWidth, LayoutParams.MATCH_PARENT, Gravity.END));
+        int initialDrawerWidth = drawerWidth(getResources().getDisplayMetrics().widthPixels);
+        LayoutParams drawerLp = new LayoutParams(initialDrawerWidth, LayoutParams.MATCH_PARENT, Gravity.END);
+        int drawerMargin = ui.dp(8);
+        drawerLp.setMargins(0, drawerMargin, drawerMargin, drawerMargin);
+        addView(drawer, drawerLp);
     }
 
     private View createDockAction(String iconName, String title, Runnable action) {
@@ -404,7 +408,7 @@ final class SessionControls extends FrameLayout implements RemoteVideoView.Deskt
     }
 
     private void updateEdgeDockVisibility() {
-        boolean hide = pictureInPicture || keymapEditor != null || keyboard.isOpen() || filePanel != null;
+        boolean hide = pictureInPicture || drawerOpen || keymapEditor != null || keyboard.isOpen() || filePanel != null;
         edgeDock.setVisibility(hide ? GONE : VISIBLE);
     }
 
@@ -549,6 +553,13 @@ final class SessionControls extends FrameLayout implements RemoteVideoView.Deskt
         edgeDock.setTranslationY(visualY - padTop);
     }
 
+    private void finishCloseDrawer() {
+        drawerClosing = false;
+        drawerScrim.setVisibility(GONE);
+        drawer.setVisibility(GONE);
+        updateEdgeDockVisibility();
+    }
+
     void openDrawer() {
         if (pictureInPicture) return;
         if (gameSession != null) gameSession.cancelTextFocus();
@@ -556,7 +567,9 @@ final class SessionControls extends FrameLayout implements RemoteVideoView.Deskt
         closeFilePanel(false);
         keymapUpdated.run();
         drawer.resetToMain();
+        boolean wasVisible = drawer.getVisibility() == VISIBLE;
         drawerOpen = true;
+        drawerClosing = false;
         updateEdgeDockVisibility();
         drawerScrim.setVisibility(VISIBLE);
         drawer.setVisibility(VISIBLE);
@@ -569,10 +582,13 @@ final class SessionControls extends FrameLayout implements RemoteVideoView.Deskt
         lp.width = dw;
         drawer.setLayoutParams(lp);
 
-        drawer.animate().cancel();
-        drawerScrim.animate().cancel();
-        drawer.setTranslationX(dw);
-        drawerScrim.setAlpha(0f);
+        drawer.animate().setListener(null).cancel();
+        drawerScrim.animate().setListener(null).cancel();
+        // 关闭途中快速重开时保留当前位移与遮罩透明度，避免瞬移闪烁。
+        if (!wasVisible) {
+            drawer.setTranslationX(dw + ui.dp(8));
+            drawerScrim.setAlpha(0f);
+        }
         drawerScrim.animate().alpha(1f).setDuration(200).start();
         drawer.animate()
                 .translationX(0f)
@@ -586,22 +602,60 @@ final class SessionControls extends FrameLayout implements RemoteVideoView.Deskt
     void closeDrawer() {
         if (!drawerOpen) return;
         drawerOpen = false;
+        drawerClosing = true;
         drawer.closeDialogs();
-        int dw = Math.max(ui.dp(280), drawer.getWidth());
-        drawerScrim.animate().cancel();
-        drawer.animate().cancel();
-        drawerScrim.animate().alpha(0f).setDuration(160)
-                .withEndAction(() -> {
-                    if (!drawerOpen) drawerScrim.setVisibility(GONE);
-                }).start();
-        drawer.animate().translationX(dw).setDuration(180)
+        int dw = drawerWidth(getWidth());
+        drawerScrim.animate().setListener(null).cancel();
+        drawer.animate().setListener(null).cancel();
+        drawerScrim.animate().alpha(0f).setDuration(160).start();
+        drawer.animate().translationX(dw + ui.dp(8)).setDuration(180)
                 .setInterpolator(new PathInterpolator(0.22f, 1f, 0.36f, 1f))
-                .withEndAction(() -> {
-                    if (!drawerOpen) drawer.setVisibility(GONE);
+                .setListener(new android.animation.AnimatorListenerAdapter() {
+                    private boolean canceled;
+
+                    @Override public void onAnimationCancel(android.animation.Animator animation) {
+                        canceled = true;
+                        if (!drawerOpen) drawerClosing = false;
+                    }
+
+                    @Override public void onAnimationEnd(android.animation.Animator animation) {
+                        if (!canceled && !drawerOpen) finishCloseDrawer();
+                    }
                 }).start();
-        updateEdgeDockVisibility();
         positionMouse();
         keymapUpdated.run();
+    }
+
+    void attachKeymapEditorHost(FrameLayout host) {
+        if (keymapEditorHost == host) return;
+        if (keymapEditor != null) {
+            removeKeymapEditorFromParent();
+            ViewGroup nextHost = host != null ? host : this;
+            nextHost.addView(keymapEditor, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+            keymapEditor.bringToFront();
+        }
+        keymapEditorHost = host;
+        syncKeymapEditorInsets();
+    }
+
+    private void removeKeymapEditorFromParent() {
+        if (keymapEditor == null) return;
+        android.view.ViewParent parent = keymapEditor.getParent();
+        if (parent instanceof ViewGroup vg) {
+            vg.removeView(keymapEditor);
+        }
+    }
+
+    void syncKeymapEditorInsets() {
+        if (keymapEditor == null) return;
+        if (keymapEditor.getParent() == this) {
+            keymapEditor.setSafeInsets(0, 0, 0, 0);
+            return;
+        }
+        int[] off = fullScreenOffsets();
+        keymapEditor.setSafeInsets(
+                off[0] + getPaddingLeft(), off[1] + getPaddingTop(),
+                off[2] + getPaddingRight(), off[3] + getPaddingBottom());
     }
 
     void openKeymapEditor() {
@@ -622,7 +676,9 @@ final class SessionControls extends FrameLayout implements RemoteVideoView.Deskt
                     }
                 });
         keymapEditor.setOnGenericMotionListener(CONSUME_MOUSE_BUTTONS);
-        addView(keymapEditor, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+        ViewGroup host = keymapEditorHost != null ? keymapEditorHost : this;
+        host.addView(keymapEditor, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+        syncKeymapEditorInsets();
         keymapEditor.bringToFront();
         updateEdgeDockVisibility();
         positionMouse();
@@ -630,12 +686,18 @@ final class SessionControls extends FrameLayout implements RemoteVideoView.Deskt
     }
 
     private void closeKeymapEditor() {
+        closeKeymapEditor(true);
+    }
+
+    private void closeKeymapEditor(boolean restoreMouse) {
         if (keymapEditor == null) return;
-        removeView(keymapEditor);
+        removeKeymapEditorFromParent();
         keymapEditor = null;
         updateEdgeDockVisibility();
-        positionMouse();
-        keymapUpdated.run();
+        if (restoreMouse) {
+            positionMouse();
+            keymapUpdated.run();
+        }
     }
 
     void openFilePanel(String page) {
@@ -653,47 +715,67 @@ final class SessionControls extends FrameLayout implements RemoteVideoView.Deskt
         filePanelScrim.setOnGenericMotionListener(CONSUME_MOUSE_BUTTONS);
         addView(filePanelScrim, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
-        filePanel = ui.column();
-        filePanel.setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12));
-        ui.card(filePanel, 16);
-        filePanel.setElevation(ui.dp(12));
+        MobileUi glassUi = new MobileUi(getContext(), true);
+        filePanel = glassUi.column();
+        filePanel.setPadding(glassUi.dp(14), glassUi.dp(12), glassUi.dp(14), glassUi.dp(12));
+        filePanel.setBackground(glassShape(glassUi, GLASS_SURFACE_92, Color.TRANSPARENT, 16));
+        filePanel.setForeground(glassShape(glassUi, Color.TRANSPARENT, GLASS_HAIRLINE, 16));
+        filePanel.setClipToOutline(true);
+        filePanel.setElevation(glassUi.dp(12));
         filePanel.setClickable(true);
         filePanel.setOnGenericMotionListener(CONSUME_MOUSE_BUTTONS);
 
-        LinearLayout header = ui.row();
+        LinearLayout header = glassUi.row();
         if ("browser".equals(filePanelPage)) {
-            View backBtn = ui.iconButton("back", L10n.tr("文件传输"), () -> openFilePanel("files"));
+            FrameLayout backBtn = new FrameLayout(getContext());
+            backBtn.setBackground(glassShape(glassUi, GLASS_CONTROL, GLASS_HAIRLINE, 12));
+            backBtn.addView(glassUi.icon("back", GLASS_TEXT_PRIMARY),
+                    new LayoutParams(glassUi.dp(18), glassUi.dp(18), Gravity.CENTER));
+            backBtn.setContentDescription(L10n.tr("文件传输"));
+            backBtn.setClickable(true);
+            backBtn.setFocusable(true);
+            backBtn.setOnClickListener(v -> openFilePanel("files"));
             bindPressScale(backBtn);
-            header.addView(backBtn, ui.size(44, 44));
+            LinearLayout.LayoutParams blp = glassUi.size(38, 38);
+            blp.rightMargin = glassUi.dp(8);
+            header.addView(backBtn, blp);
         }
-        TextView title = ui.text(L10n.tr("browser".equals(filePanelPage) ? "远端文件" : "文件传输"), 16, true);
+        TextView title = glassUi.text(L10n.tr("browser".equals(filePanelPage) ? "远端文件" : "文件传输"), 16, true);
+        title.setTextColor(GLASS_TEXT_PRIMARY);
         title.setSingleLine(true);
         title.setEllipsize(android.text.TextUtils.TruncateAt.END);
         header.addView(title, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1));
-        View closeBtn = ui.iconButton("close", L10n.tr("关闭"), this::closeFilePanel);
+        FrameLayout closeBtn = new FrameLayout(getContext());
+        closeBtn.setBackground(glassShape(glassUi, GLASS_CONTROL, GLASS_HAIRLINE, 12));
+        closeBtn.addView(glassUi.icon("close", GLASS_TEXT_PRIMARY),
+                new LayoutParams(glassUi.dp(18), glassUi.dp(18), Gravity.CENTER));
+        closeBtn.setContentDescription(L10n.tr("关闭"));
+        closeBtn.setClickable(true);
+        closeBtn.setFocusable(true);
+        closeBtn.setOnClickListener(v -> closeFilePanel());
         bindPressScale(closeBtn);
-        header.addView(closeBtn, ui.size(44, 44));
+        header.addView(closeBtn, glassUi.size(38, 38));
         filePanel.addView(header);
-        ui.gap(filePanel, 8);
+        glassUi.gap(filePanel, 8);
 
         if ("browser".equals(filePanelPage)) {
-            remoteList = new RemoteFileList(ui, filePanel, gameSession, () -> openFilePanel("files"));
+            remoteList = new RemoteFileList(glassUi, filePanel, gameSession, () -> openFilePanel("files"));
         } else {
             if (!gameSession.isViewOnly()) {
-                LinearLayout buttons = ui.row();
-                View sendBtn = FileUi.button(ui, "upload", L10n.tr("发送文件"), Color.WHITE,
-                        ui.primaryFill, actions::sendFile);
+                LinearLayout buttons = glassUi.row();
+                View sendBtn = FileUi.button(glassUi, "upload", L10n.tr("发送文件"), Color.WHITE,
+                        glassUi.primaryFill, actions::sendFile);
                 bindPressScale(sendBtn);
-                buttons.addView(sendBtn, new LinearLayout.LayoutParams(0, ui.dp(48), 1));
-                buttons.addView(new View(getContext()), ui.size(10, 1));
-                View browseBtn = FileUi.button(ui, "display", L10n.tr("远端文件"), ui.ink,
-                        ui.control, () -> openFilePanel("browser"));
+                buttons.addView(sendBtn, new LinearLayout.LayoutParams(0, glassUi.dp(48), 1));
+                buttons.addView(new View(getContext()), glassUi.size(10, 1));
+                View browseBtn = FileUi.button(glassUi, "display", L10n.tr("远端文件"), GLASS_TEXT_PRIMARY,
+                        GLASS_CONTROL, () -> openFilePanel("browser"));
                 bindPressScale(browseBtn);
-                buttons.addView(browseBtn, new LinearLayout.LayoutParams(0, ui.dp(48), 1));
+                buttons.addView(browseBtn, new LinearLayout.LayoutParams(0, glassUi.dp(48), 1));
                 filePanel.addView(buttons);
-                ui.gap(filePanel, 8);
+                glassUi.gap(filePanel, 8);
             }
-            fileList = new SessionFileList(ui, gameSession.files, actions::saveFile,
+            fileList = new SessionFileList(glassUi, gameSession.files, actions::saveFile,
                     gameSession.isViewOnly() ? null : gameSession::retryFile);
             fileList.attach(filePanel);
         }
@@ -1049,8 +1131,10 @@ final class SessionControls extends FrameLayout implements RemoteVideoView.Deskt
                     float anchorX = !Float.isNaN(collapsedMouseX) ? collapsedMouseX : prevX;
                     float anchorY = !Float.isNaN(collapsedMouseY) ? collapsedMouseY : prevY;
                     if (gameVideo != null && Float.isFinite(anchorX) && Float.isFinite(anchorY) && w > 0 && h > 0) {
-                        int parentLeft = bar.getParent() instanceof View ? ((View) bar.getParent()).getLeft() : 0;
-                        int parentTop = bar.getParent() instanceof View ? ((View) bar.getParent()).getTop() : 0;
+                        int parentLeft = bar.getParent() instanceof View
+                                ? ((View) bar.getParent()).getLeft() + ((View) bar.getParent()).getPaddingLeft() : 0;
+                        int parentTop = bar.getParent() instanceof View
+                                ? ((View) bar.getParent()).getTop() + ((View) bar.getParent()).getPaddingTop() : 0;
                         float targetCursorX = anchorX + parentLeft - ui.dp(bar.coupledOffsetXDp());
                         float targetCursorY = anchorY + parentTop - ui.dp(bar.coupledOffsetYDp());
                         gameVideo.moveCursorToScreenPosition(targetCursorX, targetCursorY);
@@ -1335,12 +1419,15 @@ final class SessionControls extends FrameLayout implements RemoteVideoView.Deskt
 
     private int drawerWidth(int viewportWidth) {
         int screen = getResources().getDisplayMetrics().widthPixels;
-        int viewport = viewportWidth > 0 ? viewportWidth : screen;
-        return Math.max(ui.dp(200), Math.min(ui.dp(336), (int) (viewport * 0.86f)));
+        int availableW = viewportWidth > 0 ? viewportWidth : screen;
+        return Math.max(ui.dp(200), Math.min(ui.dp(336), (int) ((availableW - ui.dp(16)) * 0.88f)));
     }
 
     void constrainPanels() {
         cancelMouseInput();
+        if (!drawerOpen && drawer.getVisibility() == VISIBLE && !drawerClosing) {
+            finishCloseDrawer();
+        }
         if (drawerOpen) {
             ViewGroup.LayoutParams lp = drawer.getLayoutParams();
             lp.width = drawerWidth(getWidth());
@@ -1354,8 +1441,24 @@ final class SessionControls extends FrameLayout implements RemoteVideoView.Deskt
             filePanel.setLayoutParams(flp);
         }
         if (keyboard.isOpen()) requestLayout();
+        syncKeymapEditorInsets();
         positionEdgeDock();
         positionMouse();
+    }
+
+    private int[] fullScreenOffsets() {
+        int offL = 0, offT = 0, offR = 0, offB = 0;
+        android.view.ViewParent p1 = getParent();
+        if (p1 instanceof View rootV) {
+            android.view.ViewParent p2 = rootV.getParent();
+            if (p2 instanceof View safeV) {
+                offL = safeV.getPaddingLeft();
+                offT = safeV.getPaddingTop();
+                offR = safeV.getPaddingRight();
+                offB = safeV.getPaddingBottom();
+            }
+        }
+        return new int[]{offL, offT, offR, offB};
     }
 
     @Override protected void onMeasure(int widthSpec, int heightSpec) {
@@ -1396,6 +1499,7 @@ final class SessionControls extends FrameLayout implements RemoteVideoView.Deskt
         if (keyboard.isOpen() && (safeLeftPx > 0 || safeRightPx > 0)) {
             keyboard.layout(-safeLeftPx, keyboard.getTop(), getWidth() + safeRightPx, keyboard.getBottom());
         }
+        syncKeymapEditorInsets();
         keyboardInsetChanged.accept(keyboard.isOpen() ? getHeight() - keyboard.getTop() : 0);
         positionEdgeDock();
         positionMouse();
@@ -1407,6 +1511,7 @@ final class SessionControls extends FrameLayout implements RemoteVideoView.Deskt
         setClipToPadding(false);
         setPadding(safe.left - pad.left, safe.top - pad.top, safe.right - pad.right, safe.bottom - pad.bottom);
         updateGamePadInsets();
+        syncKeymapEditorInsets();
         List<SessionCutout> next = new ArrayList<>();
         if (display != null) {
             int gap = ui.dp(4);
@@ -1437,13 +1542,23 @@ final class SessionControls extends FrameLayout implements RemoteVideoView.Deskt
     @Override protected void onDetachedFromWindow() {
         getViewTreeObserver().removeOnGlobalLayoutListener(legacyKeyboardLayout);
         releaseTransientInputs();
+        closeKeymapEditor(false);
         closeFilePanel(false);
+        drawer.animate().setListener(null).cancel();
+        drawerScrim.animate().setListener(null).cancel();
+        drawerClosing = false;
+        if (!drawerOpen && drawer.getVisibility() == VISIBLE && !drawerClosing) {
+            finishCloseDrawer();
+        }
         drawer.closeDialogs();
         super.onDetachedFromWindow();
     }
 
     @Override protected void onSizeChanged(int width, int height, int oldWidth, int oldHeight) {
         super.onSizeChanged(width, height, oldWidth, oldHeight);
+        if (!drawerOpen && drawer.getVisibility() == VISIBLE && !drawerClosing) {
+            finishCloseDrawer();
+        }
         post(this::constrainPanels);
     }
 

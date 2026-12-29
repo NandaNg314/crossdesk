@@ -8,13 +8,25 @@ struct RemoteShortcutPanel: View {
     var pasteClipboard: (() -> Void)? = nil
     let dismiss: () -> Void
     let manage: () -> Void
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var category = "common"
     private let groups = ["common", "keys", "system", "mine"]
     private let labels = ["常用", "按键", "系统", "我的"]
     private var platform: String { session.remotePlatform.rawValue }
     private var items: [RemoteShortcut] { store.items(platform: platform).filter { $0.group == category } }
 
+    private var categoryPicker: some View {
+        SettingsSegments(
+            labels: labels.map { NSLocalizedString($0, comment: "") },
+            selectedIndex: groups.firstIndex(of: category),
+            forcedDark: true
+        ) { index in
+            if groups.indices.contains(index) { category = groups[index] }
+        }
+    }
+
     var body: some View {
+        let isCompactHeight = verticalSizeClass == .compact
         VStack(spacing: 0) {
             RemoteKeyboardToolbar(
                 activeTab: .shortcuts,
@@ -25,11 +37,22 @@ struct RemoteShortcutPanel: View {
                 dismiss: dismiss
             )
             VStack(spacing: 6) {
-                Picker(NSLocalizedString("快捷键", comment: ""), selection: $category) {
-                    ForEach(Array(groups.enumerated()), id: \.element) { index, group in
-                        Text(NSLocalizedString(labels[index], comment: "")).tag(group)
+                if isCompactHeight {
+                    HStack(spacing: 6) {
+                        categoryPicker
+                        Button(NSLocalizedString("管理与自定义", comment: ""), action: manage)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(FloatingGlass.accent)
+                            .padding(.horizontal, 8)
+                            .frame(minHeight: 32)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .background(FloatingGlass.controlFill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(FloatingGlass.controlBorder, lineWidth: 0.8))
+                            .disabled(!RemoteShortcut.platforms.contains(platform))
                     }
-                }.pickerStyle(.segmented)
+                } else {
+                    categoryPicker
+                }
                 if category == "system" && platform == "linux" {
                     Picker(NSLocalizedString("选择桌面方案", comment: ""), selection: Binding(get: { store.desktop }, set: { store.desktop = $0 })) {
                         Text(NSLocalizedString("选择桌面方案", comment: "")).tag("")
@@ -62,7 +85,7 @@ struct RemoteShortcutPanel: View {
                                                 .minimumScaleFactor(0.75)
                                         }
                                         .multilineTextAlignment(.center)
-                                        .frame(maxWidth: .infinity, minHeight: 56)
+                                        .frame(maxWidth: .infinity, minHeight: isCompactHeight ? 40 : 56)
                                         .padding(.horizontal, 4)
                                         .background(RemoteKeyboardPalette.characterKey, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                                         .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(FloatingGlass.cardBorder))
@@ -77,13 +100,15 @@ struct RemoteShortcutPanel: View {
                         }
                     }
                 }
-                HStack(spacing: 6) {
-                    Text(RemoteShortcut.platformName(platform)).font(.caption).foregroundStyle(FloatingGlass.textSecondary)
-                    Spacer(minLength: 0)
-                    Button(NSLocalizedString("管理与自定义", comment: ""), action: manage)
-                        .font(.subheadline).foregroundStyle(MobileTheme.accent).frame(minHeight: 44)
-                        .disabled(!RemoteShortcut.platforms.contains(platform))
-                }.frame(height: 44)
+                if !isCompactHeight {
+                    HStack(spacing: 6) {
+                        Text(RemoteShortcut.platformName(platform)).font(.caption).foregroundStyle(FloatingGlass.textSecondary)
+                        Spacer(minLength: 0)
+                        Button(NSLocalizedString("管理与自定义", comment: ""), action: manage)
+                            .font(.subheadline).foregroundStyle(MobileTheme.accent).frame(minHeight: 44)
+                            .disabled(!RemoteShortcut.platforms.contains(platform))
+                    }.frame(height: 44)
+                }
             }
             .padding(.horizontal, 6)
             .padding(.top, 6)

@@ -1,7 +1,6 @@
 package cn.crossdesk.mobile;
 
 import android.annotation.SuppressLint;
-import android.app.AlertDialog;
 import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.Canvas;
@@ -58,6 +57,11 @@ final class FloatingKeymapEditor extends FrameLayout {
     private final SeekBar sizeSeek;
     private final TextView opacityValueLabel;
     private final SeekBar opacitySeek;
+    private final LinearLayout slidersBox;
+    private final LinearLayout sizeRow;
+    private final LinearLayout opRow;
+    private final View sliderSpacer;
+    private int safeLeft, safeTop, safeRight, safeBottom;
 
     private String selectedWidgetId;
     private boolean updatingSliders;
@@ -106,7 +110,10 @@ final class FloatingKeymapEditor extends FrameLayout {
         // Top Frosted Bar
         topShell = new FrameLayout(context);
         topShell.setBackground(SessionControls.glassShape(
-                ui, SessionControls.GLASS_SURFACE_92, SessionControls.GLASS_HAIRLINE, 14));
+                ui, SessionControls.GLASS_SURFACE_92, Color.TRANSPARENT, 14));
+        topShell.setForeground(SessionControls.glassShape(
+                ui, Color.TRANSPARENT, SessionControls.GLASS_HAIRLINE, 14));
+        topShell.setClipToOutline(true);
         topShell.setElevation(ui.dp(12));
         topShell.setPadding(ui.dp(6), ui.dp(6), ui.dp(6), ui.dp(6));
 
@@ -188,8 +195,9 @@ final class FloatingKeymapEditor extends FrameLayout {
 
         ui.gap(propertyCard, 8);
 
-        // Size slider row（独立成行，390dp 竖屏与平板横屏均不拥挤）
-        LinearLayout sizeRow = ui.row();
+        // 大小 / 透明度滑块容器：横屏矮高度(<440dp)合并为左右双列同行排布，否则上下两行
+        slidersBox = ui.column();
+        sizeRow = ui.row();
         TextView sizeCap = label(L10n.tr("大小"), 12, false, SessionControls.GLASS_TEXT_SECONDARY);
         sizeRow.addView(sizeCap, ui.size(36, -2));
         sizeSeek = new SeekBar(context);
@@ -202,12 +210,12 @@ final class FloatingKeymapEditor extends FrameLayout {
         sizeValueLabel.setGravity(Gravity.END);
         sizeValueLabel.setFontFeatureSettings("tnum");
         sizeRow.addView(sizeValueLabel, ui.size(38, -2));
-        propertyCard.addView(sizeRow);
+        slidersBox.addView(sizeRow, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
 
-        ui.gap(propertyCard, 4);
+        sliderSpacer = new View(context);
+        slidersBox.addView(sliderSpacer, new LinearLayout.LayoutParams(1, ui.dp(4)));
 
-        // Opacity slider row
-        LinearLayout opRow = ui.row();
+        opRow = ui.row();
         TextView opCap = label(L10n.tr("透明"), 12, false, SessionControls.GLASS_TEXT_SECONDARY);
         opRow.addView(opCap, ui.size(36, -2));
         opacitySeek = new SeekBar(context);
@@ -220,7 +228,8 @@ final class FloatingKeymapEditor extends FrameLayout {
         opacityValueLabel.setGravity(Gravity.END);
         opacityValueLabel.setFontFeatureSettings("tnum");
         opRow.addView(opacityValueLabel, ui.size(38, -2));
-        propertyCard.addView(opRow);
+        slidersBox.addView(opRow, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+        propertyCard.addView(slidersBox);
 
         SeekBar.OnSeekBarChangeListener seekListener = new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
@@ -252,8 +261,8 @@ final class FloatingKeymapEditor extends FrameLayout {
             if (v.getVisibility() == GONE) return;
             int barHeight = bottom - top;
             if (barHeight <= 0) return;
-            int targetTopMargin = barHeight + ui.dp(8);
             LayoutParams propLp = (LayoutParams) propertyCard.getLayoutParams();
+            int targetTopMargin = computePropertyTopMargin(propLp.gravity, barHeight);
             if (propLp.topMargin != targetTopMargin) {
                 propLp.topMargin = targetTopMargin;
                 propertyCard.post(propertyCard::requestLayout);
@@ -263,14 +272,59 @@ final class FloatingKeymapEditor extends FrameLayout {
         renderStage();
     }
 
+    void setSafeInsets(int left, int top, int right, int bottom) {
+        int nl = Math.max(0, left), nt = Math.max(0, top), nr = Math.max(0, right), nb = Math.max(0, bottom);
+        if (safeLeft == nl && safeTop == nt && safeRight == nr && safeBottom == nb) return;
+        safeLeft = nl; safeTop = nt; safeRight = nr; safeBottom = nb;
+        LayoutParams topLp = (LayoutParams) topShell.getLayoutParams();
+        topLp.setMargins(safeLeft + ui.dp(8), safeTop + ui.dp(8), safeRight + ui.dp(8), 0);
+        topShell.setLayoutParams(topLp);
+        LayoutParams propLp = (LayoutParams) propertyCard.getLayoutParams();
+        int barH = topShell.getVisibility() != GONE ? topShell.getMeasuredHeight() : 0;
+        propLp.setMargins(safeLeft + ui.dp(10), computePropertyTopMargin(propLp.gravity, barH),
+                safeRight + ui.dp(10), safeBottom + ui.dp(10));
+        propertyCard.setLayoutParams(propLp);
+    }
+
+    private int computePropertyTopMargin(int gravity, int barHeight) {
+        boolean dockedTop = (gravity & Gravity.VERTICAL_GRAVITY_MASK) == Gravity.TOP;
+        if (!dockedTop) return safeTop + ui.dp(8);
+        int h = barHeight > 0 ? barHeight : ui.dp(60);
+        return safeTop + ui.dp(8) + h + ui.dp(8);
+    }
+
     @Override protected void onMeasure(int widthSpec, int heightSpec) {
-        int maxW = Math.max(ui.dp(180), MeasureSpec.getSize(widthSpec) - ui.dp(20));
+        int w = MeasureSpec.getSize(widthSpec);
+        int h = MeasureSpec.getSize(heightSpec);
+        float density = getResources().getDisplayMetrics().density;
+        boolean compactLandscape = density > 0 && (h / density) < 440f;
+        int wantOrientation = compactLandscape ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL;
+        if (slidersBox.getOrientation() != wantOrientation) {
+            slidersBox.setOrientation(wantOrientation);
+            LinearLayout.LayoutParams sLp = (LinearLayout.LayoutParams) sizeRow.getLayoutParams();
+            LinearLayout.LayoutParams oLp = (LinearLayout.LayoutParams) opRow.getLayoutParams();
+            LinearLayout.LayoutParams gapLp = (LinearLayout.LayoutParams) sliderSpacer.getLayoutParams();
+            if (compactLandscape) {
+                sLp.width = 0; sLp.weight = 1f;
+                oLp.width = 0; oLp.weight = 1f;
+                gapLp.width = ui.dp(12); gapLp.height = 1;
+            } else {
+                sLp.width = LayoutParams.MATCH_PARENT; sLp.weight = 0f;
+                oLp.width = LayoutParams.MATCH_PARENT; oLp.weight = 0f;
+                gapLp.width = 1; gapLp.height = ui.dp(4);
+            }
+            sizeRow.setLayoutParams(sLp);
+            opRow.setLayoutParams(oLp);
+            sliderSpacer.setLayoutParams(gapLp);
+        }
+        int maxW = Math.max(ui.dp(180), w - safeLeft - safeRight - ui.dp(20));
         LayoutParams lp = (LayoutParams) propertyCard.getLayoutParams();
-        lp.width = Math.min(ui.dp(460), maxW);
-        // 顶部工具条高度随字号与内容变化，属性卡片避让使用实测高度 + 8dp。
+        lp.width = Math.min(ui.dp(compactLandscape ? 560 : 460), maxW);
         int measuredBar = topShell.getVisibility() != GONE ? topShell.getMeasuredHeight() : 0;
-        int topMargin = (measuredBar > 0 ? measuredBar : ui.dp(60)) + ui.dp(8);
-        if (lp.topMargin != topMargin) lp.topMargin = topMargin;
+        lp.leftMargin = safeLeft + ui.dp(10);
+        lp.rightMargin = safeRight + ui.dp(10);
+        lp.bottomMargin = safeBottom + ui.dp(10);
+        lp.topMargin = computePropertyTopMargin(lp.gravity, measuredBar);
         super.onMeasure(widthSpec, heightSpec);
     }
 
@@ -345,6 +399,8 @@ final class FloatingKeymapEditor extends FrameLayout {
         int targetGravity = (sel.normY > 0.64f ? Gravity.TOP : Gravity.BOTTOM) | Gravity.CENTER_HORIZONTAL;
         if (lp.gravity != targetGravity) {
             lp.gravity = targetGravity;
+            int barH = topShell.getVisibility() != GONE ? topShell.getMeasuredHeight() : 0;
+            lp.topMargin = computePropertyTopMargin(targetGravity, barH);
             propertyCard.setLayoutParams(lp);
         }
         updatingSliders = false;
@@ -472,41 +528,37 @@ final class FloatingKeymapEditor extends FrameLayout {
     }
 
     private void promptRenameProfile() {
-        EditText input = dialogInput(profileName, L10n.tr("输入方案名称"));
-        LinearLayout box = dialogPadding(input);
-        new AlertDialog.Builder(getContext())
-                .setTitle(L10n.tr("修改方案名称"))
-                .setView(box)
-                .setNegativeButton(L10n.tr("取消"), null)
-                .setPositiveButton(L10n.tr("确定"), (d, w) -> {
+        MobileUi.GlassDialog dialog = ui.glassDialog(L10n.tr("修改方案名称"));
+        EditText input = dialogInput(dialog, profileName, L10n.tr("输入方案名称"));
+        dialog.add(dialogPadding(input))
+                .buttons(L10n.tr("取消"), L10n.tr("确定"), false, () -> {
                     String val = input.getText().toString().trim();
                     if (!val.isEmpty()) {
                         profileName = FloatingKeymapStore.truncateCodePoints(val, 32);
                         profileNameLabel.setText(profileName);
                     }
-                }).show();
+                })
+                .show();
     }
 
     private void promptEditSelectedLabel() {
         FloatingKeymapStore.Widget sel = findSelected();
         if (sel == null) return;
-        EditText input = dialogInput(sel.label, sel.displayLabel(platform));
+        MobileUi.GlassDialog dialog = ui.glassDialog(L10n.tr("自定义按钮文字"));
+        EditText input = dialogInput(dialog, sel.label, sel.displayLabel(platform));
         input.setFilters(new InputFilter[]{new InputFilter.LengthFilter(24)});
-        LinearLayout box = dialogPadding(input);
-        new AlertDialog.Builder(getContext())
-                .setTitle(L10n.tr("自定义按钮文字"))
-                .setView(box)
-                .setNegativeButton(L10n.tr("取消"), null)
-                .setNeutralButton(L10n.tr("恢复默认"), (d, w) -> {
+        dialog.add(dialogPadding(input))
+                .buttons3(L10n.tr("取消"), L10n.tr("恢复默认"), L10n.tr("确定"), false, true, () -> {
                     sel.label = "";
                     updatePropertyBar(sel);
                     renderStage();
-                })
-                .setPositiveButton(L10n.tr("确定"), (d, w) -> {
+                    dialog.dismiss();
+                }, () -> {
                     sel.label = FloatingKeymapStore.truncateCodePoints(input.getText().toString().trim(), 24);
                     updatePropertyBar(sel);
                     renderStage();
-                }).show();
+                })
+                .show();
     }
 
     private void promptEditSelectedBinding() {
@@ -531,14 +583,13 @@ final class FloatingKeymapEditor extends FrameLayout {
 
     private void confirmClearAll() {
         if (workingWidgets.isEmpty()) return;
-        new AlertDialog.Builder(getContext())
-                .setTitle(L10n.tr("清空当前画布？"))
-                .setMessage(L10n.tr("清空后点击“保存”才会覆盖当前方案，点击“取消”可放弃更改。"))
-                .setNegativeButton(L10n.tr("取消"), null)
-                .setPositiveButton(L10n.tr("清空"), (d, w) -> {
+        ui.glassDialog(L10n.tr("清空当前画布？"))
+                .message(L10n.tr("清空后点击“保存”才会覆盖当前方案，点击“取消”可放弃更改。"))
+                .buttons(L10n.tr("取消"), L10n.tr("清空"), true, () -> {
                     workingWidgets.clear();
                     selectWidget(null);
-                }).show();
+                })
+                .show();
     }
 
     private void commitSave() {
@@ -563,9 +614,8 @@ final class FloatingKeymapEditor extends FrameLayout {
     }
 
     private void showSingleKeyPicker(int currentKey, java.util.function.Consumer<KeyCatalog.Entry> picked) {
-        AlertDialog[] holder = new AlertDialog[1];
+        MobileUi.GlassDialog dialog = ui.glassDialog(L10n.tr("选择按键"));
         LinearLayout root = ui.column();
-        root.setPadding(ui.dp(14), ui.dp(10), ui.dp(14), ui.dp(8));
 
         HorizontalScrollView catScroll = new HorizontalScrollView(getContext());
         catScroll.setHorizontalScrollBarEnabled(false);
@@ -574,11 +624,8 @@ final class FloatingKeymapEditor extends FrameLayout {
         root.addView(catScroll, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, ui.dp(44)));
         ui.gap(root, 8);
 
-        ScrollView keyScroll = new ScrollView(getContext());
-        keyScroll.setVerticalScrollBarEnabled(false);
         LinearLayout keyGrid = ui.column();
-        keyScroll.addView(keyGrid);
-        root.addView(keyScroll, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, ui.dp(240)));
+        root.addView(keyGrid, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
 
         String[] cats = KeyCatalog.categoryTitles();
         TextView[] catTabs = new TextView[cats.length];
@@ -586,8 +633,10 @@ final class FloatingKeymapEditor extends FrameLayout {
         java.util.function.IntConsumer selectCategory = catIndex -> {
             for (int i = 0; i < catTabs.length; i++) {
                 boolean active = i == catIndex;
-                catTabs[i].setTextColor(active ? Color.WHITE : ui.ink);
-                catTabs[i].setBackground(ui.background(active ? ui.primaryFill : ui.control, 10));
+                catTabs[i].setTextColor(active ? Color.WHITE : SessionControls.GLASS_TEXT_SECONDARY);
+                catTabs[i].setBackground(SessionControls.glassShape(ui,
+                        active ? SessionControls.GLASS_ACCENT : SessionControls.GLASS_CONTROL,
+                        active ? Color.TRANSPARENT : SessionControls.GLASS_HAIRLINE, 10));
             }
             keyGrid.removeAllViews();
             List<KeyCatalog.Entry> items = KeyCatalog.byCategory(catIndex);
@@ -606,16 +655,18 @@ final class FloatingKeymapEditor extends FrameLayout {
                     boolean active = entry.code == currentKey;
                     TextView btn = ui.action(KeyCatalog.isModifier(entry.code)
                                     ? KeyCatalog.modifierName(entry.code, platform) : entry.shortLabel,
-                            active ? Color.WHITE : ui.ink,
+                            active ? Color.WHITE : SessionControls.GLASS_TEXT_PRIMARY,
                             () -> {
-                                if (holder[0] != null) holder[0].dismiss();
+                                dialog.dismiss();
                                 picked.accept(entry);
                             });
                     btn.setTextSize(12);
                     btn.setMinHeight(ui.dp(44));
                     btn.setSingleLine(true);
                     btn.setEllipsize(TextUtils.TruncateAt.END);
-                    btn.setBackground(ui.background(active ? ui.primaryFill : ui.control, 10));
+                    btn.setBackground(SessionControls.glassShape(ui,
+                            active ? SessionControls.GLASS_ACCENT : SessionControls.GLASS_CONTROL,
+                            active ? Color.TRANSPARENT : SessionControls.GLASS_HAIRLINE, 10));
                     SessionControls.bindPressScale(btn);
                     row.addView(btn, cell);
                 }
@@ -634,7 +685,7 @@ final class FloatingKeymapEditor extends FrameLayout {
         }
         for (int i = 0; i < cats.length; i++) {
             final int cat = i;
-            TextView tab = ui.action(cats[i], ui.ink, () -> selectCategory.accept(cat));
+            TextView tab = ui.action(cats[i], SessionControls.GLASS_TEXT_PRIMARY, () -> selectCategory.accept(cat));
             tab.setTextSize(12);
             tab.setMinHeight(ui.dp(40));
             tab.setSingleLine(true);
@@ -647,10 +698,8 @@ final class FloatingKeymapEditor extends FrameLayout {
         }
         selectCategory.accept(initialCat);
 
-        holder[0] = new AlertDialog.Builder(getContext())
-                .setTitle(L10n.tr("选择按键"))
-                .setView(root)
-                .setNegativeButton(L10n.tr("取消"), null)
+        dialog.add(root)
+                .buttons(L10n.tr("取消"), null, false, null)
                 .show();
     }
 
@@ -659,8 +708,8 @@ final class FloatingKeymapEditor extends FrameLayout {
     }
 
     private void showComboBuilderDialog(FloatingKeymapStore.Widget existing) {
+        MobileUi.GlassDialog dialog = ui.glassDialog(L10n.tr(existing == null ? "添加组合键" : "编辑组合键"));
         LinearLayout body = ui.column();
-        body.setPadding(ui.dp(18), ui.dp(10), ui.dp(18), ui.dp(6));
 
         final boolean[] modChecked = new boolean[4];
         if (existing != null) {
@@ -674,19 +723,20 @@ final class FloatingKeymapEditor extends FrameLayout {
         }
         final int[] chosenKey = {existing != null ? existing.key : 'C'};
 
-        TextView preview = ui.text("", 14, true);
-        preview.setTextColor(ui.blue);
+        TextView preview = label("", 14, true, SessionControls.GLASS_ACCENT);
 
-        EditText customLabel = dialogInput(existing == null ? "" : existing.label, L10n.tr("自定义按钮文字（留空自动生成）"));
+        EditText customLabel = dialogInput(dialog, existing == null ? "" : existing.label,
+                L10n.tr("自定义按钮文字（留空自动生成）"));
         customLabel.setFilters(new InputFilter[]{new InputFilter.LengthFilter(24)});
 
-        TextView keyButton = ui.action("", ui.ink, null);
+        TextView keyButton = ui.action("", SessionControls.GLASS_TEXT_PRIMARY, null);
         keyButton.setTextSize(13);
         keyButton.setMinHeight(ui.dp(44));
         keyButton.setSingleLine(true);
         keyButton.setEllipsize(TextUtils.TruncateAt.END);
         keyButton.setPadding(ui.dp(10), 0, ui.dp(10), 0);
-        keyButton.setBackground(ui.background(ui.control, 10));
+        keyButton.setBackground(SessionControls.glassShape(ui,
+                SessionControls.GLASS_CONTROL, SessionControls.GLASS_HAIRLINE, 10));
         SessionControls.bindPressScale(keyButton);
 
         Runnable refreshPreview = () -> {
@@ -702,10 +752,8 @@ final class FloatingKeymapEditor extends FrameLayout {
         LinearLayout modRow = ui.row();
         for (int i = 0; i < 4; i++) {
             final int idx = i;
-            CheckBox cb = new CheckBox(getContext());
-            cb.setText(KeyCatalog.modifierName(KeyCatalog.MODIFIERS[i], platform));
+            CheckBox cb = dialog.checkBox(KeyCatalog.modifierName(KeyCatalog.MODIFIERS[i], platform), modChecked[i]);
             cb.setTextSize(12);
-            cb.setChecked(modChecked[i]);
             cb.setOnCheckedChangeListener((b, checked) -> {
                 modChecked[idx] = checked;
                 refreshPreview.run();
@@ -719,7 +767,7 @@ final class FloatingKeymapEditor extends FrameLayout {
             refreshPreview.run();
         }));
         keyRow.addView(keyButton, new LinearLayout.LayoutParams(0, ui.dp(44), 1f));
-        TextView clearKeyBtn = ui.action(L10n.tr("仅修饰键"), ui.secondary, () -> {
+        TextView clearKeyBtn = ui.action(L10n.tr("仅修饰键"), SessionControls.GLASS_TEXT_SECONDARY, () -> {
             chosenKey[0] = 0;
             refreshPreview.run();
         });
@@ -730,7 +778,7 @@ final class FloatingKeymapEditor extends FrameLayout {
         SessionControls.bindPressScale(clearKeyBtn);
         keyRow.addView(clearKeyBtn);
 
-        body.addView(ui.text(L10n.tr("修饰键"), 12, false));
+        body.addView(label(L10n.tr("修饰键"), 12, false, SessionControls.GLASS_TEXT_SECONDARY));
         body.addView(modRow);
         ui.gap(body, 8);
         body.addView(keyRow);
@@ -740,42 +788,34 @@ final class FloatingKeymapEditor extends FrameLayout {
         body.addView(preview);
         refreshPreview.run();
 
-        ScrollView scroll = new ScrollView(getContext());
-        scroll.setVerticalScrollBarEnabled(false);
-        scroll.addView(body);
-
-        AlertDialog dialog = new AlertDialog.Builder(getContext())
-                .setTitle(L10n.tr(existing == null ? "添加组合键" : "编辑组合键"))
-                .setView(scroll)
-                .setNegativeButton(L10n.tr("取消"), null)
-                .setPositiveButton(L10n.tr("确定"), null)
+        dialog.add(body)
+                .buttonsKeepOpen(L10n.tr("取消"), L10n.tr("确定"), false, () -> {
+                    List<Integer> mods = new ArrayList<>();
+                    for (int i = 0; i < 4; i++) if (modChecked[i]) mods.add(KeyCatalog.MODIFIERS[i]);
+                    int[] arr = KeyCatalog.normalizeModifiers(mods.stream().mapToInt(Integer::intValue).toArray());
+                    if (arr.length == 0 && chosenKey[0] == 0) return;
+                    String lbl = customLabel.getText().toString().trim();
+                    if (existing != null) {
+                        existing.modifiers = arr;
+                        existing.key = chosenKey[0];
+                        existing.label = lbl;
+                        updatePropertyBar(existing);
+                        renderStage();
+                    } else {
+                        float[] pos = nextSpawnPoint();
+                        addAndSelect(new FloatingKeymapStore.Widget(
+                                UUID.randomUUID().toString(),
+                                FloatingKeymapStore.WidgetType.COMBO_KEY,
+                                lbl,
+                                chosenKey[0],
+                                arr,
+                                pos[0], pos[1],
+                                50,
+                                store.globalOpacity()));
+                    }
+                    dialog.dismiss();
+                })
                 .show();
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
-            List<Integer> mods = new ArrayList<>();
-            for (int i = 0; i < 4; i++) if (modChecked[i]) mods.add(KeyCatalog.MODIFIERS[i]);
-            int[] arr = KeyCatalog.normalizeModifiers(mods.stream().mapToInt(Integer::intValue).toArray());
-            if (arr.length == 0 && chosenKey[0] == 0) return;
-            String lbl = customLabel.getText().toString().trim();
-            if (existing != null) {
-                existing.modifiers = arr;
-                existing.key = chosenKey[0];
-                existing.label = lbl;
-                updatePropertyBar(existing);
-                renderStage();
-            } else {
-                float[] pos = nextSpawnPoint();
-                addAndSelect(new FloatingKeymapStore.Widget(
-                        UUID.randomUUID().toString(),
-                        FloatingKeymapStore.WidgetType.COMBO_KEY,
-                        lbl,
-                        chosenKey[0],
-                        arr,
-                        pos[0], pos[1],
-                        50,
-                        store.globalOpacity()));
-            }
-            dialog.dismiss();
-        });
     }
 
     private void promptAddMouseOrAction() {
@@ -797,35 +837,28 @@ final class FloatingKeymapEditor extends FrameLayout {
                 FloatingKeymapStore.WidgetType.ACTION_DRAWER,
                 FloatingKeymapStore.WidgetType.ACTION_KEYBOARD
         };
-        new AlertDialog.Builder(getContext())
-                .setTitle(L10n.tr("添加鼠标或快捷功能"))
-                .setItems(titles, (d, which) -> {
-                    float[] pos = nextSpawnPoint();
-                    addAndSelect(new FloatingKeymapStore.Widget(
-                            UUID.randomUUID().toString(),
-                            types[which],
-                            "",
-                            0,
-                            null,
-                            pos[0], pos[1],
-                            FloatingKeymapStore.DEFAULT_SIZE_DP,
-                            store.globalOpacity()));
-                })
-                .setNegativeButton(L10n.tr("取消"), null)
-                .show();
+        MobileUi.GlassDialog dialog = ui.glassDialog(L10n.tr("添加鼠标或快捷功能"));
+        for (int i = 0; i < titles.length; i++) {
+            final FloatingKeymapStore.WidgetType type = types[i];
+            dialog.option(titles[i], false, false, () -> {
+                float[] pos = nextSpawnPoint();
+                addAndSelect(new FloatingKeymapStore.Widget(
+                        UUID.randomUUID().toString(),
+                        type,
+                        "",
+                        0,
+                        null,
+                        pos[0], pos[1],
+                        FloatingKeymapStore.DEFAULT_SIZE_DP,
+                        store.globalOpacity()));
+            });
+        }
+        dialog.buttons(L10n.tr("取消"), null, false, null).show();
     }
 
-    private EditText dialogInput(String initial, String hint) {
-        EditText v = new EditText(getContext());
-        v.setSingleLine(true);
-        v.setInputType(InputType.TYPE_CLASS_TEXT);
+    private EditText dialogInput(MobileUi.GlassDialog dialog, String initial, String hint) {
+        EditText v = dialog.input(hint, InputType.TYPE_CLASS_TEXT);
         v.setText(initial);
-        v.setHint(hint);
-        v.setTextSize(15);
-        v.setTextColor(ui.ink);
-        v.setHintTextColor(ui.secondary);
-        v.setPadding(ui.dp(12), 0, ui.dp(12), 0);
-        v.setBackground(ui.background(ui.input, 10));
         v.setFilters(new InputFilter[]{new InputFilter.LengthFilter(32)});
         if (!initial.isEmpty()) v.setSelection(initial.length());
         return v;
@@ -833,7 +866,7 @@ final class FloatingKeymapEditor extends FrameLayout {
 
     private LinearLayout dialogPadding(EditText input) {
         LinearLayout box = ui.column();
-        box.setPadding(ui.dp(20), ui.dp(12), ui.dp(20), ui.dp(4));
+        box.setPadding(0, ui.dp(6), 0, 0);
         box.addView(input, ui.size(-1, 46));
         return box;
     }

@@ -27,9 +27,11 @@ final class MobileUi {
     final int statusGreen, statusOrange, statusRed, secondaryFill;
 
     MobileUi(Context context) {
+        this(context,resolveThemeDark(context));
+    }
+    MobileUi(Context context,boolean forceDark) {
         this.context=context;
-        TypedValue value=new TypedValue();
-        dark=context.getTheme().resolveAttribute(R.attr.appDarkTheme,value,true)&&value.data!=0;
+        dark=forceDark;
         background=context.getColor(dark?R.color.app_background_dark:R.color.app_background_light);
         surface=dark?0xFF121215:Color.WHITE;
         input=dark?0xFF1A1A1F:0xFFF5F5F7;
@@ -55,6 +57,10 @@ final class MobileUi {
         errorSurface=dark?0x24FF453A:0x24FF453A;
         successSurface=dark?0x2430D158:0x2430D158;
         secondaryFill=dark?0xFF1C1C20:Color.WHITE;
+    }
+    private static boolean resolveThemeDark(Context context) {
+        TypedValue value=new TypedValue();
+        return context.getTheme().resolveAttribute(R.attr.appDarkTheme,value,true)&&value.data!=0;
     }
     static PathInterpolator easeOut() { return new PathInterpolator(0.22f, 1f, 0.36f, 1f); }
     int dp(float value) { return Math.round(value*context.getResources().getDisplayMetrics().density); }
@@ -116,20 +122,90 @@ final class MobileUi {
         v.setBackground(SessionControls.glassShape(MobileUi.this,fill,stroke,10));
         return v;
     }
-    /** 会话内深色玻璃弹窗：圆角 16dp、GLASS_SURFACE_92 底色、GLASS_HAIRLINE 描边与高对比浅色文字。 */
+    /**
+     * 用于 WRAP_CONTENT 高度弹窗的限高滚动容器：
+     * 严禁在 WRAP_CONTENT Dialog 内给 ScrollView 设 weight=1 + 0dp（会塌缩为 0），
+     * 这里基于可见窗口高度动态钳制 AT_MOST 上限，同时兼容软键盘弹出。
+     */
+    static final class MaxHeightScrollView extends ScrollView {
+        private final MobileUi ui;
+        private ViewGroup sheet;
+        private View footerBox;
+        MaxHeightScrollView(MobileUi ui) {
+            super(ui.context);
+            this.ui=ui;
+            ui.hideScrollbars(this);
+            setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
+            setVerticalFadingEdgeEnabled(true);
+            setFadingEdgeLength(ui.dp(12));
+        }
+        void attachHost(ViewGroup sheet, View footerBox) {
+            this.sheet=sheet;
+            this.footerBox=footerBox;
+        }
+        @Override protected void onMeasure(int widthSpec,int heightSpec) {
+            int visibleH=getResources().getDisplayMetrics().heightPixels;
+            View root=getRootView();
+            if(root!=null){
+                Rect frame=new Rect();
+                root.getWindowVisibleDisplayFrame(frame);
+                if(frame.height()>0)visibleH=frame.height();
+            }
+            int headerH=0,footerH=0;
+            if(sheet!=null){
+                int wMode=MeasureSpec.getMode(widthSpec);
+                int wSize=MeasureSpec.getSize(widthSpec);
+                int headerWSpec=MeasureSpec.makeMeasureSpec(wSize,
+                        wMode==MeasureSpec.UNSPECIFIED?MeasureSpec.UNSPECIFIED:MeasureSpec.AT_MOST);
+                int footerWSpec=MeasureSpec.makeMeasureSpec(wSize,
+                        wMode==MeasureSpec.UNSPECIFIED?MeasureSpec.UNSPECIFIED:MeasureSpec.EXACTLY);
+                int unspecH=MeasureSpec.makeMeasureSpec(0,MeasureSpec.UNSPECIFIED);
+                for(int i=0;i<sheet.getChildCount();i++){
+                    View child=sheet.getChildAt(i);
+                    if(child==this||child.getVisibility()==GONE)continue;
+                    int h;
+                    if(child==footerBox){
+                        child.measure(footerWSpec,unspecH);
+                        h=child.getMeasuredHeight();
+                        if(child.getLayoutParams() instanceof MarginLayoutParams mlp){
+                            h+=mlp.topMargin+mlp.bottomMargin;
+                        }
+                        footerH+=h;
+                    }else{
+                        child.measure(headerWSpec,unspecH);
+                        h=child.getMeasuredHeight();
+                        if(child.getLayoutParams() instanceof MarginLayoutParams mlp){
+                            h+=mlp.topMargin+mlp.bottomMargin;
+                        }
+                        headerH+=h;
+                    }
+                }
+                headerH+=sheet.getPaddingTop()+sheet.getPaddingBottom();
+            }
+            int maxH=Math.max(ui.dp(96),visibleH-ui.dp(48)-headerH-footerH);
+            super.onMeasure(widthSpec,MeasureSpec.makeMeasureSpec(maxH,MeasureSpec.AT_MOST));
+        }
+    }
+
+    /** 会话内深色玻璃弹窗：圆角 16dp、GLASS_SURFACE_92 底色、GLASS_HAIRLINE 描边、限高滚动与高对比浅色文字。 */
     GlassDialog glassDialog(String title) { return new GlassDialog(title); }
 
     final class GlassDialog {
         private final Dialog dialog=new Dialog(context);
         private final LinearLayout contentBox;
         private final LinearLayout footerBox;
+        private TextView messageView;
+        private TextView positiveBtn;
 
         private GlassDialog(String title) {
             dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
             LinearLayout sheet=column();
             sheet.setPadding(dp(18),dp(16),dp(18),dp(16));
             sheet.setBackground(SessionControls.glassShape(MobileUi.this,
-                    SessionControls.GLASS_SURFACE_92,SessionControls.GLASS_HAIRLINE,16));
+                    SessionControls.GLASS_SURFACE_92,Color.TRANSPARENT,16));
+            sheet.setForeground(SessionControls.glassShape(MobileUi.this,
+                    Color.TRANSPARENT,SessionControls.GLASS_HAIRLINE,16));
+            sheet.setClipToOutline(true);
             if(title!=null&&!title.isEmpty()){
                 TextView heading=text(title,17,true);
                 heading.setTextColor(SessionControls.GLASS_TEXT_PRIMARY);
@@ -139,23 +215,43 @@ final class MobileUi {
                 gap(sheet,10);
             }
             contentBox=column();
-            sheet.addView(contentBox);
+            MaxHeightScrollView scroll=new MaxHeightScrollView(MobileUi.this);
+            scroll.addView(contentBox,new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,FrameLayout.LayoutParams.WRAP_CONTENT));
+            sheet.addView(scroll,new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,LinearLayout.LayoutParams.WRAP_CONTENT));
             footerBox=column();
-            sheet.addView(footerBox);
+            scroll.attachHost(sheet,footerBox);
+            sheet.addView(footerBox,new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,LinearLayout.LayoutParams.WRAP_CONTENT));
             dialog.setContentView(sheet);
             Window window=dialog.getWindow();
             if(window!=null){
                 window.setBackgroundDrawableResource(android.R.color.transparent);
                 window.setDimAmount(0.5f);
+                window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
             }
             dialog.setOnShowListener(ignored->{
                 Window w=dialog.getWindow();
                 if(w==null)return;
                 int screen=context.getResources().getDisplayMetrics().widthPixels;
-                w.setLayout(Math.min(dp(340),Math.max(dp(240),screen-dp(48))),
+                int maxW=context.getResources().getConfiguration().screenWidthDp>=600?dp(400):dp(340);
+                w.setLayout(Math.min(maxW,Math.max(dp(240),screen-dp(48))),
                         WindowManager.LayoutParams.WRAP_CONTENT);
                 w.setGravity(Gravity.CENTER);
             });
+        }
+
+        Window window() { return dialog.getWindow(); }
+        View getDecorView() {
+            Window w=dialog.getWindow();
+            return w==null?null:w.getDecorView();
+        }
+        TextView positiveButton() { return positiveBtn; }
+        void setPositiveEnabled(boolean enabled) {
+            if(positiveBtn==null)return;
+            positiveBtn.setEnabled(enabled);
+            positiveBtn.setAlpha(enabled?1f:0.45f);
         }
 
         GlassDialog add(View view) {
@@ -165,19 +261,39 @@ final class MobileUi {
         }
 
         GlassDialog message(String value) {
-            TextView tv=text(value,14,false);
-            tv.setTextColor(SessionControls.GLASS_TEXT_SECONDARY);
-            tv.setLineSpacing(dp(3),1f);
-            return add(tv);
+            if(messageView==null){
+                messageView=text(value,14,false);
+                messageView.setTextColor(SessionControls.GLASS_TEXT_SECONDARY);
+                messageView.setLineSpacing(dp(3),1f);
+                return add(messageView);
+            }
+            messageView.setText(value);
+            return this;
+        }
+
+        void setMessage(String value) {
+            if(messageView!=null)messageView.setText(value);
+            else message(value);
         }
 
         /** 48dp 高选项行：选中项高亮并在右侧显示 check 图标，危险项使用红色文字。 */
         GlassDialog option(String label,boolean selected,boolean destructive,Runnable click) {
+            return iconOption(null,label,selected,destructive,click);
+        }
+
+        /** 带前置图标的 48dp 选项行。 */
+        GlassDialog iconOption(String iconName,String label,boolean selected,boolean destructive,Runnable click) {
             LinearLayout row=row();
             row.setMinimumHeight(dp(48));
             row.setPadding(dp(10),dp(8),dp(10),dp(8));
             if(selected)row.setBackground(SessionControls.glassShape(MobileUi.this,
                     SessionControls.GLASS_ACCENT_SOFT,SessionControls.GLASS_ACCENT_STROKE,10));
+            if(iconName!=null&&!iconName.isEmpty()){
+                LinearLayout.LayoutParams ilp=new LinearLayout.LayoutParams(dp(18),dp(18));
+                ilp.rightMargin=dp(10);
+                row.addView(icon(iconName,destructive?SessionControls.GLASS_RED
+                        :selected?SessionControls.GLASS_ACCENT:SessionControls.GLASS_ICON_MUTED),ilp);
+            }
             TextView tv=text(label,15,selected);
             tv.setTextColor(destructive?SessionControls.GLASS_RED:SessionControls.GLASS_TEXT_PRIMARY);
             tv.setSingleLine(true);
@@ -201,21 +317,50 @@ final class MobileUi {
 
         /** 底部 44dp 等宽按钮行：取消为次要样式，确认默认主色、danger 时为红色。 */
         GlassDialog buttons(String negativeLabel,String positiveLabel,boolean danger,Runnable onPositive) {
+            return buttonsInternal(negativeLabel,null,positiveLabel,danger,true,null,onPositive);
+        }
+
+        /** 底部 44dp 等宽按钮行，点击确认时不自动关闭，供输入校验或请求确认后手动 dismiss。 */
+        GlassDialog buttonsKeepOpen(String negativeLabel,String positiveLabel,boolean danger,Runnable onPositive) {
+            return buttonsInternal(negativeLabel,null,positiveLabel,danger,false,null,onPositive);
+        }
+
+        /** 底部三按钮等宽行（如 取消 / 恢复默认 / 确定）。 */
+        GlassDialog buttons3(String negativeLabel,String neutralLabel,String positiveLabel,
+                             boolean danger,boolean autoDismissPositive,Runnable onNeutral,Runnable onPositive) {
+            return buttonsInternal(negativeLabel,neutralLabel,positiveLabel,danger,autoDismissPositive,onNeutral,onPositive);
+        }
+
+        private GlassDialog buttonsInternal(String negativeLabel,String neutralLabel,String positiveLabel,
+                                            boolean danger,boolean autoDismissPositive,
+                                            Runnable onNeutral,Runnable onPositive) {
             LinearLayout bar=row();
             bar.setPadding(0,dp(14),0,0);
+            int count=(negativeLabel!=null?1:0)+(neutralLabel!=null?1:0)+(positiveLabel!=null?1:0);
+            int added=0;
             if(negativeLabel!=null){
                 TextView cancel=glassButton(negativeLabel,SessionControls.GLASS_TEXT_PRIMARY,
                         SessionControls.GLASS_CONTROL,SessionControls.GLASS_HAIRLINE,this::dismiss);
                 LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(44),1f);
-                if(positiveLabel!=null)lp.rightMargin=dp(8);
+                if(++added<count)lp.rightMargin=dp(6);
                 bar.addView(cancel,lp);
+            }
+            if(neutralLabel!=null){
+                TextView neutral=glassButton(neutralLabel,SessionControls.GLASS_TEXT_PRIMARY,
+                        SessionControls.GLASS_CONTROL,SessionControls.GLASS_HAIRLINE,()->{
+                            if(onNeutral!=null)onNeutral.run();
+                        });
+                LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(44),1f);
+                if(++added<count)lp.rightMargin=dp(6);
+                bar.addView(neutral,lp);
             }
             if(positiveLabel!=null){
                 TextView confirm=glassButton(positiveLabel,Color.WHITE,
                         danger?SessionControls.GLASS_RED:primaryFill,Color.TRANSPARENT,()->{
-                            dismiss();
+                            if(autoDismissPositive)dismiss();
                             if(onPositive!=null)onPositive.run();
                         });
+                positiveBtn=confirm;
                 bar.addView(confirm,new LinearLayout.LayoutParams(0,dp(44),1f));
             }
             footerBox.addView(bar);
@@ -252,8 +397,26 @@ final class MobileUi {
             return field;
         }
 
+        /** 深色高对比复选框。 */
+        CheckBox checkBox(String label,boolean checked) {
+            CheckBox cb=new CheckBox(context);
+            cb.setText(label);
+            cb.setTextSize(13);
+            cb.setTextColor(SessionControls.GLASS_TEXT_PRIMARY);
+            cb.setButtonTintList(new ColorStateList(
+                    new int[][]{new int[]{android.R.attr.state_checked},new int[]{}},
+                    new int[]{SessionControls.GLASS_ACCENT,SessionControls.GLASS_TEXT_SECONDARY}));
+            cb.setChecked(checked);
+            return cb;
+        }
+
         GlassDialog setCancelable(boolean cancelable) {
             dialog.setCancelable(cancelable);
+            return this;
+        }
+
+        GlassDialog setCanceledOnTouchOutside(boolean cancel) {
+            dialog.setCanceledOnTouchOutside(cancel);
             return this;
         }
 
@@ -275,7 +438,12 @@ final class MobileUi {
         view.setHorizontalScrollBarEnabled(false);
     }
     void styleSwitch(Switch toggle) {
-        toggle.setTextColor(ink);
+        styleSwitch(toggle, dark);
+    }
+    void styleSwitch(Switch toggle, boolean forceDark) {
+        boolean useDark = forceDark || dark;
+        int fill = useDark ? SessionControls.GLASS_ACCENT : primaryFill;
+        toggle.setTextColor(useDark ? SessionControls.GLASS_TEXT_PRIMARY : ink);
         toggle.setTextSize(15);
         toggle.setMinHeight(dp(48));
         toggle.setSwitchPadding(dp(12));
@@ -284,22 +452,22 @@ final class MobileUi {
         toggle.setThumbTintList(null);
         int trackW = dp(52), trackH = dp(26), trackRadius = dp(13);
         GradientDrawable trackOn = new GradientDrawable();
-        trackOn.setColor(primaryFill);
+        trackOn.setColor(fill);
         trackOn.setCornerRadius(trackRadius);
         trackOn.setSize(trackW, trackH);
         GradientDrawable trackOnDisabled = new GradientDrawable();
-        trackOnDisabled.setColor((primaryFill & 0x00FFFFFF) | 0x73000000);
+        trackOnDisabled.setColor((fill & 0x00FFFFFF) | 0x73000000);
         trackOnDisabled.setCornerRadius(trackRadius);
         trackOnDisabled.setSize(trackW, trackH);
         GradientDrawable trackOff = new GradientDrawable();
         // 深色模式用明显高于 #121215 卡片表面的中性灰槽 + 细描边，避免融进底色
-        trackOff.setColor(dark ? 0xFF3A3A42 : 0xFFD1D1D6);
-        trackOff.setStroke(hairlinePx(), dark ? 0x2BFFFFFF : 0x14000000);
+        trackOff.setColor(useDark ? 0xFF3A3A42 : 0xFFD1D1D6);
+        trackOff.setStroke(hairlinePx(), useDark ? 0x2BFFFFFF : 0x14000000);
         trackOff.setCornerRadius(trackRadius);
         trackOff.setSize(trackW, trackH);
         GradientDrawable trackOffDisabled = new GradientDrawable();
-        trackOffDisabled.setColor(dark ? 0xFF232329 : 0xFFE5E5EA);
-        trackOffDisabled.setStroke(hairlinePx(), dark ? 0x14FFFFFF : 0x0F000000);
+        trackOffDisabled.setColor(useDark ? 0xFF232329 : 0xFFE5E5EA);
+        trackOffDisabled.setStroke(hairlinePx(), useDark ? 0x14FFFFFF : 0x0F000000);
         trackOffDisabled.setCornerRadius(trackRadius);
         trackOffDisabled.setSize(trackW, trackH);
         StateListDrawable track = new StateListDrawable();
@@ -313,7 +481,7 @@ final class MobileUi {
         GradientDrawable thumbCircle = new GradientDrawable();
         thumbCircle.setShape(GradientDrawable.OVAL);
         thumbCircle.setColor(Color.WHITE);
-        thumbCircle.setStroke(hairlinePx(), dark ? 0x1F000000 : 0x1A000000);
+        thumbCircle.setStroke(hairlinePx(), useDark ? 0x1F000000 : 0x1A000000);
         thumbCircle.setSize(thumbSize, thumbSize);
         // 屏蔽 InsetDrawable 的 padding 上报，避免 Switch 把圆形滑块向外偏移抵消留白
         toggle.setThumbDrawable(new InsetDrawable(thumbCircle, thumbInset) {

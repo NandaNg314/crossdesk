@@ -105,8 +105,8 @@ struct VirtualMouseLayout {
             // 光标可自由到达 0..1 边缘，机身停靠安全区内且不拉扯桌面画面。
             let offsetX: CGFloat = isCompact ? 10 : 12
             let offsetY: CGFloat = -2
-            let clampedX = min(max(projected.x + offsetX, margin), max(margin, controls.width - body.width - margin))
-            let rawY = min(max(projected.y + offsetY, margin), max(margin, controls.height - body.height - margin))
+            let clampedX = min(max(projected.x + offsetX, margin), maxX)
+            let rawY = min(max(projected.y + offsetY, margin), maxY)
             let clampedY = avoidingKeyboard(x: clampedX, y: rawY)
             center = CGPoint(x: clampedX + size.width / 2, y: clampedY + size.height / 2)
             arrowOffset = CGSize(width: projected.x - clampedX, height: projected.y - clampedY)

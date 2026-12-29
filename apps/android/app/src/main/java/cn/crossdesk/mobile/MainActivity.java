@@ -93,7 +93,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     private Switch previewSwitch;
     private TextView clearPreviewsButton,previewCleanupError;
     private AlertDialog previewDialog;
-    private AlertDialog clipboardDialog;
+    private MobileUi.GlassDialog clipboardDialog;
     private final java.util.List<Runnable> previewCards=new java.util.ArrayList<>();
     private final Runnable previewChanged=this::renderPreviews;
     private NativeSession session, signaling;
@@ -134,8 +134,8 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     private TextView disconnectMessage, lockAction, disconnectAction, cancelDisconnect;
     private AlertDialog connectionDialog;
     private String pendingConnectionMessage="";
-    private AlertDialog remoteUpdateDialog;
-    private AlertDialog privacyUnlockDialog, windowsUnlockDialog;
+    private MobileUi.GlassDialog remoteUpdateDialog;
+    private MobileUi.GlassDialog privacyUnlockDialog, windowsUnlockDialog;
     private RemoteVersionCheck remoteVersionCheck;
     private String host, connectedRemote="", hostPlatform="", remoteClipboard="", pendingPassword="", page="home";
     private int port,selectedDisplay;
@@ -412,6 +412,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
                 if(controls!=null){
                     if(view==safeArea&&edge)controls.setCutouts(extend?insets.getDisplayCutout():null,safe,pad);
                     controls.setSafeHorizontalInsets(pad.left,pad.right);
+                    controls.syncKeymapEditorInsets();
                     controls.keyboardInsets(Math.max(0,insets.getInsets(WindowInsets.Type.ime()).bottom-pad.bottom),insets.isVisible(WindowInsets.Type.ime()),pad.bottom);
                 }
             }else if(Build.VERSION.SDK_INT>=30){
@@ -420,11 +421,17 @@ public final class MainActivity extends Activity implements NativeSession.Listen
                 android.graphics.Insets ime=insets.getInsets(WindowInsets.Type.ime());
                 int bottom=Math.max(Math.max(bars.bottom,gestures.bottom),ime.bottom);
                 view.setPadding(bars.left,bars.top,bars.right,bottom);
-                if(controls!=null)controls.setSafeHorizontalInsets(bars.left,bars.right);
+                if(controls!=null){
+                    controls.setSafeHorizontalInsets(bars.left,bars.right);
+                    controls.syncKeymapEditorInsets();
+                }
             }else{
                 int l=insets.getSystemWindowInsetLeft(), r=insets.getSystemWindowInsetRight();
                 view.setPadding(l,insets.getSystemWindowInsetTop(),r,insets.getSystemWindowInsetBottom());
-                if(controls!=null)controls.setSafeHorizontalInsets(l,r);
+                if(controls!=null){
+                    controls.setSafeHorizontalInsets(l,r);
+                    controls.syncKeymapEditorInsets();
+                }
             }
             return insets;
         });
@@ -684,7 +691,29 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             TextView emptyTitle=text(L10n.tr("还没有连接记录"),16,true);emptyTitle.setGravity(Gravity.CENTER);empty.addView(emptyTitle);ui.gap(empty,6);TextView hint=text(L10n.tr("成功连接后，这里会显示最近的远程设备。"),13,false);hint.setTextColor(ui.secondary);hint.setGravity(Gravity.CENTER);empty.addView(hint);
         }else{
             ui.gap(recent,12);
-            ScrollView scroll = new ScrollView(this);
+            ScrollView scroll = new ScrollView(this) {
+                private float lastY;
+                @Override public boolean dispatchTouchEvent(MotionEvent ev) {
+                    int action = ev.getActionMasked();
+                    if (action == MotionEvent.ACTION_DOWN) {
+                        lastY = ev.getY();
+                        if (canScrollVertically(-1) || canScrollVertically(1)) {
+                            getParent().requestDisallowInterceptTouchEvent(true);
+                        }
+                    } else if (action == MotionEvent.ACTION_MOVE) {
+                        float dy = ev.getY() - lastY;
+                        if (Math.abs(dy) >= 0.5f) {
+                            lastY = ev.getY();
+                            boolean scrollingDown = dy > 0;
+                            boolean canMove = scrollingDown ? canScrollVertically(-1) : canScrollVertically(1);
+                            getParent().requestDisallowInterceptTouchEvent(canMove);
+                        }
+                    } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                        getParent().requestDisallowInterceptTouchEvent(false);
+                    }
+                    return super.dispatchTouchEvent(ev);
+                }
+            };
             scroll.setPadding(scrollGutter, 0, scrollGutter, 0);
             ui.hideScrollbars(scroll);
             recent.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
@@ -1307,8 +1336,9 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             public void setVideoFillScreen(boolean fill){if(video!=null)video.setFillScreen(fill);}
         });
         controls.setExpandedMouseVisibilityListener(expandedVisible->{if(video!=null)video.setForceCursorVisible(expandedVisible);});
-        video.cursorPositionListener=(sx,sy,fromScreenTouch)->{if(controls!=null)controls.onCursorPositionChanged(sx-safeArea.getLeft(),sy-safeArea.getTop(),fromScreenTouch);};
+        video.cursorPositionListener=(sx,sy,fromScreenTouch)->{if(controls!=null)controls.onCursorPositionChanged(sx-safeArea.getLeft()-safeArea.getPaddingLeft(),sy-safeArea.getTop()-safeArea.getPaddingTop(),fromScreenTouch);};
         controls.setHostPlatform(hostPlatform);controls.setRelative(sessionDefaults.getBoolean("relativeMouse",true));controls.setViewOnly(initialViewOnly);controls.setMuted(session.isMuted());controls.videoSettings(videoSettings);controls.displayResolutions(displayResolutions,selectedDisplay);root.addView(controls,new LinearLayout.LayoutParams(-1,-1));getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        controls.attachKeymapEditorHost(canvas);
         controls.attachGamePad(session,video,sessionDefaults);
         video.videoBottomChanged = controls::videoBottomChanged;
         controls.attachMouseBar(safeArea,safeArea.indexOfChild(root),new VirtualMouseBar(ui,video.mouseInput));
@@ -1320,7 +1350,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         };
         controls.requestApplyInsets();
         video.addOnLayoutChangeListener((view,left,top,right,bottom,oldLeft,oldTop,oldRight,oldBottom)->{
-            if(controls!=null&&video!=null)controls.onCursorPositionChanged(video.cursorScreenX()-safeArea.getLeft(),video.cursorScreenY()-safeArea.getTop(),false);
+            if(controls!=null&&video!=null)controls.onCursorPositionChanged(video.cursorScreenX()-safeArea.getLeft()-safeArea.getPaddingLeft(),video.cursorScreenY()-safeArea.getTop()-safeArea.getPaddingTop(),false);
             if(!pictureInPictureUi&&!isInPictureInPictureMode())updatePictureInPicture();
         });
         pictureInPicture.connected();updatePictureInPicture();
@@ -1609,20 +1639,73 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         ui.gap(picture, 8);
         String[] qualities = {L10n.tr("低"), L10n.tr("中"), L10n.tr("高")};
         int recommended = videoDefaults.recommendedQuality;
-        qualities[recommended] = L10n.format("{0}（推荐）", qualities[recommended]);
         SegmentedControl qualityPicker = segments(qualities, videoDefaults.selection.quality, true,
                 index -> defaults.edit().putInt(RemoteVideoSettings.DEFAULT_QUALITY, index).apply());
-        TextView recommendedChoice = (TextView) qualityPicker.getChildAt(recommended);
-        recommendedChoice.setSingleLine(false);
-        recommendedChoice.setMaxLines(2);
         picture.addView(qualityPicker);
+        ui.gap(picture, 6);
+        TextView recommendedHint = text(L10n.format("当前推荐：{0}", qualities[recommended]), 12, false);
+        recommendedHint.setTextColor(ui.secondary);
+        picture.addView(recommendedHint);
         ui.gap(picture, 14);
-        picture.addView(text(L10n.tr("画面采集帧率"), 14, false));
+        List<Integer> rates = Arrays.asList(30, 60, 90, 120, 144, 165, 180, 240);
+        int currentRate = videoDefaults.selection.frameRate;
+        LinearLayout fpsHeader = row();
+        fpsHeader.addView(text(L10n.tr("画面采集帧率"), 14, false), new LinearLayout.LayoutParams(0, -2, 1));
+        TextView fpsValue = text(rates.contains(currentRate) ? currentRate + " fps"
+                : L10n.format("{0} fps · 自定义", currentRate), 12, true);
+        fpsValue.setTextColor(rates.contains(currentRate) ? ui.secondary : ui.blue);
+        ui.tabular(fpsValue);
+        fpsHeader.addView(fpsValue);
+        picture.addView(fpsHeader);
         ui.gap(picture, 8);
-        List<Integer> rates = Arrays.asList(30, 60, 120, 144, 180);
-        picture.addView(segments(new String[]{"30", "60", "120", "144", "180"},
-                rates.indexOf(videoDefaults.selection.frameRate), true,
-                index -> defaults.edit().putInt(RemoteVideoSettings.DEFAULT_FRAME_RATE, rates.get(index)).apply()));
+        HorizontalScrollView fpsScroll = new HorizontalScrollView(this);
+        fpsScroll.setHorizontalScrollBarEnabled(false);
+        fpsScroll.setFillViewport(true);
+        LinearLayout fpsBar = row();
+        fpsBar.setPadding(dp(MobileUi.SEGMENT_INSET), dp(MobileUi.SEGMENT_INSET),
+                dp(MobileUi.SEGMENT_INSET), dp(MobileUi.SEGMENT_INSET));
+        fpsScroll.setBackground(ui.background(ui.control, 12));
+        TextView[] fpsButtons = new TextView[rates.size()];
+        int[] selectedFpsIdx = {rates.indexOf(currentRate)};
+        Runnable styleFps = () -> {
+            for (int i = 0; i < fpsButtons.length; i++) {
+                boolean active = i == selectedFpsIdx[0];
+                fpsButtons[i].setTextColor(active ? (ui.dark ? Color.WHITE : ui.ink) : ui.secondary);
+                fpsButtons[i].setTypeface(Typeface.create("sans-serif-medium", active ? Typeface.BOLD : Typeface.NORMAL));
+                fpsButtons[i].setBackground(active ? ui.pillBackground(ui.selection, ui.dark ? 0x1AFFFFFF : 0x0F000000, 9) : null);
+            }
+        };
+        for (int i = 0; i < rates.size(); i++) {
+            final int idx = i;
+            final int rate = rates.get(i);
+            TextView btn = ui.action(String.valueOf(rate), ui.ink, () -> {
+                selectedFpsIdx[0] = idx;
+                fpsValue.setText(rate + " fps");
+                fpsValue.setTextColor(ui.secondary);
+                styleFps.run();
+                defaults.edit().putInt(RemoteVideoSettings.DEFAULT_FRAME_RATE, rate).apply();
+            });
+            btn.setTextSize(13);
+            btn.setMinHeight(0);
+            btn.setMinWidth(dp(44));
+            btn.setPadding(dp(10), 0, dp(10), 0);
+            btn.setSingleLine(true);
+            ui.tabular(btn);
+            fpsButtons[i] = btn;
+            fpsBar.addView(btn, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, dp(MobileUi.SEGMENT_HEIGHT - MobileUi.SEGMENT_INSET * 2)));
+        }
+        styleFps.run();
+        fpsScroll.addView(fpsBar, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT));
+        if (selectedFpsIdx[0] >= 0) {
+            final TextView activeView = fpsButtons[selectedFpsIdx[0]];
+            fpsScroll.post(() -> {
+                int target = activeView.getLeft() - (fpsScroll.getWidth() - activeView.getWidth()) / 2;
+                fpsScroll.scrollTo(Math.max(0, target), 0);
+            });
+        }
+        picture.addView(fpsScroll);
         ui.gap(content, 12);
         LinearLayout direction = section(content, L10n.tr("屏幕方向"), MobileUi.SETTINGS_CARD_RADIUS);
         Switch autoRotate = new Switch(this);
@@ -1991,13 +2074,16 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             labels.add((i + 1) + " · " + output.optString("name", L10n.tr("显示器")));
         }
         if (slots.isEmpty()) { toast(L10n.tr("等待远端屏幕信息")); return; }
-        new AlertDialog.Builder(this).setTitle(L10n.tr("显示器"))
-                .setItems(labels.toArray(new String[0]), (dialog, which) -> {
-                    if (session != current || current.displayFixed || displays != outputs) return;
-                    int slot = slots.get(which);
-                    current.control(4, slot);
-                    showDisplay(slot);
-                }).show();
+        MobileUi.GlassDialog dialog = ui.glassDialog(L10n.tr("显示器"));
+        for (int i = 0; i < slots.size(); i++) {
+            final int slot = slots.get(i);
+            dialog.option(labels.get(i), slot == selectedDisplay, false, () -> {
+                if (session != current || current.displayFixed || displays != outputs) return;
+                current.control(4, slot);
+                showDisplay(slot);
+            });
+        }
+        dialog.buttons(L10n.tr("取消"), null, false, null).show();
     }
     private void showDisplay(int slot) {
         if (slot != selectedDisplay && video != null) video.resetViewport();
@@ -2290,8 +2376,8 @@ public final class MainActivity extends Activity implements NativeSession.Listen
 
     private void updateClipboardFocus() {
         if (session == null) return;
-        boolean focused = hasWindowFocus() || (clipboardDialog != null &&
-                clipboardDialog.isShowing() && clipboardDialog.getWindow().getDecorView().hasWindowFocus());
+        View decor = clipboardDialog != null && clipboardDialog.isShowing() ? clipboardDialog.getDecorView() : null;
+        boolean focused = hasWindowFocus() || (decor != null && decor.hasWindowFocus());
         session.clipboardSync.setFocused(focused && foreground && resumed && ready && hasNetworkConsent() &&
                 "session".equals(page) && !pictureInPictureUi && !isInPictureInPictureMode() &&
                 !session.isClosed() && !session.isViewOnly(), sessionDefaults.getBoolean(CLIPBOARD_SYNC, true));
@@ -2300,13 +2386,13 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     private Switch clipboardSwitch(LinearLayout panel, boolean enabled) {
         Switch sync = new Switch(this);
         sync.setText(L10n.tr("双向自动同步文本剪贴板"));
-        ui.styleSwitch(sync);
+        ui.styleSwitch(sync, true);
         sync.setSingleLine(false);
         sync.setSwitchPadding(dp(8));
         sync.setChecked(enabled);
         panel.addView(sync);
         TextView hint = text(L10n.tr("默认开启。返回前台时会发送新复制的文本。远端复制的文本会覆盖本机剪贴板。"), 12, false);
-        hint.setTextColor(ui.secondary);
+        hint.setTextColor(SessionControls.GLASS_TEXT_SECONDARY);
         panel.addView(hint);
         return sync;
     }
@@ -2315,8 +2401,8 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         NativeSession target = session;
         if (!ready || target == null || target.isViewOnly()) return;
         java.util.function.BooleanSupplier active = () -> ready && session == target && !target.isClosed() && !target.isViewOnly();
+        MobileUi.GlassDialog dialog = ui.glassDialog(L10n.tr("剪贴板"));
         LinearLayout panel = column();
-        panel.setPadding(dp(16), dp(8), dp(16), 0);
         Switch sync = clipboardSwitch(panel, target.clipboardSync.enabled());
         sync.setOnCheckedChangeListener((button, checked) -> {
             if (!active.getAsBoolean()) return;
@@ -2328,20 +2414,23 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             if (controls != null) controls.refreshSessionControls();
         });
         ui.gap(panel, 10);
-        EditText input = field(L10n.tr("要发送到远端的文本"),
+        EditText input = dialog.input(L10n.tr("要发送到远端的文本"),
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
         input.setSingleLine(false);
         input.setMinLines(2);
-        input.setPadding(dp(14), dp(10), dp(14), dp(10));
-        panel.addView(input);
+        input.setGravity(Gravity.TOP | Gravity.START);
+        input.setPadding(dp(12), dp(10), dp(12), dp(10));
+        panel.addView(input, new LinearLayout.LayoutParams(-1, -2));
         ui.gap(panel, 10);
-        TextView feedback = text("", 13, false);
-        feedback.setTextColor(ui.secondary);
+        TextView feedback = text("", 12, false);
+        feedback.setTextColor(SessionControls.GLASS_TEXT_SECONDARY);
         feedback.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        LinearLayout first = row(), second = row();
+        LinearLayout first = row(), second = row(), third = row();
         panel.addView(first);
         ui.gap(panel, 6);
         panel.addView(second);
+        ui.gap(panel, 6);
+        panel.addView(third);
         ui.gap(panel, 6);
         panel.addView(feedback);
         clipboardAction(first, L10n.tr("从本机粘贴"), () -> {
@@ -2375,37 +2464,37 @@ public final class MainActivity extends Activity implements NativeSession.Listen
                 feedback.setText(L10n.tr("复制失败，请重试"));
             }
         });
-        LinearLayout third = row();
-        panel.addView(third, panel.indexOfChild(feedback));
-        AlertDialog[] dialogRef = new AlertDialog[1];
         clipboardAction(third, L10n.tr("同步并粘贴"), () -> {
             if (!active.getAsBoolean()) return;
             String value = input.getText().toString();
             if (value.isEmpty()) { feedback.setText(L10n.tr("剪贴板中没有文本")); return; }
             target.pasteClipboardText(value, hostPlatform, false);
-            if (dialogRef[0] != null) dialogRef[0].dismiss();
+            dialog.dismiss();
         });
         clipboardAction(third, "Shift+Ins " + L10n.tr("终端粘贴"), () -> {
             if (!active.getAsBoolean()) return;
             String value = input.getText().toString();
             if (value.isEmpty()) { feedback.setText(L10n.tr("剪贴板中没有文本")); return; }
             target.pasteClipboardText(value, hostPlatform, true);
-            if (dialogRef[0] != null) dialogRef[0].dismiss();
+            dialog.dismiss();
         });
-        ScrollView scroll = new ScrollView(this);
-        ui.hideScrollbars(scroll);
-        scroll.addView(panel);
-        clipboardDialog = dialogRef[0] = new AlertDialog.Builder(this).setTitle(L10n.tr("剪贴板")).setView(scroll)
-                .setNegativeButton(L10n.tr("关闭"), null).show();
-        scroll.getViewTreeObserver().addOnWindowFocusChangeListener(focused -> updateClipboardFocus());
-        clipboardDialog.setOnDismissListener(dialog -> {
-            if (clipboardDialog == dialog) clipboardDialog = null;
-            updateClipboardFocus();
-        });
+        clipboardDialog = dialog;
+        ViewTreeObserver.OnWindowFocusChangeListener focusListener = focused -> updateClipboardFocus();
+        panel.getViewTreeObserver().addOnWindowFocusChangeListener(focusListener);
+        dialog.add(panel)
+                .buttons(L10n.tr("关闭"), null, false, null)
+                .setOnDismiss(() -> {
+                    ViewTreeObserver observer = panel.getViewTreeObserver();
+                    if (observer.isAlive()) observer.removeOnWindowFocusChangeListener(focusListener);
+                    if (clipboardDialog == dialog) clipboardDialog = null;
+                    updateClipboardFocus();
+                })
+                .show();
     }
 
     private void clipboardAction(LinearLayout row, String label, Runnable action) {
-        TextView button = ui.secondaryButton(label, action);
+        TextView button = ui.glassButton(label, SessionControls.GLASS_TEXT_PRIMARY,
+                SessionControls.GLASS_CONTROL, SessionControls.GLASS_HAIRLINE, action);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(44), 1);
         if (row.getChildCount() > 0) lp.setMarginStart(dp(8));
         row.addView(button, lp);
@@ -2524,10 +2613,13 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     private void cancelVideoSettingsTimeout(){if(videoSettingsTimeout!=null)mainHandler.removeCallbacks(videoSettingsTimeout);videoSettingsTimeout=null;}
     private void showRemoteUpdate(){
         if(!ready||session==null||!foreground||pictureInPictureUi||isInPictureInPictureMode()||isFinishing()||!preferences.getBoolean("networkConsent",false))return;
-        remoteUpdateDialog=new AlertDialog.Builder(this).setTitle(L10n.tr("升级提示")).setMessage(L10n.tr(RemoteVersionCheck.NOTICE)).setPositiveButton(L10n.tr("知道了"),null).create();
-        remoteUpdateDialog.setOnDismissListener(dialog->remoteUpdateDialog=null);
-        remoteUpdateDialog.setCanceledOnTouchOutside(false);
-        remoteUpdateDialog.show();
+        MobileUi.GlassDialog dialog=ui.glassDialog(L10n.tr("升级提示"))
+                .message(L10n.tr(RemoteVersionCheck.NOTICE))
+                .buttons(null,L10n.tr("知道了"),false,null)
+                .setCanceledOnTouchOutside(false);
+        remoteUpdateDialog=dialog;
+        dialog.setOnDismiss(()->{if(remoteUpdateDialog==dialog)remoteUpdateDialog=null;});
+        dialog.show();
     }
     private void resetRemoteVersionCheck(){
         remoteVersionCheck.reset();
@@ -2643,23 +2735,25 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         releaseKeys();
         if (controls != null) { controls.closeKeyboard(); controls.cancelMouseInput(); }
         if (video != null) video.releaseMouse();
+        MobileUi.GlassDialog dialog = ui.glassDialog(L10n.tr("远端 Windows 已锁屏"));
         LinearLayout content = column();
-        content.setPadding(dp(24), dp(12), dp(24), dp(4));
-        EditText password = field(L10n.tr("Windows 账号密码"),
+        EditText password = dialog.input(L10n.tr("Windows 账号密码"),
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         password.setSaveEnabled(false);
         password.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
         content.addView(password, ui.size(-1, 48));
         TextView pinHint = text(L10n.tr("无密码微软账户或 Windows Hello PIN 无法通过此弹窗自动解锁，请在锁屏画面直接点选输入框输入 PIN。使用自动解锁请输入账户完整微软密码（非 PIN）。"), 12, false);
-        pinHint.setTextColor(ui.secondary);
+        pinHint.setTextColor(SessionControls.GLASS_TEXT_SECONDARY);
         ui.gap(content, 8);
         content.addView(pinHint);
-        CheckBox blank = blankAccountOption(password);
+        CheckBox blank = dialog.checkBox(L10n.tr("此账号未设置密码"), current.hasBlankUnlockDraft());
+        blank.setOnCheckedChangeListener((button, checked) -> {
+            password.setEnabled(!checked);
+            if (checked) password.setText("");
+        });
+        password.setEnabled(!blank.isChecked());
         if (current.unlockAllowsBlank) content.addView(blank);
-        blank.setChecked(current.hasBlankUnlockDraft());
-        CheckBox useDraft = new CheckBox(this);
-        useDraft.setTextColor(ui.ink);
-        useDraft.setButtonTintList(ColorStateList.valueOf(ui.blue));
+        CheckBox useDraft = dialog.checkBox("", false);
         if (current.hasUnlockDraft() && !current.hasBlankUnlockDraft()) {
             useDraft.setText(L10n.tr("确认使用已填写的密码解锁此 Windows 账号"));
             useDraft.setOnCheckedChangeListener((button, checked) -> {
@@ -2677,36 +2771,27 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             }
             @Override public void afterTextChanged(Editable s) { }
         });
-        CheckBox remember = new CheckBox(this);
-        remember.setText(L10n.tr("下次直接登录"));
-        remember.setTextColor(ui.ink);
-        remember.setButtonTintList(ColorStateList.valueOf(ui.blue));
-        remember.setChecked(current.hasUnlockDraft());
+        CheckBox remember = dialog.checkBox(L10n.tr("下次直接登录"), current.hasUnlockDraft());
         content.addView(remember);
         TextView saveHint = text(L10n.tr("保存在本机，供解锁此设备上的账号时使用。"), 12, false);
-        saveHint.setTextColor(ui.secondary);
+        saveHint.setTextColor(SessionControls.GLASS_TEXT_SECONDARY);
         content.addView(saveHint);
-        content.addView(ui.action(L10n.tr("在 Windows 登录界面使用 PIN"), ui.blue, this::dismissWindowsUnlock));
-        ScrollView scroll = new ScrollView(this);
-        ui.hideScrollbars(scroll);
-        scroll.addView(content);
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(L10n.tr("远端 Windows 已锁屏"))
-                .setView(scroll).setNegativeButton(L10n.tr("取消"), null)
-                .setPositiveButton(L10n.tr("解锁"), null).create();
+        content.addView(ui.action(L10n.tr("在 Windows 登录界面使用 PIN"), SessionControls.GLASS_ACCENT, this::dismissWindowsUnlock));
         windowsUnlockDialog = dialog;
-        dialog.setOnDismissListener(d -> {
-            password.setText("");
-            if (current.hasWindowsUnlockOffer()) current.cancelWindowsUnlock();
-            if (windowsUnlockDialog == dialog) windowsUnlockDialog = null;
-            syncKeyboardCapture();
-        });
-        if (dialog.getWindow() != null) dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        dialog.add(content)
+                .buttonsKeepOpen(L10n.tr("取消"), L10n.tr("解锁"), false, () -> {
+                    if (current == session && current.confirmWindowsUnlock(password.getText().toString(),
+                            blank.isChecked(), remember.isChecked(), useDraft.isChecked())) dialog.dismiss();
+                    else toast(L10n.tr("无法提交 Windows 密码。"));
+                })
+                .setOnDismiss(() -> {
+                    password.setText("");
+                    if (current.hasWindowsUnlockOffer()) current.cancelWindowsUnlock();
+                    if (windowsUnlockDialog == dialog) windowsUnlockDialog = null;
+                    syncKeyboardCapture();
+                });
+        if (dialog.window() != null) dialog.window().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         dialog.show();
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(button -> {
-            if (current == session && current.confirmWindowsUnlock(password.getText().toString(),
-                    blank.isChecked(), remember.isChecked(), useDraft.isChecked())) dialog.dismiss();
-            else toast(L10n.tr("无法提交 Windows 密码。"));
-        });
     }
 
     private void dismissPrivacyUnlockDialog() {
@@ -2754,28 +2839,40 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             if (keymapOverlay != null) keymapOverlay.releaseAllInputs();
             if (controls != null) { controls.closeKeyboard(); controls.releaseTransientInputs(); }
             if (video != null) video.releaseMouse();
-            privacyUnlockDialog = new AlertDialog.Builder(this).setTitle(L10n.tr("隐私屏已被解锁"))
-                .setMessage(L10n.tr("被控端已通过组合键解除隐私屏。点击“锁定”将重新开启隐私屏，并禁止本机使用组合键解锁。"))
-                .setNegativeButton(L10n.tr("确认"), (dialog, which) -> {
-                    if (session != null) session.privacyScreen.unlockNotice = false;
-                    dismissPrivacyUnlockDialog();
-                }).setPositiveButton(L10n.tr("锁定"), null).create();
-            privacyUnlockDialog.setCancelable(false);
+            MobileUi.GlassDialog dialog = ui.glassDialog(L10n.tr("隐私屏已被解锁"))
+                    .message(L10n.tr("被控端已通过组合键解除隐私屏。点击“锁定”将重新开启隐私屏，并禁止本机使用组合键解锁。"))
+                    .setCancelable(false);
+            TextView ackBtn = ui.glassButton(L10n.tr("确认"), SessionControls.GLASS_TEXT_PRIMARY,
+                    SessionControls.GLASS_CONTROL, SessionControls.GLASS_HAIRLINE, () -> {
+                        if (session != null) session.privacyScreen.unlockNotice = false;
+                        dismissPrivacyUnlockDialog();
+                    });
+            TextView lockBtn = ui.glassButton(L10n.tr("锁定"), Color.WHITE, ui.primaryFill, Color.TRANSPARENT, () -> {
+                if (session != null) session.lockPrivacy();
+            });
+            lockBtn.setTag("lock_btn");
+            dialog.footerRow(ackBtn, lockBtn);
+            dialog.setOnDismiss(() -> {
+                if (privacyUnlockDialog == dialog) privacyUnlockDialog = null;
+            });
+            privacyUnlockDialog = dialog;
             try {
-                privacyUnlockDialog.show();
+                dialog.show();
             } catch (android.view.WindowManager.BadTokenException | IllegalStateException ignored) {
                 privacyUnlockDialog = null;
                 return;
             }
-            privacyUnlockDialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
-                if (session != null) session.lockPrivacy();
-            });
         }
         String feedback = session.privacyScreen.feedback(android.os.SystemClock.elapsedRealtime());
         privacyUnlockDialog.setMessage(L10n.tr("被控端已通过组合键解除隐私屏。点击“锁定”将重新开启隐私屏，并禁止本机使用组合键解锁。")
             + (feedback.isEmpty() ? "" : "\n\n" + feedback));
-        privacyUnlockDialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(
-            !session.isViewOnly() && session.privacyScreen.canLock(android.os.SystemClock.elapsedRealtime()));
+        View decor = privacyUnlockDialog.getDecorView();
+        View lockView = decor == null ? null : decor.findViewWithTag("lock_btn");
+        if (lockView != null) {
+            boolean enabled = !session.isViewOnly() && session.privacyScreen.canLock(android.os.SystemClock.elapsedRealtime());
+            lockView.setEnabled(enabled);
+            lockView.setAlpha(enabled ? 1f : 0.45f);
+        }
     }
     @Override public void videoSize(int width, int height) {
         videoWidth = width;

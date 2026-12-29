@@ -77,6 +77,8 @@ final class SideControlDrawer extends LinearLayout {
     private final LinearLayout headerRow;
     private final ScrollView scroll;
     private final LinearLayout body;
+    private final View footerDivider;
+    private final LinearLayout footerRow;
 
     // Live sub-page refs
     private TextView videoFeedback, resolutionLabel, resolutionFeedback;
@@ -103,26 +105,46 @@ final class SideControlDrawer extends LinearLayout {
         this.host = host;
 
         setOrientation(VERTICAL);
-        GradientDrawable shell = new GradientDrawable();
-        shell.setColor(SURFACE_BG);
-        float r = ui.dp(16);
-        shell.setCornerRadii(new float[]{r, r, 0, 0, 0, 0, r, r});
-        shell.setStroke(Math.max(1, ui.dp(0.75f)), CARD_BORDER);
-        setBackground(shell);
+        setBackground(SessionControls.glassShape(ui, SURFACE_BG, Color.TRANSPARENT, 18));
+        setForeground(SessionControls.glassShape(ui, Color.TRANSPARENT, CARD_BORDER, 18));
+        setClipToOutline(true);
         setClickable(true);
         setElevation(ui.dp(18));
 
         headerRow = ui.row();
-        headerRow.setPadding(ui.dp(14), ui.dp(6), ui.dp(8), ui.dp(6));
-        addView(headerRow, new LayoutParams(LayoutParams.MATCH_PARENT, ui.dp(56)));
+        headerRow.setPadding(ui.dp(16), ui.dp(6), ui.dp(10), ui.dp(6));
+        addView(headerRow, new LayoutParams(LayoutParams.MATCH_PARENT, ui.dp(54)));
+
+        View headerDivider = new View(context);
+        headerDivider.setBackgroundColor(CARD_BORDER);
+        addView(headerDivider, new LayoutParams(LayoutParams.MATCH_PARENT, Math.max(1, ui.dp(0.5f))));
 
         scroll = new ScrollView(context);
         scroll.setFillViewport(true);
         scroll.setVerticalScrollBarEnabled(false);
+        scroll.setVerticalFadingEdgeEnabled(true);
+        scroll.setFadingEdgeLength(ui.dp(14));
         body = ui.column();
-        body.setPadding(ui.dp(14), ui.dp(4), ui.dp(14), ui.dp(18));
+        body.setPadding(ui.dp(16), ui.dp(10), ui.dp(16), ui.dp(12));
         scroll.addView(body, new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
         addView(scroll, new LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f));
+
+        footerDivider = new View(context);
+        footerDivider.setBackgroundColor(CARD_BORDER);
+        addView(footerDivider, new LayoutParams(LayoutParams.MATCH_PARENT, Math.max(1, ui.dp(0.5f))));
+
+        footerRow = ui.column();
+        footerRow.setPadding(ui.dp(16), ui.dp(10), ui.dp(16), ui.dp(10));
+        TextView exitBtn = ui.action(L10n.tr("退出远控"), SessionControls.GLASS_RED, this::confirmExitSession);
+        exitBtn.setTextSize(15);
+        exitBtn.setMinHeight(ui.dp(44));
+        exitBtn.setSingleLine(true);
+        exitBtn.setEllipsize(TextUtils.TruncateAt.END);
+        exitBtn.setBackground(SessionControls.glassShape(ui, SessionControls.GLASS_RED_SOFT,
+                SessionControls.GLASS_RED_STROKE, 12));
+        SessionControls.bindPressScale(exitBtn);
+        footerRow.addView(exitBtn, new LayoutParams(LayoutParams.MATCH_PARENT, ui.dp(44)));
+        addView(footerRow, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
 
         rebuild();
     }
@@ -248,8 +270,24 @@ final class SideControlDrawer extends LinearLayout {
         titleTv.setEllipsize(TextUtils.TruncateAt.END);
         headerRow.addView(titleTv, new LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
 
+        if ("main".equals(page)) {
+            TextView versionBadge = darkText("v" + BuildConfig.VERSION_NAME, 11, false, TEXT_SECONDARY);
+            versionBadge.setFontFeatureSettings("tnum");
+            versionBadge.setSingleLine(true);
+            versionBadge.setPadding(ui.dp(8), ui.dp(3), ui.dp(8), ui.dp(3));
+            versionBadge.setBackground(SessionControls.glassShape(ui, SessionControls.GLASS_CONTROL, CARD_BORDER, 9));
+            LayoutParams verLp = new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
+            verLp.leftMargin = ui.dp(8);
+            verLp.rightMargin = ui.dp(6);
+            headerRow.addView(versionBadge, verLp);
+        }
+
         FrameLayout closeBtn = iconCircle("close", L10n.tr("关闭"), host::closeDrawer);
         headerRow.addView(closeBtn, ui.size(44, 44));
+
+        int footerVis = "main".equals(page) ? VISIBLE : GONE;
+        footerDivider.setVisibility(footerVis);
+        footerRow.setVisibility(footerVis);
 
         if ("main".equals(page)) {
             buildMainPage();
@@ -265,7 +303,7 @@ final class SideControlDrawer extends LinearLayout {
         LinearLayout tiles = ui.row();
         tiles.addView(quickTile("keyboard", L10n.tr("键盘"), false, false, host::toggleKeyboard), tileLp(0));
         tiles.addView(quickTile("sliders", L10n.tr("画面"), false, false, () -> openSubPage("video")), tileLp(6));
-        tiles.addView(quickTile("clipboard", L10n.tr("剪贴板"), host.clipboardSyncEnabled(), false, () -> {
+        tiles.addView(quickTile("clipboard", L10n.tr("剪贴板"), false, false, () -> {
             host.closeDrawer();
             actions.clipboard();
         }), tileLp(6));
@@ -415,18 +453,6 @@ final class SideControlDrawer extends LinearLayout {
         saveLp.topMargin = ui.dp(8);
         body.addView(saveReceivedBtn, saveLp);
         renderFileStatus();
-
-        // 6. 底部独立危险按钮：退出远控（红色文字 + 红色柔底，先弹出深色玻璃二次确认）
-        ui.gap(body, 16);
-        TextView exitBtn = ui.action(L10n.tr("退出远控"), SessionControls.GLASS_RED, this::confirmExitSession);
-        exitBtn.setTextSize(15);
-        exitBtn.setMinHeight(ui.dp(44));
-        exitBtn.setSingleLine(true);
-        exitBtn.setEllipsize(TextUtils.TruncateAt.END);
-        exitBtn.setBackground(SessionControls.glassShape(ui, SessionControls.GLASS_RED_SOFT,
-                SessionControls.GLASS_RED_STROKE, 12));
-        SessionControls.bindPressScale(exitBtn);
-        body.addView(exitBtn, new LayoutParams(LayoutParams.MATCH_PARENT, ui.dp(44)));
     }
 
     private void confirmExitSession() {
@@ -555,13 +581,11 @@ final class SideControlDrawer extends LinearLayout {
         titleTv.setEllipsize(TextUtils.TruncateAt.END);
         row.addView(titleTv, new LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
         Switch sw = new Switch(getContext());
-        sw.setChecked(checked);
+        ui.styleSwitch(sw, true);
         sw.setMinHeight(ui.dp(44));
+        sw.setSwitchPadding(0);
+        sw.setChecked(checked);
         sw.setContentDescription(title);
-        sw.setThumbTintList(ColorStateList.valueOf(Color.WHITE));
-        sw.setTrackTintList(new ColorStateList(
-                new int[][]{new int[]{android.R.attr.state_checked}, new int[]{}},
-                new int[]{SessionControls.GLASS_ACCENT, 0x38FFFFFF}));
         sw.setOnCheckedChangeListener((b, isChecked) -> {
             b.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
             changed.accept(isChecked);
@@ -715,14 +739,16 @@ final class SideControlDrawer extends LinearLayout {
         if (total) row.setBackground(ui.background(SessionControls.GLASS_ACCENT_SOFT, 8));
         parent.addView(row);
         TextView label = darkText(title, 11, total, TEXT_PRIMARY);
-        row.addView(label, ui.size(30, -2));
+        label.setSingleLine(true);
+        label.setAutoSizeTextTypeUniformWithConfiguration(8, 11, 1, TypedValue.COMPLEX_UNIT_SP);
+        row.addView(label, ui.size(48, -2));
         for (int i = 0; i < 3; i++) {
             TextView cell = darkText("—", 11, total, TEXT_PRIMARY);
             cell.setGravity(Gravity.END);
             cell.setSingleLine(true);
             cell.setFontFeatureSettings("tnum");
             cell.setAutoSizeTextTypeUniformWithConfiguration(8, 11, 1, TypedValue.COMPLEX_UNIT_SP);
-            LayoutParams p = i == 2 ? ui.size(46, 16) : new LayoutParams(0, ui.dp(16), 1f);
+            LayoutParams p = i == 2 ? ui.size(46, -2) : new LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f);
             p.leftMargin = ui.dp(4);
             row.addView(cell, p);
             cells[i] = cell;
@@ -1139,6 +1165,13 @@ final class SideControlDrawer extends LinearLayout {
         scrollBar.setBackground(SessionControls.glassShape(ui, SessionControls.GLASS_GROOVE, CARD_BORDER, 12));
         scrollBar.addView(bar, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT));
+        if (current[0] >= 0) {
+            final TextView activeView = items[current[0]];
+            scrollBar.post(() -> {
+                int target = activeView.getLeft() - (scrollBar.getWidth() - activeView.getWidth()) / 2;
+                scrollBar.scrollTo(Math.max(0, target), 0);
+            });
+        }
         return scrollBar;
     }
 

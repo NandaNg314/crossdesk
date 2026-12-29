@@ -317,7 +317,12 @@ final class GamePadSurface: UIView, UIEditMenuInteractionDelegate {
             apply()
         }
         let hintSize = hint.sizeThatFits(CGSize(width: max(0, bounds.width - 24), height: .greatestFiniteMagnitude))
-        let y = toolsAtBottom ? max(0, bounds.height - 56) : 12
+        // iPad 台前调度/分屏顶部可能没有足够安全区，避开系统 ••• 按钮。
+        let effectiveSafeTop = max(safeAreaInsets.top, window?.safeAreaInsets.top ?? 0)
+        let topY: CGFloat = (UIDevice.current.userInterfaceIdiom == .pad && effectiveSafeTop < 28)
+            ? max(12, 30 - effectiveSafeTop)
+            : 12
+        let y = toolsAtBottom ? max(0, bounds.height - 56) : topY
         let hintY = toolsAtBottom ? y - hintSize.height - 3 : y + 47
         hint.frame = CGRect(origin: CGPoint(x: 12, y: hintY), size: hintSize)
         done.frame = CGRect(x: 12, y: y, width: 44, height: 44)

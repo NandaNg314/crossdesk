@@ -58,6 +58,13 @@ enum FloatingKeymapLayoutMetrics {
     }
 }
 
+private struct KeymapPropertyCardBodyHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
 private struct KeymapEditorTopBarHeightKey: PreferenceKey {
     static let defaultValue: CGFloat = 44
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
@@ -85,6 +92,7 @@ private enum FloatingKeymapJSONMode: String, Identifiable {
     @State private var guideX = false
     @State private var guideY = false
     @State private var topBarHeight: CGFloat = 44
+    @State private var propertyCardContentHeight: CGFloat = 0
     @State private var jsonMode: FloatingKeymapJSONMode?
     @State private var jsonDraft = ""
     @State private var renameDraft = ""
@@ -92,6 +100,7 @@ private enum FloatingKeymapJSONMode: String, Identifiable {
     @State private var newProfileName = ""
     @State private var showNewProfileAlert = false
     @State private var dragOrigins: [String: CGPoint] = [:]
+    @State private var frozenFitScale: CGFloat?
     @State private var loaded = false
     @State private var isDirty = false
     @State private var lastRemoteRevision: UInt64 = 0
@@ -99,43 +108,63 @@ private enum FloatingKeymapJSONMode: String, Identifiable {
     private static let uploadByteLimit = 56000
     private static let guideTolerance = 0.015
 
+    private func editorTopPadding(proxySafeTop: CGFloat) -> CGFloat {
+        guard UIDevice.current.userInterfaceIdiom == .pad else { return 8 }
+        let windowSafeTop = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .first { $0.activationState == .foregroundActive }?
+            .windows.first(where: \.isKeyWindow)?.safeAreaInsets.top ?? proxySafeTop
+        let effectiveSafeTop = max(proxySafeTop, windowSafeTop)
+        return effectiveSafeTop < 28 ? max(8, 30 - effectiveSafeTop) : 8
+    }
+
     var body: some View {
-        GeometryReader { proxy in
-            let size = proxy.size
-            ZStack(alignment: .topLeading) {
-                canvas(size: size)
-                topBar
-                    .padding(.horizontal, 8)
-                    .padding(.top, 8)
-                    .background {
-                        GeometryReader { barProxy in
-                            Color.clear.preference(
-                                key: KeymapEditorTopBarHeightKey.self,
-                                value: barProxy.frame(in: .named("keymapEditorRoot")).maxY)
-                        }
-                    }
-                if let widget = selectedWidget {
-                    let cardMaxHeight = max(120, size.height - topBarHeight - 28)
-                    VStack(spacing: 0) {
-                        if widget.normY > 0.62 {
-                            propertyCard(for: widget, maxHeight: cardMaxHeight)
-                                .padding(.top, topBarHeight + 8)
-                            Spacer(minLength: 0)
-                        } else {
-                            Spacer(minLength: 0)
-                            propertyCard(for: widget, maxHeight: cardMaxHeight)
-                                .padding(.bottom, 10)
-                        }
-                    }
-                    .frame(maxWidth: 460)
-                    .padding(.horizontal, 10)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
+        ZStack(alignment: .topLeading) {
+            // 画布独立忽略软键盘安全区，确保弹键盘时悬浮键与底层视频 1:1 锁定不坍缩跳移。
+            GeometryReader { canvasProxy in
+                canvas(size: canvasProxy.size)
             }
-            .frame(width: size.width, height: size.height)
-            .coordinateSpace(name: "keymapEditorRoot")
-            .onPreferenceChange(KeymapEditorTopBarHeightKey.self) { topBarHeight = $0 }
+            .ignoresSafeArea(.keyboard)
+
+            // 顶栏与属性卡保留键盘安全区避让。
+            GeometryReader { proxy in
+                let size = proxy.size
+                let topPad = editorTopPadding(proxySafeTop: proxy.safeAreaInsets.top)
+                ZStack(alignment: .topLeading) {
+                    topBar
+                        .padding(.horizontal, 8)
+                        .padding(.top, topPad)
+                        .background {
+                            GeometryReader { barProxy in
+                                Color.clear.preference(
+                                    key: KeymapEditorTopBarHeightKey.self,
+                                    value: barProxy.frame(in: .named("keymapEditorRoot")).maxY)
+                            }
+                        }
+                    if let widget = selectedWidget {
+                        let cardMaxHeight = max(64, size.height - topBarHeight - 16)
+                        VStack(spacing: 0) {
+                            if widget.normY > 0.62 {
+                                propertyCard(for: widget, maxHeight: cardMaxHeight)
+                                    .padding(.top, topBarHeight + 8)
+                                Spacer(minLength: 0)
+                            } else {
+                                Spacer(minLength: 0)
+                                propertyCard(for: widget, maxHeight: cardMaxHeight)
+                                    .padding(.bottom, 10)
+                            }
+                        }
+                        .frame(maxWidth: 460)
+                        .padding(.horizontal, 10)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                }
+                .frame(width: size.width, height: size.height)
+                .onPreferenceChange(KeymapEditorTopBarHeightKey.self) { topBarHeight = $0 }
+            }
         }
+        .coordinateSpace(name: "keymapEditorRoot")
+        .environment(\.layoutDirection, .leftToRight)
         .overlay(alignment: .bottom) {
             if let message = session.floatingToastMessage {
                 HudCapsule(text: message)
@@ -185,8 +214,10 @@ private enum FloatingKeymapJSONMode: String, Identifiable {
     // MARK: - 画布
 
     private func canvas(size: CGSize) -> some View {
-        let fitScale = FloatingKeymapLayoutMetrics.fitScale(
+        let liveFitScale = FloatingKeymapLayoutMetrics.fitScale(
             widgets: widgets, in: size, globalScale: store.state.globalScale)
+        // 拖拽过程中冻结起始 fitScale，松手后再重算，避免缩放阶跃引起拖拽抽搐。
+        let fitScale = dragOrigins.isEmpty ? liveFitScale : (frozenFitScale ?? liveFitScale)
         return ZStack(alignment: .topLeading) {
             Color.black.opacity(0.18)
                 .contentShape(Rectangle())
@@ -257,7 +288,11 @@ private enum FloatingKeymapJSONMode: String, Identifiable {
             DragGesture(minimumDistance: 0, coordinateSpace: .named("keymapEditorRoot"))
                 .onChanged { value in
                     if dragOrigins[w.id] == nil {
-                        dragOrigins[w.id] = CGPoint(x: w.normX, y: w.normY)
+                        if frozenFitScale == nil { frozenFitScale = fitScale }
+                        // 记录钳制后的真实视觉中心比例，消除贴边拖拽跳移与死区。
+                        let visualCenterX = (x + sz.width / 2) / max(size.width, 1)
+                        let visualCenterY = (y + sz.height / 2) / max(size.height, 1)
+                        dragOrigins[w.id] = CGPoint(x: visualCenterX, y: visualCenterY)
                         selectedId = w.id
                     }
                     guard let origin = dragOrigins[w.id] else { return }
@@ -278,6 +313,7 @@ private enum FloatingKeymapJSONMode: String, Identifiable {
                 }
                 .onEnded { _ in
                     dragOrigins[w.id] = nil
+                    if dragOrigins.isEmpty { frozenFitScale = nil }
                     guideX = false
                     guideY = false
                 }
@@ -382,6 +418,8 @@ private enum FloatingKeymapJSONMode: String, Identifiable {
                 Text(profileName.isEmpty ? NSLocalizedString("方案", comment: "") : profileName)
                     .font(.system(size: 13, weight: .semibold))
                     .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(maxWidth: 132)
                 Image(systemName: "chevron.down")
                     .font(.system(size: 10, weight: .semibold))
             }
@@ -427,19 +465,34 @@ private enum FloatingKeymapJSONMode: String, Identifiable {
     }
 
     private func propertyCard(for w: FloatingKeymapWidget, maxHeight: CGFloat) -> some View {
-        ViewThatFits(in: .vertical) {
+        // 单一 ScrollView + 实测内容高度：避免 ViewThatFits 在弹软键盘时销毁重建 TextField 导致失焦，
+        // 同时保持内容未超限时紧凑贴合不留多余黑底（100% 兼容 iOS 16.0）。
+        ScrollView(.vertical, showsIndicators: true) {
             propertyCardBody(for: w)
-            ScrollView(.vertical, showsIndicators: true) {
-                propertyCardBody(for: w)
+                .background {
+                    GeometryReader { bodyProxy in
+                        Color.clear.preference(
+                            key: KeymapPropertyCardBodyHeightKey.self,
+                            value: bodyProxy.size.height)
+                    }
+                }
+        }
+        .frame(maxHeight: propertyCardContentHeight > 0 ? min(propertyCardContentHeight, maxHeight) : maxHeight)
+        .onPreferenceChange(KeymapPropertyCardBodyHeightKey.self) { height in
+            if height > 0, abs(height - propertyCardContentHeight) > 0.5 {
+                propertyCardContentHeight = height
             }
         }
-        .frame(maxHeight: maxHeight)
-        .background(FloatingGlass.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .background {
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(FloatingGlass.surface)
+                .shadow(color: .black.opacity(0.35), radius: 14, y: 6)
+        }
         .overlay {
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .strokeBorder(FloatingGlass.hairline, lineWidth: 1)
         }
-        .shadow(color: .black.opacity(0.35), radius: 14, y: 6)
     }
 
     private func propertyCardBody(for w: FloatingKeymapWidget) -> some View {
@@ -468,6 +521,7 @@ private enum FloatingKeymapJSONMode: String, Identifiable {
             }
             TextField(NSLocalizedString("显示文字（留空自动命名）", comment: ""), text: labelBinding(w.id))
                 .textFieldStyle(.plain)
+                .submitLabel(.done)
                 .font(.system(size: 13))
                 .foregroundStyle(FloatingGlass.textPrimary)
                 .padding(.horizontal, 9)
@@ -638,6 +692,7 @@ private enum FloatingKeymapJSONMode: String, Identifiable {
         widgets.removeAll { $0.id == id }
         if selectedId == id { selectedId = nil }
         dragOrigins[id] = nil
+        if dragOrigins.isEmpty { frozenFitScale = nil }
         isDirty = true
     }
 
@@ -693,6 +748,7 @@ private enum FloatingKeymapJSONMode: String, Identifiable {
         widgets = profile.widgets
         selectedId = nil
         dragOrigins = [:]
+        frozenFitScale = nil
         guideX = false
         guideY = false
         isDirty = false

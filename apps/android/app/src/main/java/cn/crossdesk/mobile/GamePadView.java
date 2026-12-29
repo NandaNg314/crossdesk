@@ -1,6 +1,5 @@
 package cn.crossdesk.mobile;
 
-import android.app.AlertDialog;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.graphics.Canvas;
@@ -16,7 +15,6 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
-import android.widget.ArrayAdapter;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -127,7 +125,7 @@ final class GamePadView extends FrameLayout {
 
         toolIcon("plus", SessionControls.GLASS_TEXT_PRIMARY,
                 SessionControls.GLASS_CONTROL, SessionControls.GLASS_HAIRLINE,
-                L10n.tr("添加控件"), () -> keyDialog("add", 0).show(), true);
+                L10n.tr("添加控件"), () -> keyDialog("add", 0, null).show(), true);
         toolDrawable(R.drawable.ic_session_swap_vert, L10n.tr("上下切换编辑栏"), this::moveTools, false);
 
         LayoutParams pos = new LayoutParams(-2, dp(56), Gravity.TOP | Gravity.LEFT);
@@ -289,191 +287,149 @@ final class GamePadView extends FrameLayout {
         if (names.isEmpty()) return;
         int current = Math.max(0, Math.min(names.size() - 1, active));
         int profileCount = names.size();
-        List<String> rows = new ArrayList<>(names);
-        if (canCopy)
-            rows.add(L10n.tr("复制布局"));
-        rows.add(L10n.tr("重命名"));
-        int deleteIdx = -1;
-        if (profileCount > 1) {
-            deleteIdx = rows.size();
-            rows.add(L10n.tr("删除"));
+        MobileUi.GlassDialog dialog = ui.glassDialog(L10n.tr("布局方案"));
+        for (int i = 0; i < profileCount; i++) {
+            final int index = i;
+            dialog.option(names.get(i), i == current, false, () -> change("select", index, 0));
         }
-        final int finalDeleteIdx = deleteIdx;
-        ArrayAdapter<String> adapter = new ArrayAdapter<String>(getContext(), 0, rows) {
-            @Override public View getView(int position, View convertView, ViewGroup parent) {
-                LinearLayout row = new LinearLayout(getContext());
-                row.setOrientation(LinearLayout.HORIZONTAL);
-                row.setGravity(Gravity.CENTER_VERTICAL);
-                row.setMinimumHeight(dp(48));
-                row.setPadding(dp(20), dp(10), dp(20), dp(10));
-
-                boolean isProfile = position < profileCount;
-                boolean isCurrent = isProfile && position == current;
-                boolean isDelete = position == finalDeleteIdx;
-
-                if (isProfile) {
-                    View dot = new View(getContext());
-                    if (isCurrent) {
-                        dot.setBackground(SessionControls.glassShape(
-                                density, SessionControls.GLASS_ACCENT, Color.TRANSPARENT, 3));
-                    }
-                    LinearLayout.LayoutParams dotLp = new LinearLayout.LayoutParams(dp(6), dp(6));
-                    dotLp.rightMargin = dp(10);
-                    row.addView(dot, dotLp);
-                }
-
-                TextView label = new TextView(getContext());
-                label.setText(rows.get(position));
-                label.setTextSize(15);
-                label.setSingleLine(true);
-                label.setEllipsize(TextUtils.TruncateAt.END);
-                label.setTextColor(isDelete ? ui.red : isCurrent ? ui.blue : ui.ink);
-                if (isCurrent) label.setTypeface(null, Typeface.BOLD);
-                row.addView(label, new LinearLayout.LayoutParams(0, -2, 1f));
-
-                if (isCurrent) {
-                    LinearLayout.LayoutParams checkLp = new LinearLayout.LayoutParams(dp(16), dp(16));
-                    checkLp.leftMargin = dp(8);
-                    row.addView(ui.icon("check", ui.blue), checkLp);
-                }
-                return row;
-            }
-        };
-        new AlertDialog.Builder(getContext())
-            .setTitle(L10n.tr("布局方案"))
-            .setAdapter(adapter,
-                (d, i) -> {
-                    if (i < profileCount)
-                        change("select", i, 0);
-                    else if (canCopy && i == profileCount)
-                        nameProfile(true);
-                    else if (i == profileCount + (canCopy ? 1 : 0))
-                        nameProfile(false);
-                    else
-                        new AlertDialog.Builder(getContext())
-                            .setMessage(L10n.tr("删除") + " · " + names.get(current) + "?")
-                            .setNegativeButton(L10n.tr("取消"), null)
-                            .setPositiveButton(
-                                L10n.tr("删除"), (dialog, which) -> change("deleteProfile", 0, 0))
-                            .show();
-                })
-            .show();
+        if (canCopy) {
+            dialog.option(L10n.tr("复制布局"), false, false, () -> nameProfile(true));
+        }
+        dialog.option(L10n.tr("重命名"), false, false, () -> nameProfile(false));
+        if (profileCount > 1) {
+            dialog.option(L10n.tr("删除"), false, true, () ->
+                    ui.glassDialog(L10n.tr("删除布局？"))
+                            .message(names.get(current))
+                            .buttons(L10n.tr("取消"), L10n.tr("删除"), true, () -> change("deleteProfile", 0, 0))
+                            .show());
+        }
+        dialog.buttons(L10n.tr("取消"), null, false, null).show();
     }
     private void nameProfile(boolean copy) {
         if (names.isEmpty()) return;
         int current = Math.max(0, Math.min(names.size() - 1, active));
-        EditText input = new EditText(getContext());
-        input.setSingleLine();
-        input.setHint(L10n.tr("名称"));
+        MobileUi.GlassDialog dialog = ui.glassDialog(L10n.tr(copy ? "复制布局" : "重命名"));
+        EditText input = dialog.input(L10n.tr("名称"), InputType.TYPE_CLASS_TEXT);
         if (!copy) {
             input.setText(names.get(current));
             input.selectAll();
         }
-        AlertDialog dialog = new AlertDialog.Builder(getContext())
-                                 .setTitle(L10n.tr(copy ? "复制布局" : "重命名"))
-                                 .setView(input)
-                                 .setNegativeButton(L10n.tr("取消"), null)
-                                 .setPositiveButton(L10n.tr("保存"), null)
-                                 .create();
-        dialog.setOnShowListener(
-            d -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
-                String name = input.getText().toString().trim();
-                if (!copy && name.equals(names.get(current))) {
+        TextView errorLabel = ui.text("", 12, false);
+        errorLabel.setTextColor(SessionControls.GLASS_RED);
+        errorLabel.setPadding(0, ui.dp(6), 0, 0);
+        errorLabel.setVisibility(GONE);
+        LinearLayout wrap = ui.column();
+        wrap.setPadding(0, ui.dp(6), 0, 0);
+        wrap.addView(input, ui.size(-1, 46));
+        wrap.addView(errorLabel);
+        dialog.add(wrap)
+                .buttonsKeepOpen(L10n.tr("取消"), L10n.tr("保存"), false, () -> {
+                    String name = input.getText().toString().trim();
+                    if (!copy && name.equals(names.get(current))) {
+                        dialog.dismiss();
+                        return;
+                    }
+                    if (name.isEmpty() || name.getBytes(StandardCharsets.UTF_8).length > 64
+                        || names.contains(name)) {
+                        errorLabel.setText(L10n.tr("名称无效或已存在"));
+                        errorLabel.setVisibility(VISIBLE);
+                        return;
+                    }
+                    apply(copy ? "copy" : "rename", 0, 0, name, 0, 0, 0);
                     dialog.dismiss();
-                    return;
-                }
-                if (name.isEmpty() || name.getBytes(StandardCharsets.UTF_8).length > 64
-                    || names.contains(name)) {
-                    input.setError(L10n.tr("名称无效或已存在"));
-                    return;
-                }
-                apply(copy ? "copy" : "rename", 0, 0, name, 0, 0, 0);
-                dialog.dismiss();
-            }));
-        dialog.show();
+                })
+                .show();
     }
     private Control stickControl() {
         return !controls.isEmpty() && controls.get(0).id == STICK ? controls.get(0) : null;
     }
-    private AlertDialog.Builder keyDialog(String op, int id) {
+    private MobileUi.GlassDialog keyDialog(String op, int id, Control resizeTarget) {
         List<Integer> codes = new ArrayList<>();
         if (!op.equals("direction"))
             codes.addAll(Arrays.asList(-1, -2, -3));
         codes.addAll(keys.keySet());
-        List<String> labels = new ArrayList<>();
-        if (op.equals("add") && stickControl() == null)
-            labels.add(L10n.tr("方向摇杆"));
-        else if (op.equals("bind"))
-            labels.add(L10n.tr("删除"));
-        int firstKey = labels.size();
-        for (int code : codes) labels.add(keyName(code));
-        return new AlertDialog.Builder(getContext())
-            .setTitle(L10n.tr(op.equals("add") ? "添加控件" : "游戏按键"))
-            .setItems(labels.toArray(new String[0]),
-                (d, i) -> {
-                    if (i < firstKey)
-                        change(op.equals("add") ? "addStick" : "remove", id, 0);
-                    else
-                        change(op, id, codes.get(i - firstKey));
-                });
+        MobileUi.GlassDialog dialog = ui.glassDialog(L10n.tr(op.equals("add") ? "添加控件" : "游戏按键"));
+        if (op.equals("add") && stickControl() == null) {
+            dialog.option(L10n.tr("方向摇杆"), false, false, () -> change("addStick", id, 0));
+        } else if (op.equals("bind")) {
+            dialog.option(L10n.tr("删除"), false, true, () -> change("remove", id, 0));
+        }
+        for (int code : codes) {
+            final int keyCode = code;
+            boolean selected = resizeTarget != null && resizeTarget.key == keyCode;
+            dialog.option(keyName(keyCode), selected, false, () -> change(op, id, keyCode));
+        }
+        if (resizeTarget != null) {
+            dialog.buttons3(L10n.tr("取消"), L10n.tr("调整大小") + " · " + resizeTarget.size + "%",
+                    null, false, true, () -> {
+                        dialog.dismiss();
+                        resizeControl(resizeTarget);
+                    }, null);
+        } else {
+            dialog.buttons(L10n.tr("取消"), null, false, null);
+        }
+        return dialog;
     }
     private void editControl(Control c) {
-        AlertDialog.Builder menu;
         if (c.id == STICK) {
-            String[] labels = new String[4];
-            for (int i = 0; i < 4; i++)
-                labels[i] = keyName((directions >>> (8 * i)) & 255);
-            ArrayAdapter<String> dirAdapter = new ArrayAdapter<String>(getContext(), 0, labels) {
-                @Override public View getView(int position, View convertView, ViewGroup parent) {
-                    LinearLayout row = new LinearLayout(getContext());
-                    row.setOrientation(LinearLayout.HORIZONTAL);
-                    row.setGravity(Gravity.CENTER_VERTICAL);
-                    row.setMinimumHeight(dp(48));
-                    row.setPadding(dp(20), dp(10), dp(20), dp(10));
-                    LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(dp(18), dp(18));
-                    iconLp.rightMargin = dp(12);
-                    row.addView(ui.icon(STICK_DIRECTION_ICONS[position], ui.secondary), iconLp);
-                    TextView tv = new TextView(getContext());
-                    tv.setText(labels[position]);
-                    tv.setTextSize(15);
-                    tv.setTextColor(ui.ink);
-                    tv.setSingleLine(true);
-                    tv.setEllipsize(TextUtils.TruncateAt.END);
-                    row.addView(tv, new LinearLayout.LayoutParams(0, -2, 1f));
-                    return row;
-                }
-            };
-            menu = new AlertDialog.Builder(getContext()).setTitle(L10n.tr("方向摇杆"))
-                       .setNegativeButton(L10n.tr("删除"), (d, i) -> change("remove", STICK, 0))
-                       .setAdapter(dirAdapter, (d, i) -> keyDialog("direction", i).show());
+            MobileUi.GlassDialog dialog = ui.glassDialog(L10n.tr("方向摇杆"));
+            for (int i = 0; i < 4; i++) {
+                final int dirIdx = i;
+                String label = keyName((directions >>> (8 * i)) & 255);
+                dialog.iconOption(STICK_DIRECTION_ICONS[i], label, false, false,
+                        () -> keyDialog("direction", dirIdx, null).show());
+            }
+            dialog.buttons3(L10n.tr("取消"), L10n.tr("调整大小") + " · " + c.size + "%",
+                    null, false, true, () -> {
+                        dialog.dismiss();
+                        resizeControl(c);
+                    }, null);
+            TextView deleteBtn = ui.glassButton(L10n.tr("删除"), SessionControls.GLASS_RED,
+                    SessionControls.GLASS_RED_SOFT, SessionControls.GLASS_RED_STROKE, () -> {
+                        dialog.dismiss();
+                        change("remove", STICK, 0);
+                    });
+            dialog.footerRow(deleteBtn);
+            dialog.show();
         } else {
-            menu = keyDialog("bind", c.id);
+            keyDialog("bind", c.id, c).show();
         }
-        menu.setNeutralButton(L10n.tr("调整大小") + " · " + c.size + "%", (d, i) -> resizeControl(c)).show();
     }
     private void resizeControl(Control c) {
-        EditText input = new EditText(getContext());
-        input.setInputType(InputType.TYPE_CLASS_NUMBER);
+        MobileUi.GlassDialog dialog = ui.glassDialog(L10n.tr("调整大小"));
+        EditText input = dialog.input(minSize + " - " + maxSize, InputType.TYPE_CLASS_NUMBER);
         input.setFilters(new InputFilter[] {new InputFilter.LengthFilter(3)});
         input.setText(String.valueOf(c.size));
         input.selectAll();
         String range = minSize + "% – " + maxSize + "%";
-        AlertDialog dialog = new AlertDialog.Builder(getContext())
-            .setTitle(L10n.tr("调整大小")).setMessage(range).setView(input)
-            .setNegativeButton(L10n.tr("取消"), null).setPositiveButton(L10n.tr("保存"), null).create();
-        dialog.setOnShowListener(d -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
-            String value = input.getText().toString();
-            int size;
-            try { size = value.isEmpty() ? 0 : Integer.parseInt(value); }
-            catch (NumberFormatException error) { input.setError(range); return; }
-            if (size < minSize || size > maxSize) {
-                input.setError(range);
-                return;
-            }
-            apply("resize", c.id, 0, "", 0, 0, size);
-            dialog.dismiss();
-        }));
-        dialog.show();
+        TextView errorLabel = ui.text("", 12, false);
+        errorLabel.setTextColor(SessionControls.GLASS_RED);
+        errorLabel.setPadding(0, ui.dp(6), 0, 0);
+        errorLabel.setVisibility(GONE);
+        LinearLayout wrap = ui.column();
+        wrap.setPadding(0, ui.dp(6), 0, 0);
+        wrap.addView(input, ui.size(-1, 46));
+        wrap.addView(errorLabel);
+        dialog.message(range)
+                .add(wrap)
+                .buttonsKeepOpen(L10n.tr("取消"), L10n.tr("保存"), false, () -> {
+                    String value = input.getText().toString();
+                    int size;
+                    try { size = value.isEmpty() ? 0 : Integer.parseInt(value); }
+                    catch (NumberFormatException error) {
+                        errorLabel.setText(range);
+                        errorLabel.setVisibility(VISIBLE);
+                        return;
+                    }
+                    if (size < minSize || size > maxSize) {
+                        errorLabel.setText(range);
+                        errorLabel.setVisibility(VISIBLE);
+                        return;
+                    }
+                    apply("resize", c.id, 0, "", 0, 0, size);
+                    dialog.dismiss();
+                })
+                .show();
     }
     void release() {
         pad.release();

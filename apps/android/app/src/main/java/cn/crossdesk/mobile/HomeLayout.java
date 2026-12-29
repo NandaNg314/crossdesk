@@ -29,7 +29,9 @@ final class HomeLayout extends ScrollView {
     }
 
     @Override protected void onMeasure(int widthSpec,int heightSpec){
-        boolean wide=MeasureSpec.getSize(widthSpec)>=ui.dp(900);
+        int width=MeasureSpec.getSize(widthSpec);
+        boolean wide=width>=ui.dp(680);
+        int leftWidth=width>=ui.dp(900)?ui.dp(360):ui.dp(300);
         panels.setOrientation(wide?LinearLayout.HORIZONTAL:LinearLayout.VERTICAL);
         // A short split window or the IME can leave less room than the two panels need.
         // Keep the recent list usable and let the outer viewport scroll in that case.
@@ -37,7 +39,7 @@ final class HomeLayout extends ScrollView {
         if(panels.getChildCount()==2){
             View connection=panels.getChildAt(0),recent=panels.getChildAt(1);
             LinearLayout.LayoutParams first=(LinearLayout.LayoutParams)connection.getLayoutParams();
-            first.width=wide?ui.dp(360):-1;first.height=-2;first.weight=0;first.gravity=Gravity.TOP;
+            first.width=wide?leftWidth:-1;first.height=-2;first.weight=0;first.gravity=Gravity.TOP;
             LinearLayout.LayoutParams second=(LinearLayout.LayoutParams)recent.getLayoutParams();
             second.width=wide?0:-1;second.height=wide?-1:0;second.weight=1;
             second.topMargin=wide?0:ui.dp(20);second.setMarginStart(wide?ui.dp(24):0);

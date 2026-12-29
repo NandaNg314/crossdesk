@@ -126,13 +126,16 @@ private struct WindowsUnlockSheet: View {
                 } footer: {
                     Text("保存在本机，供解锁此设备上的账号时使用。")
                 }
+                .listRowBackground(MobileTheme.surface)
                 Section {
                     Button("解锁") {
                         session.submitWindowsUnlock(password: password, blank: blank, remember: remember, useDraft: useDraft)
                     }.disabled(!useDraft && !blank && (password.isEmpty || password.utf8.count > 1024 || password.contains("\0")))
                     Button("在 Windows 登录界面使用 PIN") { session.cancelWindowsUnlock() }
                 }
+                .listRowBackground(MobileTheme.surface)
             }
+            .mobileListBackground()
             .navigationTitle("远端 Windows 已锁屏")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -398,7 +401,7 @@ struct RemoteSessionView: View {
                         session.bridge.sendVirtualKeyCode(UInt(code), isDown: down)
                     },
                     onPaste: { pasteLocalClipboardToRemote() },
-                    onOpenMenu: { statusMenuVisible.toggle() },
+                    onOpenMenu: { toggleStatusMenu() },
                     onToggleKeyboard: {
                         keyboardMode = .system
                         keyboardInputVisible.toggle()
@@ -409,6 +412,7 @@ struct RemoteSessionView: View {
                         withAnimation(.easeOut(duration: 0.14)) { statusMenuVisible = true }
                     }
                 )
+                .ignoresSafeArea(.keyboard)
                 .zIndex(22)
             }
 
@@ -909,7 +913,7 @@ struct RemoteSessionView: View {
                     privacyActive: session.privacyScreen.enabled(at: session.privacyClock)
                 )
                     .frame(width: Self.orbDiameter, height: Self.orbDiameter)
-                    .opacity(statusOrbIdle ? 0.5 : 1)
+                    .opacity(statusMenuVisible ? 0 : (statusOrbIdle ? 0.5 : 1))
                     .offset(x: statusOrbIdle ? (dockedLeading ? -radius : radius) : 0)
                     .animation(.easeOut(duration: 0.16), value: statusOrbIdle)
                     // Only the artwork retracts. Keep the touch target still as it wakes.
@@ -924,11 +928,20 @@ struct RemoteSessionView: View {
                     .accessibilityAction { toggleStatusMenu() }
                     .position(orbCenter)
                     .frame(width: containerSize.width, height: containerSize.height)
+                    .allowsHitTesting(!statusMenuVisible)
+                    .accessibilityHidden(statusMenuVisible)
                     .clipped()
             }
             .frame(width: containerSize.width, height: containerSize.height)
-            .onAppear { controlsFrame = proxy.frame(in: .global) }
-            .onValueChange(of: proxy.frame(in: .global)) { controlsFrame = $0 }
+            .onAppear {
+                let frame = proxy.frame(in: .global)
+                controlsFrame = frame
+                migrateLegacyMouseCentersIfNeeded(in: frame.size)
+            }
+            .onValueChange(of: proxy.frame(in: .global)) { frame in
+                controlsFrame = frame
+                migrateLegacyMouseCentersIfNeeded(in: frame.size)
+            }
             .onValueChange(of: containerSize) { _ in mouseInput.releaseAll() }
         }
         .task(id: orbCanIdle) {
@@ -945,7 +958,10 @@ struct RemoteSessionView: View {
 
     private func toggleStatusMenu() {
         mouseInput.releaseAll()
-        if !statusMenuVisible { menuPage = .controls }
+        if !statusMenuVisible {
+            keyboardInputVisible = false
+            menuPage = .controls
+        }
         withAnimation(.spring(response: 0.24, dampingFraction: 0.84)) { statusMenuVisible.toggle() }
     }
 
@@ -1027,19 +1043,31 @@ struct RemoteSessionView: View {
         draggedMouseBarCenter = CGPoint(x: center.x + delta.width, y: center.y + delta.height)
     }
 
+    private func migrateLegacyMouseCentersIfNeeded(in size: CGSize) {
+        guard size.width > 0, size.height > 0 else { return }
+        let manual = session.preferences.manualMouseBarCenter
+        let collapsed = session.preferences.collapsedMouseCenter
+        let needsManual = manual.map { $0.x > 1 || $0.y > 1 } ?? false
+        let needsCollapsed = collapsed.map { $0.x > 1 || $0.y > 1 } ?? false
+        guard needsManual || needsCollapsed else { return }
+        session.editSessionPreferences { _ = $0.migrateLegacyMouseCenters(in: size) }
+    }
+
     private func finishMouseGripDrag(completed: Bool) {
         if draggedCollapsedMouseCenter != nil {
             defer { draggedCollapsedMouseCenter = nil }
             guard completed, !session.preferences.virtualMouseExpanded,
                   let center = virtualMouseLayout(keyboardLift: keyboardLift)?.center else { return }
-            session.editSessionPreferences { $0.collapsedMouseCenter = center }
+            let normalized = MobileSessionPreferences.normalizedMouseCenter(center, in: controlsFrame.size)
+            session.editSessionPreferences { $0.collapsedMouseCenter = normalized }
             return
         }
         guard draggedMouseBarCenter != nil else { return }
         defer { draggedMouseBarCenter = nil }
         guard completed, !fixedMousePointer, !mouseBarFollowsPointer,
               let center = virtualMouseLayout(keyboardLift: keyboardLift)?.center else { return }
-        session.editSessionPreferences { $0.manualMouseBarCenter = center }
+        let normalized = MobileSessionPreferences.normalizedMouseCenter(center, in: controlsFrame.size)
+        session.editSessionPreferences { $0.manualMouseBarCenter = normalized }
     }
 
     private func virtualMouseLayout(keyboardLift: CGFloat) -> VirtualMouseLayout? {
@@ -1073,8 +1101,8 @@ struct RemoteSessionView: View {
                                   fixedPointer: fixedMousePointer,
                                   followsPointer: mouseBarFollowsPointer,
                                   fillScreen: session.preferences.fillScreen,
-                                  manualCenter: draggedMouseBarCenter ?? session.preferences.manualMouseBarCenter,
-                                  collapsedCenter: draggedCollapsedMouseCenter ?? session.preferences.collapsedMouseCenter,
+                                  manualCenter: draggedMouseBarCenter ?? MobileSessionPreferences.resolvedMouseCenter(session.preferences.manualMouseBarCenter, in: controlsFrame.size),
+                                  collapsedCenter: draggedCollapsedMouseCenter ?? MobileSessionPreferences.resolvedMouseCenter(session.preferences.collapsedMouseCenter, in: controlsFrame.size),
                                   targetBounds: targetBounds,
                                   expanded: session.preferences.virtualMouseExpanded,
                                   isCompact: isCompactMouse)
@@ -1118,6 +1146,8 @@ struct RemoteSessionView: View {
             remoteKeyboardPanel(bottomInset: proxy.safeAreaInsets.bottom,
                                 fullKeyboard: panelSize.width >= RemoteKeyboardMetrics.fullKeyboardWidth)
                 .frame(width: panelSize.width, height: panelSize.height)
+                .frame(maxWidth: .infinity)
+                .background(RemoteKeyboardPalette.background.ignoresSafeArea(.container, edges: .horizontal))
                 .reportPrivacyControlFrame()
                 .background(RemoteKeyboardPanelFrame(geometry: keyboardGeometry))
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { _ in
@@ -1176,7 +1206,17 @@ struct RemoteSessionView: View {
                                                         bottomInset: bottomInset)
         // A floating or hardware keyboard can leave us with no docked height,
         // or only a small accessory bar. Never squeeze the iPad rows to fit it.
-        let minimum = isPad ? RemoteKeyboardMetrics.minimumPadHeight(width: width, bottomInset: bottomInset) : 0
+        var minimum = isPad ? RemoteKeyboardMetrics.minimumPadHeight(width: width, bottomInset: bottomInset) : 0
+        if !isPad && containerSize.width > containerSize.height && containerSize.height <= 450 {
+            let isShortcutTab = keyboardMode == .shortcuts || (waitingForSystemKeyboard && previousKeyboardMode == .shortcuts)
+            if isShortcutTab {
+                minimum = 220 + bottomInset
+            } else {
+                // 紧凑横屏保底：保证 6 行「符号功能」每行高度 >= 26pt。
+                let keybed = 6 * 26 + 5 * RemoteKeyboardMetrics.rowSpacing + 2 * RemoteKeyboardMetrics.panelPadding
+                minimum = RemoteKeyboardInputBar.barHeight + 4 + RemoteKeyboardMetrics.tabHeight + keybed + bottomInset
+            }
+        }
         return CGSize(width: max(0, width), height: min(containerSize.height, max(nativeHeight, minimum)))
     }
 
@@ -1247,34 +1287,43 @@ private struct RemoteKeyboardKeyCap: View {
     let symbol: String?
     let style: RemoteKeyboardKeyStyle
     let active: Bool
+    var rowHeight: CGFloat? = nil
     let action: () -> Void
 
+    private var clampedLabelSize: CGFloat {
+        guard let rowHeight else { return labelFontSize }
+        return min(labelFontSize, max(9, rowHeight * 0.58))
+    }
+
     var body: some View {
+        let baseFont = clampedLabelSize
+        let iconSize = rowHeight.map { min(17, max(10, $0 * 0.56)) } ?? 17
+        let subFont = rowHeight.map { min(10, max(7, $0 * 0.34)) } ?? 10
         Button(action: action) {
             Group {
                 if let symbol {
                     Image(systemName: symbol)
-                        .font(.system(size: 17, weight: .regular))
+                        .font(.system(size: iconSize, weight: .regular))
                 } else if let title, title.contains("\n") {
                     let legends = title.components(separatedBy: "\n")
                     if verticalSizeClass == .compact {
                         HStack(spacing: 3) {
-                            Text(legends[1]).font(.system(size: 17))
-                            Text(legends[0]).font(.system(size: 10))
-                                .foregroundStyle(MobileTheme.secondary)
+                            Text(legends[1]).font(.system(size: rowHeight.map { min(17, max(9, $0 * 0.56)) } ?? 17))
+                            Text(legends[0]).font(.system(size: subFont))
+                                .foregroundStyle(FloatingGlass.textSecondary)
                         }
                     } else {
                         VStack(spacing: 0) {
                             Text(legends[0])
-                                .font(.system(size: 10))
-                                .foregroundStyle(MobileTheme.secondary)
+                                .font(.system(size: subFont))
+                                .foregroundStyle(FloatingGlass.textSecondary)
                             Text(legends[1])
-                                .font(.system(size: 18))
+                                .font(.system(size: rowHeight.map { min(18, max(10, $0 * 0.54)) } ?? 18))
                         }
                     }
                 } else {
                     Text(title ?? "")
-                        .font(.system(size: labelFontSize,
+                        .font(.system(size: baseFont,
                                       weight: .regular))
                         .multilineTextAlignment(.center)
                         .lineLimit(1)
@@ -1622,9 +1671,9 @@ private struct RemoteComputerKeyboard: View {
             GeometryReader { proxy in
                 let rows = RemoteComputerKeys.rows(page: page, compact: verticalSizeClass == .compact,
                                                    fullKeyboard: fullKeyboard, modifiers: modifierKeys)
-                // The last two rows keep their positions when changing pages.
                 let spacing = RemoteKeyboardMetrics.rowSpacing
-                let sharedHeight = max(0, (proxy.size.height - 4 * spacing) / 5)
+                let rowCount = max(1, rows.count)
+                let rowHeight = max(0, (proxy.size.height - CGFloat(rowCount - 1) * spacing) / CGFloat(rowCount))
                 let upperCount = rows.count - 2
                 let edgeCount = RemoteComputerKeys.inputEdgeKeyCount
                 let edgeWidth = max(0, proxy.size.width -
@@ -1637,9 +1686,10 @@ private struct RemoteComputerKeyboard: View {
                             activeModifiers: activeModifiers,
                             action: handleKey, deleteTouch: handleDeleteTouch,
                             fullKeyboard: fullKeyboard,
-                            fixedEdgeWidth: !fullKeyboard && index == upperCount ? edgeWidth : nil
+                            fixedEdgeWidth: !fullKeyboard && index == upperCount ? edgeWidth : nil,
+                            rowHeight: rowHeight
                         )
-                        .frame(height: index < upperCount ? nil : sharedHeight)
+                        .frame(height: rowHeight)
                     }
                 }
                 .frame(width: proxy.size.width, height: proxy.size.height)
@@ -1746,6 +1796,7 @@ private struct RemoteComputerKeyboardRow: View {
     let deleteTouch: (UInt, Bool) -> Void
     var fullKeyboard = false
     var fixedEdgeWidth: CGFloat? = nil
+    var rowHeight: CGFloat? = nil
 
     var body: some View {
         GeometryReader { proxy in
@@ -1771,7 +1822,8 @@ private struct RemoteComputerKeyboardRow: View {
                         title: key.title,
                         symbol: visibleSymbol,
                         style: key.style,
-                        active: isActive
+                        active: isActive,
+                        rowHeight: rowHeight
                     ) {
                         action(key)
                     }
@@ -1975,6 +2027,7 @@ private struct FloatingSessionMenu: View {
     let disconnect: () -> Void
 
     @State private var clipboardDraft = ""
+    @FocusState private var clipboardFocused: Bool
     @State private var sensitivityDraft: Double?
     private enum MappingSheet: Identifiable {
         case keyboard, floating
@@ -2027,7 +2080,7 @@ private struct FloatingSessionMenu: View {
         // Prefer the full natural-height panel. Only use a scrolling body when
         // the available safe-area height cannot contain all of its content.
         ViewThatFits(in: .vertical) {
-            if page != .files && page != .browser {
+            if page != .browser && page != .clipboard && (page != .files || session.transfers.isEmpty) {
                 panel(scrolls: false).fixedSize(horizontal: false, vertical: true)
             }
             panel(scrolls: true)
@@ -2048,6 +2101,7 @@ private struct FloatingSessionMenu: View {
         .preferredColorScheme(.dark)
         .environment(\.colorScheme, .dark)
         .padding(12)
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         .background {
             RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .fill(FloatingGlass.surface)
@@ -2055,7 +2109,10 @@ private struct FloatingSessionMenu: View {
         }
         .overlay {
             RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .stroke(FloatingGlass.hairline, lineWidth: 1)
+                .strokeBorder(FloatingGlass.hairline, lineWidth: 1)
+        }
+        .onValueChange(of: page) { newPage in
+            if newPage != .clipboard { clipboardFocused = false }
         }
         .task(id: session.selectedDisplay) {
             // Sample while the menu is open, including when video is idle.
@@ -2077,15 +2134,21 @@ private struct FloatingSessionMenu: View {
     private func panel(scrolls: Bool) -> some View {
         VStack(spacing: 9) {
             menuHeader
+            FloatingGlassDivider()
             if page == .browser {
                 RemoteFileList(browser: session.remoteFiles) { page = .files }
                     .disabled(session.viewOnly || !session.isConnected)
             } else if scrolls {
-                ScrollView { menuContent }.id(page)
+                ScrollView {
+                    menuContent
+                        .padding(.vertical, 6)
+                }
+                .clipped()
+                .id(page)
             } else {
                 menuContent
             }
-            if page != .files && page != .browser { disconnectButton }
+            if page == .controls { disconnectButton }
         }
     }
 
@@ -2239,7 +2302,6 @@ private struct FloatingSessionMenu: View {
                 .opacity(session.viewOnly ? 0.45 : 1)
             FloatingControlButton(title: NSLocalizedString("悬浮按键", comment: ""),
                                   symbol: "square.grid.3x3.topleft.filled",
-                                  selected: floatingStore.state.enabled,
                                   action: { if !session.viewOnly { editFloatingKeymap() } })
                 .disabled(session.viewOnly)
                 .opacity(session.viewOnly ? 0.45 : 1)
@@ -2563,8 +2625,15 @@ private struct FloatingSessionMenu: View {
                 if !session.viewOnly {
                     FloatingControlButton(title: NSLocalizedString("剪贴板", comment: ""),
                                           symbol: "doc.on.clipboard",
-                                          selected: session.clipboardSyncEnabled,
                                           action: { page = .clipboard })
+                    FloatingControlButton(title: NSLocalizedString("直接粘贴", comment: ""),
+                                          symbol: "doc.on.clipboard.fill",
+                                          action: {
+                                              pasteClipboard()
+                                              close()
+                                          })
+                        .disabled(!session.isConnected)
+                        .opacity(session.isConnected ? 1 : 0.45)
                     FloatingControlButton(title: NSLocalizedString("文件传输", comment: ""),
                                           symbol: "folder", action: { page = .files })
                     FloatingControlButton(title: NSLocalizedString("远端文件", comment: ""),
@@ -2590,7 +2659,7 @@ private struct FloatingSessionMenu: View {
                 FloatingControlButton(
                     title: session.preferences.audioEnabled ? NSLocalizedString("声音", comment: "") : NSLocalizedString("静音", comment: ""),
                     symbol: session.preferences.audioEnabled ? "speaker.wave.2" : "speaker.slash",
-                    selected: !session.preferences.audioEnabled,
+                    selected: session.preferences.audioEnabled,
                     action: session.toggleAudio
                 )
                 if !session.viewOnly && session.supportsMicrophone {
@@ -2632,17 +2701,45 @@ private struct FloatingSessionMenu: View {
             Text(NSLocalizedString("默认开启。返回前台时会发送新复制的文本。远端复制的文本会覆盖本机剪贴板。", comment: ""))
                 .font(.caption).foregroundStyle(FloatingGlass.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
-            TextField(NSLocalizedString("要发送到远端的文本", comment: ""), text: $clipboardDraft, axis: .vertical)
-                .lineLimit(2...4)
-                .textFieldStyle(.plain)
-                .foregroundStyle(FloatingGlass.textPrimary)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 8)
-                .background(FloatingGlass.inputFill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(FloatingGlass.controlBorder, lineWidth: 0.8)
+            HStack(alignment: .bottom, spacing: 6) {
+                TextField(NSLocalizedString("要发送到远端的文本", comment: ""), text: $clipboardDraft, axis: .vertical)
+                    .lineLimit(2...4)
+                    .textFieldStyle(.plain)
+                    .focused($clipboardFocused)
+                    .foregroundStyle(FloatingGlass.textPrimary)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                    .background(FloatingGlass.inputFill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .strokeBorder(FloatingGlass.controlBorder, lineWidth: 0.8)
+                    }
+                    .toolbar {
+                        ToolbarItemGroup(placement: .keyboard) {
+                            Spacer()
+                            Button(NSLocalizedString("完成", comment: "")) {
+                                clipboardFocused = false
+                            }
+                        }
+                    }
+                if clipboardFocused {
+                    Button {
+                        clipboardFocused = false
+                    } label: {
+                        Image(systemName: "keyboard.chevron.compact.down")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(FloatingGlass.textPrimary)
+                            .frame(width: 36, height: 36)
+                            .background(FloatingGlass.controlFill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .strokeBorder(FloatingGlass.controlBorder, lineWidth: 0.8)
+                            }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(NSLocalizedString("收起键盘", comment: ""))
                 }
+            }
             Button {
                 if let text = session.localClipboardText(), !text.isEmpty {
                     clipboardDraft = text
@@ -2690,7 +2787,7 @@ private struct FloatingSessionMenu: View {
                 FileAction(title: NSLocalizedString("发送文件", comment: ""), icon: "square.and.arrow.up",
                            tint: FloatingGlass.accent, action: chooseFile)
                 FileAction(title: NSLocalizedString("远端文件", comment: ""), icon: "desktopcomputer",
-                           tint: FloatingGlass.teal) {
+                           tint: FloatingGlass.textPrimary, neutral: true) {
                     session.remoteFiles.open(session.remoteFiles.path)
                     page = .browser
                 }
@@ -2800,6 +2897,7 @@ private struct FileAction: View {
     let title: String
     let icon: String
     let tint: Color
+    var neutral: Bool = false
     let action: () -> Void
 
     var body: some View {
@@ -2811,7 +2909,7 @@ private struct FileAction: View {
             .foregroundStyle(tint)
             .padding(.horizontal, 4)
             .frame(maxWidth: .infinity, minHeight: 50)
-            .background(tint.opacity(0.14), in: RoundedRectangle(cornerRadius: 12))
+            .background(neutral ? FloatingGlass.controlFill : tint.opacity(0.14), in: RoundedRectangle(cornerRadius: 12))
             .overlay {
                 RoundedRectangle(cornerRadius: 12).strokeBorder(FloatingGlass.controlBorder, lineWidth: 0.8)
             }
@@ -2921,6 +3019,7 @@ private struct RemoteFileList: View {
                 Text(title).font(.caption.weight(.semibold)).lineLimit(2).minimumScaleFactor(0.8)
             }
             .foregroundStyle(FloatingGlass.textPrimary)
+            .padding(.horizontal, 4)
             .frame(maxWidth: .infinity, minHeight: 40)
             .background(FloatingGlass.controlFill, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
             .contentShape(Rectangle())
@@ -3039,10 +3138,14 @@ private struct TransferList: View {
                         Button(NSLocalizedString("保存", comment: "")) { export = item }
                             .buttonStyle(.plain)
                             .font(.caption.weight(.semibold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(FloatingGlass.textPrimary)
                             .padding(.horizontal, 10)
                             .frame(minHeight: 32)
-                            .background(FloatingGlass.accent, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .background(FloatingGlass.controlFill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .strokeBorder(FloatingGlass.controlBorder, lineWidth: 0.8)
+                            }
                         ShareLink(item: file).labelStyle(.iconOnly).tint(FloatingGlass.accent)
                     }
                 }.frame(minHeight: 68)
@@ -3502,7 +3605,9 @@ private struct DisplayResolutionList: View {
                     }
                 }
                 .accessibilityAddTraits(mode == display.current ? .isSelected : [])
+                .listRowBackground(MobileTheme.surface)
             }
+            .mobileListBackground()
             .navigationTitle(NSLocalizedString("被控端分辨率", comment: ""))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -3583,12 +3688,13 @@ private struct FloatingControlLabel<Icon: View>: View {
                 .font(.system(size: 11, weight: .medium))
                 .lineLimit(2)
                 .multilineTextAlignment(.center)
-                .minimumScaleFactor(0.9)
+                .minimumScaleFactor(0.78)
         }
-        .foregroundStyle(selected ? Color.white : FloatingGlass.textPrimary)
-        .frame(maxWidth: .infinity)
-        .frame(height: 54)
-        .background(selected ? FloatingGlass.accent : FloatingGlass.controlFill,
+        .foregroundStyle(selected ? FloatingGlass.accent : FloatingGlass.textPrimary)
+        .padding(.horizontal, 5)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity, minHeight: 56)
+        .background(selected ? FloatingGlass.accent.opacity(0.18) : FloatingGlass.controlFill,
                     in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -3822,12 +3928,15 @@ private struct KeyboardMappingSheet: View {
             Form {
                 if let value = draft {
                     if !mac {
-                        Picker("映射方案", selection: Binding(get: { value.preset }, set: { change("preset", $0) })) {
-                            Text("原始按键").tag(0)
-                            Text("快捷键习惯").tag(1)
-                            Text("物理位置").tag(2)
-                            Text("自定义").tag(3)
+                        Section {
+                            Picker("映射方案", selection: Binding(get: { value.preset }, set: { change("preset", $0) })) {
+                                Text("原始按键").tag(0)
+                                Text("快捷键习惯").tag(1)
+                                Text("物理位置").tag(2)
+                                Text("自定义").tag(3)
+                            }
                         }
+                        .listRowBackground(MobileTheme.surface)
                     }
                     Section {
                         ForEach(value.sources.indices, id: \.self) { row in
@@ -3846,6 +3955,7 @@ private struct KeyboardMappingSheet: View {
                             Text("远端按键")
                         }
                     }
+                    .listRowBackground(MobileTheme.surface)
                 }
                 Section("跨设备同步（经被控电脑中转）") {
                     Button("上传按键方案到电脑中转") {
@@ -3857,6 +3967,7 @@ private struct KeyboardMappingSheet: View {
                     }
                     .disabled(!session.isConnected)
                 }
+                .listRowBackground(MobileTheme.surface)
                 Section {
                     Button("恢复默认") { load(restore: true) }
                     if error { Text("保存失败，请重试").foregroundColor(.red) }
@@ -3864,7 +3975,9 @@ private struct KeyboardMappingSheet: View {
                     if device && !reset { Text("仅此设备") }
                     else { Text("部分快捷键可能只在本机生效，远端不会响应。") }
                 }
+                .listRowBackground(MobileTheme.surface)
             }
+            .mobileListBackground()
             .navigationTitle("按键映射")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

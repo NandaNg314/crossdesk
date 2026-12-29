@@ -199,15 +199,23 @@ private struct KeyboardDismissTapView: UIViewRepresentable {
 }
 
 private struct HomeScrollBounds: UIViewRepresentable {
+    var bounces: Bool
+
     final class Marker: UIView {
+        var bounces = false
+
         override func didMoveToWindow() {
             super.didMoveToWindow()
+            apply()
+        }
+
+        func apply() {
             guard window != nil else { return }
             // Only the enclosing home scroll view should stop at its bounds.
             var ancestor = superview
             while let view = ancestor {
                 if let scrollView = view as? UIScrollView {
-                    scrollView.bounces = false
+                    scrollView.bounces = bounces
                     return
                 }
                 ancestor = view.superview
@@ -215,8 +223,16 @@ private struct HomeScrollBounds: UIViewRepresentable {
         }
     }
 
-    func makeUIView(context: Context) -> Marker { Marker() }
-    func updateUIView(_ view: Marker, context: Context) {}
+    func makeUIView(context: Context) -> Marker {
+        let marker = Marker()
+        marker.bounces = bounces
+        return marker
+    }
+
+    func updateUIView(_ view: Marker, context: Context) {
+        view.bounces = bounces
+        view.apply()
+    }
 }
 
 private struct ConnectionHomeView: View {
@@ -312,7 +328,7 @@ private struct ConnectionHomeView: View {
                     layout {
                         remoteConnectionPanel
                             .frame(width: isWide ? 360 : nil)
-                        recentConnectionsPanel(windowWidth: proxy.size.width)
+                        recentConnectionsPanel(windowWidth: proxy.size.width, isWide: isWide)
                             .id(session.history.key)
                             .alert(NSLocalizedString("删除分组", comment: ""),
                                    isPresented: Binding(get: { groupToDelete != nil },
@@ -325,19 +341,18 @@ private struct ConnectionHomeView: View {
                             } message: { group in
                                 Text(verbatim: group.name + "\n" + NSLocalizedString("组内设备和连接记录将保留。", comment: ""))
                             }
-                            .frame(maxHeight: .infinity)
+                            .frame(maxHeight: isWide ? .infinity : nil)
                     }
                     .frame(maxWidth: MobileLayout.homeMaximumWidth)
-                    // Short multitasking windows and the onscreen keyboard
-                    // must not squeeze the recent list below a usable height.
-                    .frame(height: max(isWide ? 260 : 420, proxy.size.height - 36),
+                    // 仅宽屏双栏固定高度并启用内部滚动；窄屏单栏走外层一体流式滚动。
+                    .frame(height: isWide ? max(260, proxy.size.height - 36) : nil,
                            alignment: .top)
                     .frame(maxWidth: .infinity)
                     .padding(.horizontal, 20)
                     .padding(.top, 24)
                     .padding(.bottom, 12)
                     .background {
-                        HomeScrollBounds().allowsHitTesting(false)
+                        HomeScrollBounds(bounces: !isWide).allowsHitTesting(false)
                     }
                 }
                 .scrollDismissesKeyboard(.interactively)
@@ -372,7 +387,7 @@ private struct ConnectionHomeView: View {
                                 rememberPassword: promptRememberPassword, viewOnly: promptViewOnly,
                                 replacement: replacementKey)
             }
-            .presentationDetents([.height(340)])
+            .presentationDetents([.height(360), .large])
             .presentationDragIndicator(.visible)
         }
         .onValueChange(of: session.requestedPasswordPrompt) { prompt in
@@ -626,10 +641,31 @@ private struct ConnectionHomeView: View {
     }
 
     @ViewBuilder
-    private func recentConnectionsPanel(windowWidth: CGFloat) -> some View {
+    private func recentConnectionsPanel(windowWidth: CGFloat, isWide: Bool) -> some View {
         let connections = orderedRecentConnections
         let scrollIndicatorGutter: CGFloat = 8
         let title = Text(NSLocalizedString("最近连接", comment: "")).font(.title3.bold())
+        let grid = LazyVGrid(columns: recentConnectionColumns(windowWidth: windowWidth), spacing: 12) {
+            ForEach(connections) { connection in
+                RecentConnectionCard(
+                    connection: connection,
+                    thumbnail: session.thumbnailImage(for: connection),
+                    online: session.isRecentConnectionOnline(connection),
+                    connect: { connectOrPromptForPassword(for: connection.remoteID, viewOnly: session.connectViewOnly) },
+                    watch: { connectOrPromptForPassword(for: connection.remoteID, viewOnly: true) },
+                    wake: {
+                        if session.hasNetworkConsent { wakeDevice = connection }
+                        else { session.showPrivacyNotice() }
+                    },
+                    rename: { session.editRecentConnection(connection.id, alias: $0) },
+                    editGroups: { groupDevice = connection },
+                    editPassword: { passwordEdit = RecentPasswordEdit(device: connection, history: session.history, lock: $0) },
+                    delete: {
+                        session.removeRecentConnection(connection)
+                    }
+                )
+            }
+        }
         VStack(alignment: .leading, spacing: 14) {
             if session.recentConnections.isEmpty {
                 title
@@ -654,6 +690,9 @@ private struct ConnectionHomeView: View {
                     }
                 }
             }
+            if isWide {
+                Divider()
+            }
 
             if session.recentConnections.isEmpty {
                 VStack(spacing: 10) {
@@ -667,45 +706,29 @@ private struct ConnectionHomeView: View {
                         .foregroundStyle(MobileTheme.secondary)
                         .multilineTextAlignment(.center)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(.vertical, isWide ? 0 : 28)
+                .frame(maxWidth: .infinity, maxHeight: isWide ? .infinity : nil)
             } else if connections.isEmpty {
                 Text(NSLocalizedString("该分组暂无近期连接", comment: ""))
                     .foregroundStyle(MobileTheme.secondary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
+                    .padding(.vertical, isWide ? 0 : 28)
+                    .frame(maxWidth: .infinity, maxHeight: isWide ? .infinity : nil)
+            } else if isWide {
                 ScrollView(.vertical) {
-                    LazyVGrid(columns: recentConnectionColumns(windowWidth: windowWidth), spacing: 12) {
-                        ForEach(connections) { connection in
-                            RecentConnectionCard(
-                                connection: connection,
-                                thumbnail: session.thumbnailImage(for: connection),
-                                online: session.isRecentConnectionOnline(connection),
-                                connect: { connectOrPromptForPassword(for: connection.remoteID, viewOnly: session.connectViewOnly) },
-                                watch: { connectOrPromptForPassword(for: connection.remoteID, viewOnly: true) },
-                                wake: {
-                                    if session.hasNetworkConsent { wakeDevice = connection }
-                                    else { session.showPrivacyNotice() }
-                                },
-                                rename: { session.editRecentConnection(connection.id, alias: $0) },
-                                editGroups: { groupDevice = connection },
-                                editPassword: { passwordEdit = RecentPasswordEdit(device: connection, history: session.history, lock: $0) },
-                                delete: {
-                                    session.removeRecentConnection(connection)
-                                }
-                            )
-                        }
-                    }
-                    .padding(.bottom, 2)
-                    .padding(.horizontal, scrollIndicatorGutter)
+                    grid
+                        .padding(.bottom, 2)
+                        .padding(.horizontal, scrollIndicatorGutter)
                 }
                 // Let the indicator use the panel padding without narrowing the cards.
                 .padding(.horizontal, -scrollIndicatorGutter)
+            } else {
+                grid.padding(.bottom, 2)
             }
         }
         .padding(16)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(MobileTheme.surface,
-                    in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .frame(maxWidth: .infinity, maxHeight: isWide ? .infinity : nil, alignment: .top)
+        .background(MobileTheme.surface)
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .stroke(MobileTheme.edge(0.35), lineWidth: 1)
@@ -861,17 +884,23 @@ private struct WakeEditor: View {
                 } footer: {
                     if proxy.isEmpty { Text("在 iOS 上发送唤醒包需要允许访问本地网络，且应用签名须具备组播权限。") }
                 }
+                .listRowBackground(MobileTheme.surface)
                 if !device.id.contains(":") {
                     Section {
                         TextField("ID", text: $proxy).keyboardType(.numberPad)
                     } header: { Text("唤醒代理 ID（留空则本地发送）") }
+                    .listRowBackground(MobileTheme.surface)
                 }
-                Toggle("上线后自动连接", isOn: $automatic)
-                if !status.isEmpty {
-                    Text(verbatim: NSLocalizedString(status, comment: "")).foregroundStyle(.secondary)
+                Section {
+                    Toggle("上线后自动连接", isOn: $automatic)
+                    if !status.isEmpty {
+                        Text(verbatim: NSLocalizedString(status, comment: "")).foregroundStyle(.secondary)
+                    }
+                    Button("远程开机") { action = "start" }
                 }
-                Button("远程开机") { action = "start" }
+                .listRowBackground(MobileTheme.surface)
             }
+            .mobileListBackground()
             .disabled(!action.isEmpty)
             .autocorrectionDisabled()
             .scrollDismissesKeyboard(.interactively)
@@ -1227,7 +1256,7 @@ private struct PasswordPromptView: View {
     @State private var passwordVisible = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        let content = VStack(alignment: .leading, spacing: 18) {
             HStack {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(NSLocalizedString("连接远程桌面", comment: ""))
@@ -1303,6 +1332,11 @@ private struct PasswordPromptView: View {
             .buttonBorderShape(.roundedRectangle(radius: 10))
         }
         .padding(22)
+
+        ViewThatFits(in: .vertical) {
+            content.fixedSize(horizontal: false, vertical: true)
+            ScrollView { content }
+        }
         .background(MobileTheme.canvas.ignoresSafeArea())
         .onAppear {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
@@ -1385,7 +1419,7 @@ struct SettingsSegments: UIViewRepresentable {
             overrideUserInterfaceStyle = forcedDark ? .dark : .unspecified
             if forcedDark {
                 backgroundColor = UIColor(white: 1, alpha: 0.10)
-                selectedSegmentTintColor = UIColor(red: 0x0A / 255, green: 0x84 / 255, blue: 1.0, alpha: 1)
+                selectedSegmentTintColor = UIColor(red: 0x2C / 255, green: 0x2C / 255, blue: 0x34 / 255, alpha: 1)
                 setTitleTextAttributes([
                     .foregroundColor: UIColor.white,
                     .font: UIFont.systemFont(ofSize: 13, weight: .semibold)
@@ -1475,19 +1509,19 @@ private struct ServerSettingsView: View {
                                  NSLocalizedString("高", comment: "")]
 
     private func settingsToggle(_ title: String, isOn: Binding<Bool>, help: String) -> some View {
-        HStack {
-            Text(title)
-            Spacer()
-            Toggle(title, isOn: isOn).labelsHidden().allowsHitTesting(false)
-        }
-        .contentShape(Rectangle())
-        .gesture(LongPressGesture().exclusively(before: TapGesture()).onEnded { gesture in
-            switch gesture {
-            case .first: toggleHelp = help
-            case .second: isOn.wrappedValue.toggle()
+        HStack(spacing: 8) {
+            Toggle(title, isOn: isOn)
+            Button {
+                toggleHelp = help
+            } label: {
+                Image(systemName: "info.circle")
+                    .font(.body)
+                    .foregroundStyle(MobileTheme.secondary)
             }
-        })
-        .accessibilityRepresentation { Toggle(title, isOn: isOn).accessibilityHint(Text(help)) }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(title) \(NSLocalizedString("说明", comment: ""))")
+            .accessibilityHint(Text(help))
+        }
     }
 
     private enum ServerField: Hashable {
@@ -1515,6 +1549,7 @@ private struct ServerSettingsView: View {
         Section(NSLocalizedString("键盘", comment: "")) {
             Toggle(NSLocalizedString("点击输入框自动弹出键盘", comment: ""), isOn: profile.autoKeyboard)
         }
+        .listRowBackground(MobileTheme.surface)
         Section {
             Toggle(NSLocalizedString("双向自动同步文本剪贴板", comment: ""), isOn: profile.clipboardSync)
         } header: {
