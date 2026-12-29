@@ -1,37 +1,37 @@
 {
-  "version": "1.8.1",
-  "releaseDate": "2026-12-28",
-  "patch": "1. 按键方案跨设备同步可靠性增强：电脑被控端先原子写入本地存档再确认，写入失败或存档损坏不再误报成功也不破坏旧存档；只回执给发起请求的设备，不再覆盖其他已连接设备的本地未保存修改\n2. 同步交互与防误覆盖：上传回执只提示成功/失败（过大、磁盘异常等明确原因），拉取只接收本次请求的回包并保护拉取期间的本地修改；支持显式清空键盘映射、CRLF 自动归一化与严格格式校验，设备间时钟不准也不再拒绝上传\n3. 按键按住稳定性修复：修复悬浮按住 Ctrl/Shift 等修饰键在物理键盘或游戏键触发心跳时被提前松开的问题（统一引用计数合并进心跳快照）；修复切换仅观看模式时松键信号丢失导致卡键的问题\n4. 悬浮自定义按键体验优化：滑出按键松开不再误触动作、鼠标拖拽越过阈值后连续跟手、多个按键共享鼠标键不提前松开、新键自动错位排布且标签随键值自动更新、透明度滑块即时生效、emoji 标签不再截断乱码\n5. 版本号 1.8.1（Android versionCode 10801，iOS Build 17），IPA 文件名 CrossDesk-iOS-v1.8.1-unsigned.ipa",
+  "version": "1.8.3",
+  "releaseDate": "2026-12-29",
+  "patch": "1. 同步上游 MiniRTC 与高价值修复：变基合入 AMD HEVC 编码稳定(#1317)、IPv6 局域网直连(#1319)、恢复后帧率(#1246)、局域网传输防卡(#1264)、长间隔恢复视频(#1024)、文件传输速率/ETA/排队数、Windows 跨会话在线态(#1309)、关闭 DeskHub 不断独立会话(#1286)、无显示器恢复采集(#1294)\n2. iOS 全面对齐 Android：新增全屏实时画面所见即所得悬浮按键编辑器、移植 UU 指针灵敏度与三级加速弹道、铺满全屏(fillScreen)、旋转方向循环、锁屏与 Ctrl+Alt+Del、剪贴板「同步并粘贴」+「Shift+Ins 终端粘贴」、ACTION_CLIPBOARD 长按直开剪贴板、响应式全量快捷键网格、记住静音与浮球位置并默认开启剪贴板同步\n3. 三端 UI 按 Apple HIG / Linear 重构：iOS 控制面板分组卡片+单一深色玻璃 Token+11pt 版本号胶囊去斜杠零+修复 SettingsSegments(iOS 16)；Android 5 处原生弹窗全部换深色玻璃 Dialog、抽屉重排去重+底部退出二次确认、挖孔区适配与自动捕获可选开关；Windows Slint 修复浅色状态对比度、消除双主按钮与多行红海、防中文截断与弹层描边对齐\n4. 红队审查全量加固：修复 Android keymap_vault JNI 线程安全与挖孔双重偏移、修复桌面端 frontend_unavailable 乒乓回包与临时 I/O 误隔离存档、强化 version.py 与 Codemagic CFBundleVersion 强断言",
   "downloads": {
     "windows-x64": {
-      "version": "1.8.1",
-      "filename": "crossdesk-win-x64-v1.8.1.exe",
-      "url": "https://github.com/NandaNg314/crossdesk/releases/download/v1.8.1/crossdesk-win-x64-v1.8.1.exe",
-      "size": 23539179,
-      "sha256": "33ca6f253d384f27268ee39116656521fc41450e8f3d1ee5e0659744324cc25f"
+      "version": "1.8.3",
+      "filename": "crossdesk-win-x64-v1.8.3.exe",
+      "url": "https://github.com/NandaNg314/crossdesk/releases/download/v1.8.3/crossdesk-win-x64-v1.8.3.exe",
+      "size": 23604693,
+      "sha256": "b9221a01c3ab0d958bc0ae2d38a008459625026799bba2f281f0dcd83347afed"
     },
     "windows-x64-portable": {
-      "version": "1.8.1",
-      "filename": "crossdesk-win-x64-portable-v1.8.1.zip",
-      "url": "https://github.com/NandaNg314/crossdesk/releases/tag/v1.8.1"
+      "version": "1.8.3",
+      "filename": "crossdesk-win-x64-portable-v1.8.3.zip",
+      "url": "https://github.com/NandaNg314/crossdesk/releases/tag/v1.8.3"
     },
     "android-arm64": {
-      "version": "1.8.1",
-      "releaseDate": "2026-12-28",
-      "patch": "1. 按键方案跨设备同步可靠性增强：电脑被控端先原子写入本地存档再确认，写入失败或存档损坏不再误报成功也不破坏旧存档；只回执给发起请求的设备，不再覆盖其他已连接设备的本地未保存修改\n2. 同步交互与防误覆盖：上传回执只提示成功/失败（过大、磁盘异常等明确原因），拉取只接收本次请求的回包并保护拉取期间的本地修改；支持显式清空键盘映射、CRLF 自动归一化与严格格式校验，设备间时钟不准也不再拒绝上传\n3. 按键按住稳定性修复：修复悬浮按住 Ctrl/Shift 等修饰键在物理键盘或游戏键触发心跳时被提前松开的问题（统一引用计数合并进心跳快照）；修复切换仅观看模式时松键信号丢失导致卡键的问题\n4. 悬浮自定义按键体验优化：滑出按键松开不再误触动作、鼠标拖拽越过阈值后连续跟手、多个按键共享鼠标键不提前松开、新键自动错位排布且标签随键值自动更新、透明度滑块即时生效、emoji 标签不再截断乱码\n5. 版本号 1.8.1（Android versionCode 10801，iOS Build 17），IPA 文件名 CrossDesk-iOS-v1.8.1-unsigned.ipa",
-      "filename": "CrossDesk-Android-v1.8.1-release-signed.apk",
-      "url": "https://github.com/NandaNg314/crossdesk/releases/download/v1.8.1/CrossDesk-Android-v1.8.1-release-signed.apk",
-      "size": 29307212,
-      "sha256": "3a66c9e06dbb0750a2b6783a7e31c71928f38687bf87c0cd928f67593ec81cc7"
+      "version": "1.8.3",
+      "releaseDate": "2026-12-29",
+      "patch": "1. 修复 keymap_vault JNI 线程安全(peer_mutex)与单线程异步派发、56KB 预检与防重入\n2. 同步上游：记住静音/边缘栏位置与默认开启剪贴板同步(#1291)、被拒保存密码停止重试(#1293)、全屏挖孔区适配(#1292/#1296)、外接鼠标自动捕获可选(#1303)\n3. 5 处原生弹窗全部替换深色玻璃 Dialog、抽屉重排去重+底部退出二次确认、修复 edgeDock 挖孔双重偏移与返回键弹窗一致性",
+      "filename": "CrossDesk-Android-v1.8.3-release-signed.apk",
+      "url": "https://github.com/NandaNg314/crossdesk/releases/download/v1.8.3/CrossDesk-Android-v1.8.3-release-signed.apk",
+      "size": 29430092,
+      "sha256": "43b4f5d36d4787636db8f1969808d7cd9bec6faa22e913972e3d684dbbd514f4"
     },
     "ios-arm64": {
-      "version": "1.8.2",
-      "releaseDate": "2026-12-28",
-      "patch": "1. 彻底根治 iOS 浮球菜单在浅色系统 / HakiOS 下发暗发黑：引入固定深色玻璃色板 FloatingGlass 与 forcedDark 分段控件，不再依赖可能未穿透的动态系统配色\n2. 浮球菜单右上角新增实时版本号胶囊（v1.8.2 (18)），打开菜单即可核对是否已安装最新版\n3. 「悬浮按键」入口移出远端平台限制（非仅观看且非游戏模式始终可见），并对齐 Android 新增「直接粘贴」快捷按钮与剪贴板页一键粘贴主按钮\n4. DS-2 审查收口：禁用态灰化、去掉两个弹窗冒泡到整窗的 preferredColorScheme、未识别远端平台时明确提示仅同步悬浮按键",
-      "filename": "CrossDesk-iOS-v1.8.2-unsigned.ipa",
-      "url": "https://github.com/NandaNg314/crossdesk/releases/download/v1.8.2/CrossDesk-iOS-v1.8.2-unsigned.ipa",
-      "size": 11388598,
-      "sha256": "dd93410e0db3980b0a9405954cd30152fcc4ba3b541c4bb52fe9e7af4919b6b0"
+      "version": "1.8.3",
+      "releaseDate": "2026-12-29",
+      "patch": "1. 新增全屏实时画面所见即所得悬浮按键编辑器(参考线吸附、防静默覆盖、横屏键盘滚动)\n2. 移植 Android UU 指针灵敏度与三级加速弹道、铺满全屏(fillScreen)、旋转方向循环、锁屏与 Ctrl+Alt+Del\n3. 剪贴板「同步并粘贴」+确认后延迟发「Shift+Ins 终端粘贴」、ACTION_CLIPBOARD 长按开剪贴板页、响应式全量快捷键网格\n4. 统一深色玻璃 Token、浮球菜单分组卡片+11pt 版本号胶囊去斜杠零、修复 SettingsSegments(iOS 16)、同步上游静音/浮球位置/默认剪贴板同步(#1291)\n5. Build 19 (Codemagic 6b332828676caa89eb39ec65)",
+      "filename": "CrossDesk-iOS-v1.8.3-unsigned.ipa",
+      "url": "https://github.com/NandaNg314/crossdesk/releases/download/v1.8.3/CrossDesk-iOS-v1.8.3-unsigned.ipa",
+      "size": 11592964,
+      "sha256": "ea1752e7f943202a2028b02c412d7b5415ed918939841bfe30a34f4c7f566ef3"
     }
   }
 }
