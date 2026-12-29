@@ -2627,8 +2627,8 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         case .linux:
             sendKeyChord(76, modifiers: [91])
             controlStatus = NSLocalizedString("已发送锁屏快捷键", comment: "")
-        case .unknown:
-            controlStatus = NSLocalizedString("尚未识别远端系统，无法发送锁屏快捷键", comment: "")
+        case .unknown, .ios, .android, .harmonyos:
+            controlStatus = NSLocalizedString("当前远端系统暂不支持发送锁屏快捷键", comment: "")
         }
     }
 
