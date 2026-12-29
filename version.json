@@ -1,37 +1,37 @@
 {
-  "version": "1.8.3",
+  "version": "1.8.4",
   "releaseDate": "2026-12-29",
-  "patch": "1. 同步上游 MiniRTC 与高价值修复：变基合入 AMD HEVC 编码稳定(#1317)、IPv6 局域网直连(#1319)、恢复后帧率(#1246)、局域网传输防卡(#1264)、长间隔恢复视频(#1024)、文件传输速率/ETA/排队数、Windows 跨会话在线态(#1309)、关闭 DeskHub 不断独立会话(#1286)、无显示器恢复采集(#1294)\n2. iOS 全面对齐 Android：新增全屏实时画面所见即所得悬浮按键编辑器、移植 UU 指针灵敏度与三级加速弹道、铺满全屏(fillScreen)、旋转方向循环、锁屏与 Ctrl+Alt+Del、剪贴板「同步并粘贴」+「Shift+Ins 终端粘贴」、ACTION_CLIPBOARD 长按直开剪贴板、响应式全量快捷键网格、记住静音与浮球位置并默认开启剪贴板同步\n3. 三端 UI 按 Apple HIG / Linear 重构：iOS 控制面板分组卡片+单一深色玻璃 Token+11pt 版本号胶囊去斜杠零+修复 SettingsSegments(iOS 16)；Android 5 处原生弹窗全部换深色玻璃 Dialog、抽屉重排去重+底部退出二次确认、挖孔区适配与自动捕获可选开关；Windows Slint 修复浅色状态对比度、消除双主按钮与多行红海、防中文截断与弹层描边对齐\n4. 红队审查全量加固：修复 Android keymap_vault JNI 线程安全与挖孔双重偏移、修复桌面端 frontend_unavailable 乒乓回包与临时 I/O 误隔离存档、强化 version.py 与 Codemagic CFBundleVersion 强断言",
+  "patch": "1. 根治 Android 与 iOS 侧边抽屉/弹窗「最上最下不溢出，中间滚动刺穿圆角 & 贴顶无分隔线腰斩」问题：Android 改浮动四边对称 18dp 圆角硬件裁剪+三段式固定头尾+14dp fadingEdge+版本号胶囊；iOS 全部圆角滚动容器补齐 clipShape、标题下无条件分隔线、二级子页隐藏底部断开按钮\n2. 消除 Android 抽屉背后 edgeDock 透底重影（含快速重开动画竞态修复）与双蓝框磁贴；升级 MaxHeightScrollView 动态扣除头尾高度，统一收口会话内 21 处白底 AlertDialog 与浅色 filePanel 为深色玻璃风格，切换为 iOS 风格高对比胶囊 Switch\n3. 修复双端挖孔安全区与横屏重磅几何缺陷：Android 修复耦合虚拟鼠标 32-48dp 偏移并将全屏键位编辑器移至全屏 canvas；iOS 修复浮球展开菜单挡死关闭键、VirtualMouseBar × 飞出右边界与绝对坐标错位、弹软键盘悬浮键画布坍缩跳移及 TextField 重建失焦、iPad ••• 避让、iPhone 横屏快捷键与 6 行电脑键盘压扁\n4. 三端统一升版 1.8.4（Android versionCode 10804，iOS Build 20）",
   "downloads": {
     "windows-x64": {
-      "version": "1.8.3",
-      "filename": "crossdesk-win-x64-v1.8.3.exe",
-      "url": "https://github.com/NandaNg314/crossdesk/releases/download/v1.8.3/crossdesk-win-x64-v1.8.3.exe",
-      "size": 23604693,
-      "sha256": "b9221a01c3ab0d958bc0ae2d38a008459625026799bba2f281f0dcd83347afed"
+      "version": "1.8.4",
+      "filename": "crossdesk-win-x64-v1.8.4.exe",
+      "url": "https://github.com/NandaNg314/crossdesk/releases/download/v1.8.4/crossdesk-win-x64-v1.8.4.exe",
+      "size": 23606624,
+      "sha256": "0fe96ef3f092f725aec8b6f88e11d75b1f61b2bda6d907cf5a1027461fc625c6"
     },
     "windows-x64-portable": {
-      "version": "1.8.3",
-      "filename": "crossdesk-win-x64-portable-v1.8.3.zip",
-      "url": "https://github.com/NandaNg314/crossdesk/releases/tag/v1.8.3"
+      "version": "1.8.4",
+      "filename": "crossdesk-win-x64-portable-v1.8.4.zip",
+      "url": "https://github.com/NandaNg314/crossdesk/releases/tag/v1.8.4"
     },
     "android-arm64": {
-      "version": "1.8.3",
+      "version": "1.8.4",
       "releaseDate": "2026-12-29",
-      "patch": "1. 修复 keymap_vault JNI 线程安全(peer_mutex)与单线程异步派发、56KB 预检与防重入\n2. 同步上游：记住静音/边缘栏位置与默认开启剪贴板同步(#1291)、被拒保存密码停止重试(#1293)、全屏挖孔区适配(#1292/#1296)、外接鼠标自动捕获可选(#1303)\n3. 5 处原生弹窗全部替换深色玻璃 Dialog、抽屉重排去重+底部退出二次确认、修复 edgeDock 挖孔双重偏移与返回键弹窗一致性",
-      "filename": "CrossDesk-Android-v1.8.3-release-signed.apk",
-      "url": "https://github.com/NandaNg314/crossdesk/releases/download/v1.8.3/CrossDesk-Android-v1.8.3-release-signed.apk",
+      "patch": "1. SideControlDrawer 改浮动四边对称 18dp 圆角硬件裁剪+三段式固定头尾(主页面版本号胶囊、子页隐藏退出远控)+14dp fadingEdge，彻底根治中间滚动溢出刺穿圆角与贴顶腰斩\n2. 隐藏抽屉展开时的背后 edgeDock(含动画取消兜底)，取消「剪贴板」磁贴双蓝框，切换为高对比胶囊 Switch\n3. GlassDialog 升级 MaxHeightScrollView 动态扣除头尾并避让软键盘；会话内全部残留原生白底 AlertDialog 与浅色 filePanel 统一深色玻璃\n4. 修复挖孔安全区下耦合虚拟鼠标 32-48dp 偏移，FloatingKeymapEditor 移至全屏 canvas；优化横屏键盘高度、HomeLayout 680dp 双栏与设置页帧率回显",
+      "filename": "CrossDesk-Android-v1.8.4-release-signed.apk",
+      "url": "https://github.com/NandaNg314/crossdesk/releases/download/v1.8.4/CrossDesk-Android-v1.8.4-release-signed.apk",
       "size": 29430092,
-      "sha256": "43b4f5d36d4787636db8f1969808d7cd9bec6faa22e913972e3d684dbbd514f4"
+      "sha256": "8b7bf8f095c673e653d9af4d1d88d83c6c23198511a0ea858372d1aaa48fb08a"
     },
     "ios-arm64": {
-      "version": "1.8.3",
+      "version": "1.8.4",
       "releaseDate": "2026-12-29",
-      "patch": "1. 新增全屏实时画面所见即所得悬浮按键编辑器(参考线吸附、防静默覆盖、横屏键盘滚动)\n2. 移植 Android UU 指针灵敏度与三级加速弹道、铺满全屏(fillScreen)、旋转方向循环、锁屏与 Ctrl+Alt+Del\n3. 剪贴板「同步并粘贴」+确认后延迟发「Shift+Ins 终端粘贴」、ACTION_CLIPBOARD 长按开剪贴板页、响应式全量快捷键网格\n4. 统一深色玻璃 Token、浮球菜单分组卡片+11pt 版本号胶囊去斜杠零、修复 SettingsSegments(iOS 16)、同步上游静音/浮球位置/默认剪贴板同步(#1291)\n5. Build 19 (Codemagic 6b332828676caa89eb39ec65)",
-      "filename": "CrossDesk-iOS-v1.8.3-unsigned.ipa",
-      "url": "https://github.com/NandaNg314/crossdesk/releases/download/v1.8.3/CrossDesk-iOS-v1.8.3-unsigned.ipa",
-      "size": 11592964,
-      "sha256": "ea1752e7f943202a2028b02c412d7b5415ed918939841bfe30a34f4c7f566ef3"
+      "patch": "1. 根治 FloatingSessionMenu、FloatingKeymapEditorOverlay 属性卡及首页最近连接面板中间滚动刺穿圆角与贴顶腰斩；属性卡改单一 ScrollView 测高防弹键盘失焦\n2. 修复展开菜单时 54pt 浮球挡死关闭键及外层手势拦截、VirtualMouseBar × 飞出右边界与横竖屏归一化坐标(含 NaN 防护)\n3. 弹软键盘时悬浮键画布锁定与视频 1:1 零坍缩跳移；iPad 分屏/台前调度 ••• 避让；iPhone 横屏快捷键面板与 6 行电脑键盘自适应不压扁\n4. 收敛多蓝块视觉噪音并补回「直接粘贴」；首页单栏去除双层 ScrollView 嵌套，补齐 4 个 Sheet 与 Keyboard Section 深色底色；Build 20 (Codemagic 6b3333078dc70bacebe04d08)",
+      "filename": "CrossDesk-iOS-v1.8.4-unsigned.ipa",
+      "url": "https://github.com/NandaNg314/crossdesk/releases/download/v1.8.4/CrossDesk-iOS-v1.8.4-unsigned.ipa",
+      "size": 11639278,
+      "sha256": "d04dd2402d15b7f2fa1dfb4ad75496c14bb27dea55bb0d17814dcac03d9b4ac0"
     }
   }
 }
