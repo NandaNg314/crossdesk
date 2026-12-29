@@ -177,7 +177,12 @@ final class AppUpdateInstaller {
                 boolean digestMatches = fetch();
                 if (cancelled) return;
                 failure = Status.INVALID_PACKAGE;
-                if (!digestMatches || !isSignedUpgrade(packages, activity.getPackageName(), apk, release.version())) return;
+                if (!digestMatches) {
+                    android.util.Log.w("CrossDesk",
+                            "Android update rejected: size or SHA-256 digest mismatch for v" + release.version());
+                    return;
+                }
+                if (!isSignedUpgrade(packages, activity.getPackageName(), apk, release.version())) return;
                 if (cancelled) return;
                 failure = Status.INSTALL_FAILED;
                 session = stage();
@@ -228,7 +233,12 @@ final class AppUpdateInstaller {
                     }
                     if (response != 200) throw new IOException("Unexpected update HTTP status");
                     long length = connection.getContentLengthLong();
-                    if (length != -1 && length != release.size()) return false;
+                    if (length != -1 && length != release.size()) {
+                        android.util.Log.w("CrossDesk",
+                                "Android update rejected: contentLength mismatch expectedSize=" + release.size()
+                                        + " contentLength=" + length);
+                        return false;
+                    }
                     MessageDigest sha256 = MessageDigest.getInstance("SHA-256");
                     long received = 0;
                     int previous = 0;
@@ -237,7 +247,12 @@ final class AppUpdateInstaller {
                         int count;
                         while (!cancelled && (count = input.read(buffer)) != -1) {
                             received += count;
-                            if (received > release.size()) return false;
+                            if (received > release.size()) {
+                                android.util.Log.w("CrossDesk",
+                                        "Android update rejected: downloaded bytes exceeded expectedSize="
+                                                + release.size() + " received=" + received);
+                                return false;
+                            }
                             output.write(buffer, 0, count);
                             sha256.update(buffer, 0, count);
                             int percent = (int) (100 * received / release.size());
@@ -251,7 +266,16 @@ final class AppUpdateInstaller {
                             }
                         }
                     }
-                    return received == release.size() && release.matchesDigest(sha256.digest());
+                    if (cancelled) return false;
+                    boolean sizeMatch = received == release.size();
+                    boolean digestMatch = sizeMatch && release.matchesDigest(sha256.digest());
+                    if (!sizeMatch || !digestMatch) {
+                        android.util.Log.w("CrossDesk",
+                                "Android update rejected: expectedSize=" + release.size()
+                                        + " received=" + received
+                                        + " digestMatch=" + digestMatch);
+                    }
+                    return sizeMatch && digestMatch;
                 }
             } finally {
                 if (connection != null) connection.disconnect();
@@ -292,16 +316,35 @@ final class AppUpdateInstaller {
         int flags = Build.VERSION.SDK_INT >= 28 ? PackageManager.GET_SIGNING_CERTIFICATES : PackageManager.GET_SIGNATURES;
         PackageInfo installed = packages.getPackageInfo(packageName, flags);
         PackageInfo candidate = packages.getPackageArchiveInfo(apk.getAbsolutePath(), flags);
-        if (candidate == null || !packageName.equals(candidate.packageName) || !version.equals(candidate.versionName)) {
+        if (candidate == null) {
+            android.util.Log.w("CrossDesk", "Android update rejected: failed to parse candidate APK");
+            return false;
+        }
+        if (!packageName.equals(candidate.packageName)) {
+            android.util.Log.w("CrossDesk", "Android update rejected: package mismatch expected="
+                    + packageName + " actual=" + candidate.packageName);
+            return false;
+        }
+        if (!version.equals(candidate.versionName)) {
+            android.util.Log.w("CrossDesk", "Android update rejected: versionName mismatch expected="
+                    + version + " actual=" + candidate.versionName);
             return false;
         }
         long installedCode = Build.VERSION.SDK_INT >= 28 ? installed.getLongVersionCode() : installed.versionCode;
         long candidateCode = Build.VERSION.SDK_INT >= 28 ? candidate.getLongVersionCode() : candidate.versionCode;
-        if (candidateCode <= installedCode) return false;
+        if (candidateCode <= installedCode) {
+            android.util.Log.w("CrossDesk", "Android update rejected: versionCode downgrade candidateCode="
+                    + candidateCode + " installedCode=" + installedCode);
+            return false;
+        }
         Signature[] current = signers(installed);
         Signature[] update = signers(candidate);
-        return current != null && current.length != 0 && update != null
-                && new HashSet<>(Arrays.asList(current)).equals(new HashSet<>(Arrays.asList(update)));
+        if (current == null || current.length == 0 || update == null
+                || !new HashSet<>(Arrays.asList(current)).equals(new HashSet<>(Arrays.asList(update)))) {
+            android.util.Log.w("CrossDesk", "Android update rejected: signing certificate mismatch");
+            return false;
+        }
+        return true;
     }
 
     @SuppressWarnings("deprecation")

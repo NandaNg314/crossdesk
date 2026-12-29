@@ -1,7 +1,7 @@
 {
   "version": "1.8.4",
   "releaseDate": "2026-12-29",
-  "patch": "1. 根治 Android 与 iOS 侧边抽屉/弹窗「最上最下不溢出，中间滚动刺穿圆角 & 贴顶无分隔线腰斩」问题：Android 改浮动四边对称 18dp 圆角硬件裁剪+三段式固定头尾+14dp fadingEdge+版本号胶囊；iOS 全部圆角滚动容器补齐 clipShape、标题下无条件分隔线、二级子页隐藏底部断开按钮\n2. 消除 Android 抽屉背后 edgeDock 透底重影（含快速重开动画竞态修复）与双蓝框磁贴；升级 MaxHeightScrollView 动态扣除头尾高度，统一收口会话内 21 处白底 AlertDialog 与浅色 filePanel 为深色玻璃风格，切换为 iOS 风格高对比胶囊 Switch\n3. 修复双端挖孔安全区与横屏重磅几何缺陷：Android 修复耦合虚拟鼠标 32-48dp 偏移并将全屏键位编辑器移至全屏 canvas；iOS 修复浮球展开菜单挡死关闭键、VirtualMouseBar × 飞出右边界与绝对坐标错位、弹软键盘悬浮键画布坍缩跳移及 TextField 重建失焦、iPad ••• 避让、iPhone 横屏快捷键与 6 行电脑键盘压扁\n4. 三端统一升版 1.8.4（Android versionCode 10804，iOS Build 20）",
+  "patch": "1. 根治 Android 与 iOS 侧边抽屉/弹窗「最上最下不溢出，中间滚动刺穿圆角 & 贴顶无分隔线腰斩」问题：Android 改浮动四边对称 18dp 圆角硬件裁剪+三段式固定头尾+14dp fadingEdge+版本号胶囊；iOS 全部圆角滚动容器补齐 clipShape、标题下无条件分隔线、二级子页隐藏底部断开按钮\n2. 消除 Android 抽屉背后 edgeDock 透底重影（含快速重开动画竞态修复）与双蓝框磁贴；升级 MaxHeightScrollView 动态扣除头尾高度，统一收口会话内 21 处白底 AlertDialog 与浅色 filePanel 为深色玻璃风格，切换为 iOS 风格高对比胶囊 Switch\n3. 修复双端挖孔安全区与横屏重磅几何缺陷：Android 修复耦合虚拟鼠标 32-48dp 偏移并将全屏键位编辑器移至全屏 canvas；iOS 修复浮球展开菜单挡死关闭键、VirtualMouseBar × 飞出右边界与绝对坐标错位、弹软键盘悬浮键画布坍缩跳移及 TextField 重建失焦、iPad ••• 避让、iPhone 横屏快捷键与 6 行电脑键盘压扁\n4. 三端统一升版 1.8.4（Android versionCode 1080400，iOS Build 20）",
   "downloads": {
     "windows-x64": {
       "version": "1.8.4",
@@ -22,7 +22,7 @@
       "filename": "CrossDesk-Android-v1.8.4-release-signed.apk",
       "url": "https://github.com/NandaNg314/crossdesk/releases/download/v1.8.4/CrossDesk-Android-v1.8.4-release-signed.apk",
       "size": 29430092,
-      "sha256": "8b7bf8f095c673e653d9af4d1d88d83c6c23198511a0ea858372d1aaa48fb08a"
+      "sha256": "066ca48a118bbde5c602d4e68b579a57db966d68c2e2d647d8f75d72185f73b2"
     },
     "ios-arm64": {
       "version": "1.8.4",
