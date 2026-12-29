@@ -93,7 +93,7 @@ export component WakeDialog inherits Rectangle {
     background: UiTheme.scrim(#00000048);
     private property <bool> local: WakeUi.device == "";
     TouchArea { scroll-event(event) => { accept } }
-    SettingsDialog {
+    dialog := SettingsDialog {
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
         width: min(460px, parent.width - 24px);
@@ -102,7 +102,7 @@ export component WakeDialog inherits Rectangle {
         close-label: GalleryStrings.texts[50];
         close => { WakeUi.action("cancel", ""); }
         content := VerticalLayout {
-            x: 24px; y: 58px; width: parent.width - 48px; height: self.preferred-height;
+            x: 24px; y: dialog.content-top; width: parent.width - 48px; height: self.preferred-height;
             spacing: 12px;
             if WakeUi.page == "batch" || WakeUi.page == "review" || WakeUi.page == "results": VerticalLayout {
                 spacing: 10px;

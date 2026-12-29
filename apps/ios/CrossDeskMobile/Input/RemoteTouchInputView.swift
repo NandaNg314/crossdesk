@@ -34,12 +34,43 @@ enum RemoteVideoGeometry {
         )
     }
 
+    static func aspectFillRect(containerSize: CGSize,
+                               videoSize: CGSize) -> CGRect? {
+        guard containerSize.width > 0, containerSize.height > 0,
+              videoSize.width > 0, videoSize.height > 0 else { return nil }
+        let videoAspect = videoSize.width / videoSize.height
+        let containerAspect = containerSize.width / containerSize.height
+        if videoAspect > containerAspect {
+            // 画面更宽：铺满高度并水平裁切。
+            let width = containerSize.height * videoAspect
+            return pixelAligned(
+                CGRect(x: (containerSize.width - width) / 2, y: 0,
+                       width: width, height: containerSize.height)
+            )
+        }
+        // 画面更高：铺满宽度并垂直裁切。
+        let height = containerSize.width / videoAspect
+        return pixelAligned(
+            CGRect(x: 0, y: (containerSize.height - height) / 2,
+                   width: containerSize.width, height: height)
+        )
+    }
+
+    static func videoRect(containerSize: CGSize,
+                          videoSize: CGSize,
+                          fill: Bool) -> CGRect? {
+        fill ? aspectFillRect(containerSize: containerSize, videoSize: videoSize)
+             : aspectFitRect(containerSize: containerSize, videoSize: videoSize)
+    }
+
     static func transformedRect(containerSize: CGSize,
                                 videoSize: CGSize,
                                 scale: CGFloat,
-                                offset: CGSize) -> CGRect? {
-        guard let baseRect = aspectFitRect(containerSize: containerSize,
-                                           videoSize: videoSize) else {
+                                offset: CGSize,
+                                fill: Bool = false) -> CGRect? {
+        guard let baseRect = videoRect(containerSize: containerSize,
+                                       videoSize: videoSize,
+                                       fill: fill) else {
             return nil
         }
         // SwiftUI scales the video around the center of its own pixel-aligned
@@ -172,6 +203,7 @@ struct RemoteTouchInputView: UIViewRepresentable {
     let sendKey: (UInt, Bool) -> Void
     let keyboardInputContext: RemoteKeyboardInputContext
     let videoSize: CGSize
+    let fillScreen: Bool
     let viewOnly: Bool
     let nativeTouch: Bool
     let nativePen: Bool
@@ -214,6 +246,7 @@ struct RemoteTouchInputView: UIViewRepresentable {
         view.configureHardwareInput(enabled: hardwareInputEnabled, captureKeyboard: captureKeyboard)
         view.supportsPreciseWheel = supportsPreciseWheel
         view.videoSize = videoSize
+        view.fillScreen = fillScreen
         view.viewOnly = viewOnly
         view.nativeTouch = nativeTouch
         view.nativePen = nativePen
@@ -400,6 +433,7 @@ final class RemoteTouchSurface: UIView, UIGestureRecognizerDelegate, UIPencilInt
     }
 
     func cancelInput() {
+        mouseInput?.resetPointerSpeed()
         cancelContacts()
         resetHardwareInput()
     }
@@ -657,6 +691,14 @@ final class RemoteTouchSurface: UIView, UIGestureRecognizerDelegate, UIPencilInt
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) { handleTouches(touches, event: event, phase: 2) }
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { handleTouches(touches, event: event, phase: 3) }
 
+    var fillScreen = false {
+        didSet {
+            guard fillScreen != oldValue else { return }
+            viewportOffset = .zero
+            lastTap = nil
+            mouseInput?.viewportSize = renderRect()?.size ?? .zero
+        }
+    }
     var videoSize = CGSize.zero {
         didSet {
             if videoSize != oldValue { lastTap = nil }
@@ -671,6 +713,7 @@ final class RemoteTouchSurface: UIView, UIGestureRecognizerDelegate, UIPencilInt
     var controlMode: MouseControlMode = .absolute {
         didSet {
             guard oldValue != controlMode else { return }
+            mouseInput?.resetPointerSpeed()
             lastTap = nil
             relativeCursorPoint = lastRemoteCursorPoint ?? (0.5, 0.5)
             resetPointerLocations()
@@ -894,6 +937,7 @@ final class RemoteTouchSurface: UIView, UIGestureRecognizerDelegate, UIPencilInt
             holdTimer = timer
             RunLoop.main.add(timer, forMode: .common)
         } else if fingerOrigins.count >= 2 {
+            mouseInput?.resetPointerSpeed()
             holdTimer?.invalidate()
             rightTarget = nil
             if holdingLeft { cancelHeldDrag() }
@@ -924,6 +968,7 @@ final class RemoteTouchSurface: UIView, UIGestureRecognizerDelegate, UIPencilInt
                     holdTimer?.invalidate()
                     holdTimer = nil
                     suppressFingers = false
+                    mouseInput?.resetPointerSpeed()
                 }
             }
         }
@@ -995,6 +1040,7 @@ final class RemoteTouchSurface: UIView, UIGestureRecognizerDelegate, UIPencilInt
         let focus = recognizer.location(in: self)
         switch recognizer.state {
         case .began:
+            mouseInput?.resetPointerSpeed()
             // The full touch surface accepts pinches, including letterboxing.
             guard bounds.contains(focus), renderRect() != nil else { lastPinchFocus = nil; return }
             lastPinchFocus = (recognizer as? FingerPinchGestureRecognizer)?.initialMidpoint ?? focus
@@ -1039,6 +1085,7 @@ final class RemoteTouchSurface: UIView, UIGestureRecognizerDelegate, UIPencilInt
                                                        scale: newScale)
             publishViewport(keepingTip: tip)
         case .ended, .cancelled, .failed:
+            mouseInput?.resetPointerSpeed()
             lastPinchFocus = nil
             if viewportScale > 1 && viewportScale <= 1.001 {
                 viewportScale = 1
@@ -1212,9 +1259,12 @@ final class RemoteTouchSurface: UIView, UIGestureRecognizerDelegate, UIPencilInt
         }
         guard translation.x.isFinite, translation.y.isFinite else { return nil }
         guard translation != .zero else { return relativeCursorPoint }
+        let rawDelta = CGSize(width: translation.x, height: translation.y)
+        let effective = mouseInput?.applyPointerBallistics(to: rawDelta) ?? rawDelta
+        guard effective.width.isFinite, effective.height.isFinite else { return relativeCursorPoint }
         let (x, y) = relativeCursorPoint
-        let nextX = Float(min(max(CGFloat(x) + translation.x / renderRect.width, 0), 1))
-        let nextY = Float(min(max(CGFloat(y) + translation.y / renderRect.height, 0), 1))
+        let nextX = Float(min(max(CGFloat(x) + effective.width / renderRect.width, 0), 1))
+        let nextY = Float(min(max(CGFloat(y) + effective.height / renderRect.height, 0), 1))
         panForRelativePointer(fromY: CGFloat(y), to: CGPoint(x: CGFloat(nextX), y: CGFloat(nextY)), video: renderRect)
         relativeCursorPoint = (nextX, nextY)
         return relativeCursorPoint
@@ -1331,7 +1381,8 @@ final class RemoteTouchSurface: UIView, UIGestureRecognizerDelegate, UIPencilInt
             videoSize: videoSize,
             scale: viewportScale,
             offset: CGSize(width: viewportOffset.width + (virtualMousePan?.width ?? 0),
-                           height: viewportOffset.height + (virtualMousePan?.height ?? 0) - keyboardLift)
+                           height: viewportOffset.height + (virtualMousePan?.height ?? 0) - keyboardLift),
+            fill: fillScreen
         )
     }
 
@@ -1363,15 +1414,19 @@ final class RemoteTouchSurface: UIView, UIGestureRecognizerDelegate, UIPencilInt
     }
 
     private func baseRenderRect() -> CGRect? {
-        RemoteVideoGeometry.aspectFitRect(containerSize: bounds.size,
-                                          videoSize: videoSize)
+        RemoteVideoGeometry.videoRect(containerSize: bounds.size,
+                                      videoSize: videoSize,
+                                      fill: fillScreen)
     }
 
     private func constrainedViewportOffset(_ offset: CGSize,
                                            scale: CGFloat) -> CGSize {
         guard let baseRect = baseRenderRect() else { return offset }
-        let maximumX = max(0, baseRect.width * (scale - 1) / 2)
-        var minimumY = -max(0, baseRect.height * (scale - 1) / 2)
+        // 铺满全屏时画面本身已超出容器，平移上限需覆盖被裁切的部分。
+        let maximumX = max(0, max(baseRect.width * (scale - 1) / 2,
+                                  (baseRect.width * scale - bounds.width) / 2))
+        var minimumY = -max(0, max(baseRect.height * (scale - 1) / 2,
+                                   (baseRect.height * scale - bounds.height) / 2))
         var maximumY = -minimumY
         if freelyPanned {
             // A user-positioned desktop can extend into the letterbox at any zoom.
@@ -1419,7 +1474,8 @@ final class RemoteTouchSurface: UIView, UIGestureRecognizerDelegate, UIPencilInt
 
     private func publishViewport(keepingTip tip: CGPoint? = nil) {
         if let tip, let rect = RemoteVideoGeometry.transformedRect(containerSize: bounds.size, videoSize: videoSize,
-                scale: viewportScale, offset: CGSize(width: viewportOffset.width, height: viewportOffset.height - keyboardLift)) {
+                scale: viewportScale, offset: CGSize(width: viewportOffset.width, height: viewportOffset.height - keyboardLift),
+                fill: fillScreen) {
             mouseInput?.virtualPointer = CGPoint(x: min(max((tip.x - rect.minX) / rect.width, 0), 1),
                                                  y: min(max((tip.y - rect.minY) / rect.height, 0), 1))
         }

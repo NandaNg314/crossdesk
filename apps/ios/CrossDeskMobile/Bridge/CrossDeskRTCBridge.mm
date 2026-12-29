@@ -885,6 +885,8 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
   size_t _videoPoolHeight;
   std::mutex _videoPoolMutex;
   std::mutex _pendingVideoMutex;
+  // 保护 controller_peer 的创建/销毁与视频/回调线程的并发读取。
+  std::mutex _peerMutex;
   CVPixelBufferRef _pendingVideoBuffer;
   NSInteger _pendingVideoWidth;
   NSInteger _pendingVideoHeight;
@@ -1660,7 +1662,7 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
     __weak CrossDeskRTCBridge *owner = self;
     self->_state->microphone.Start(self->_state->controller_peer, target, request, windows,
         [owner, generation](uint32_t id, bool sharing, const char* error) {
-          NSString *message = [NSString stringWithUTF8String:error];
+          NSString *message = error ? [NSString stringWithUTF8String:error] : @"";
           DispatchMain(^{
             CrossDeskRTCBridge *bridge = owner;
             if ([bridge isControllerGenerationActive:generation])
@@ -1680,7 +1682,10 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
 
 - (void)sendClipboardText:(NSString *)text completion:(void (^)(BOOL))completion {
   NSData *data = [text dataUsingEncoding:NSUTF8StringEncoding];
-  if (!data.length || data.length > kMaxClipboardBytes) { completion(NO); return; }
+  if (!data.length || data.length > kMaxClipboardBytes) {
+    if (completion) completion(NO);
+    return;
+  }
   const uint64_t generation = _activeControllerGeneration.load();
   dispatch_async(_rtcQueue, ^{
     if (![self isControllerGenerationActive:generation]) return;
@@ -1688,7 +1693,7 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
         MiniRtcSendReliableDataFrame(self->_state->controller_peer,
             static_cast<const char *>(data.bytes), data.length, kClipboardStream) == 0;
     DispatchMain(^{
-      if ([self isControllerGenerationActive:generation]) completion(sent);
+      if ([self isControllerGenerationActive:generation] && completion) completion(sent);
     });
   });
 }
@@ -1917,16 +1922,20 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
   MiniRtcParams params = MakeParams(*_state, _state->controller_login,
                              &_state->controller_context);
   if (!direct && _state->force_relay) params.turn_mode = MiniRtcTurnForceUdpTcp;
-  _state->controller_peer = direct ? MiniRtcCreatePeer(&params) : crossdesk::mobile_controller::CreateIdPeer(
+  MiniRtcPeerPtr *controller_peer = direct ? MiniRtcCreatePeer(&params) : crossdesk::mobile_controller::CreateIdPeer(
       params, _state->signaling_proxy, _state->proxy_remote_session, MobileCacheDirectory().fileSystemRepresentation);
-  MiniRtcSetDiagnosticDirectory(_state->controller_peer, CrossDeskRTCBridge.diagnosticDirectory.fileSystemRepresentation);
-  if (!_state->controller_peer) {
+  if (!controller_peer) {
     _activeControllerGeneration.store(0);
     [self handleConnectionState:CrossDeskConnectionStateFailed
                         remoteID:_state->pending_remote_id
                       generation:generation];
     return;
   }
+  {
+    std::lock_guard<std::mutex> lock(_peerMutex);
+    _state->controller_peer = controller_peer;
+  }
+  MiniRtcSetDiagnosticDirectory(controller_peer, CrossDeskRTCBridge.diagnosticDirectory.fileSystemRepresentation);
 
   // This native iOS peer is controller-only and does not publish a local
   // display. Remote display receivers are created from the host's SDP.
@@ -1994,10 +2003,18 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
 
 - (void)destroyControllerPeer {
   _state->microphone.Stop();
-  if (_state->controller_peer) {
+  // 先在锁内摘除并快照本地指针：视频/回调线程在锁内读取 controller_peer，
+  // 摘除后它们只会看到 nullptr，不会与 MiniRtcDestroyPeer 并发解引用。
+  MiniRtcPeerPtr *peer = nullptr;
+  {
+    std::lock_guard<std::mutex> lock(_peerMutex);
+    peer = _state->controller_peer;
+    _state->controller_peer = nullptr;
+  }
+  if (peer) {
     for (size_t vk : _state->held_wire_keys) {
       const auto message = KeyJSON(vk, false);
-      MiniRtcSendReliableDataFrame(_state->controller_peer, message.data(), message.size(), kKeyboardStream);
+      MiniRtcSendReliableDataFrame(peer, message.data(), message.size(), kKeyboardStream);
     }
   }
   _state->held_wire_keys.clear();
@@ -2005,13 +2022,13 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
   _state->GameEvent(crossdesk::mobile_controller::GameControl::reset);
   _state->game_pointer = {};
   _activeControllerGeneration.store(0);
-  if (_state->controller_peer) {
+  if (peer) {
     _state->direct.Stop();
     if (!_state->transmission_id.empty()) {
-      MiniRtcLeaveConnection(_state->controller_peer,
+      MiniRtcLeaveConnection(peer,
                       _state->transmission_id.c_str());
     }
-    MiniRtcDestroyPeer(&_state->controller_peer);
+    MiniRtcDestroyPeer(&peer);
   }
   _state->controller_login.clear();
   _state->transmission_id.clear();
@@ -2343,7 +2360,15 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
   // Translate the transport's calibrated capture time once, while the peer is
   // alive. Carry it with the exact pixels through coalescing and UI submission.
   const NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
-  const int64_t peer_now = MiniRtcGetSystemTimeMicros(_state->controller_peer);
+  // 视频线程不在 _rtcQueue 上：持锁快照 controller_peer 后再调用，
+  // 销毁线程的摘除动作会等待本次读取完成，避免并发解引用已销毁 peer。
+  int64_t peer_now = 0;
+  {
+    std::lock_guard<std::mutex> lock(_peerMutex);
+    if (_state->controller_peer) {
+      peer_now = MiniRtcGetSystemTimeMicros(_state->controller_peer);
+    }
+  }
   NSTimeInterval capture_uptime = 0;
   if (frame->captured_timestamp > 0 && peer_now > 0 &&
       frame->captured_timestamp <= static_cast<uint64_t>(peer_now) &&

@@ -131,9 +131,18 @@ def fields(snapshot, component):
         return {key: [Field("apps/android/gradle.properties", rf'^{prop}=(?P<value>[^\r\n]+)\r?$')]
                 for key, prop in (("version", "crossdeskVersionName"), ("build", "crossdeskVersionCode"))}
     if component == "ios":
-        return {key: [Field("apps/ios/CrossDeskMobile.xcodeproj/project.pbxproj",
-                            rf'^\s*{prop} = (?P<value>[^;\r\n]+);', multiple=True)]
-                for key, prop in (("version", "MARKETING_VERSION"), ("build", "CURRENT_PROJECT_VERSION"))}
+        return {
+            "version": [
+                Field("apps/ios/CrossDeskMobile.xcodeproj/project.pbxproj",
+                      r'^\s*MARKETING_VERSION = (?P<value>[^;\r\n]+);', multiple=True),
+                Field("codemagic.yaml",
+                      r'^\s*IOS_VERSION_BASE:\s*"(?P<value>[^"\r\n]+)"'),
+            ],
+            "build": [
+                Field("apps/ios/CrossDeskMobile.xcodeproj/project.pbxproj",
+                      r'^\s*CURRENT_PROJECT_VERSION = (?P<value>[^;\r\n]+);', multiple=True),
+            ],
+        }
     if component == "harmony":
         return {"version": [Field("apps/harmony/AppScope/app.json5", r'"versionName"\s*:\s*"(?P<value>[^"\n]+)"')],
                 "build": [Field("apps/harmony/AppScope/app.json5", r'"versionCode"\s*:\s*(?P<value>[0-9]+)(?=\s*[,}])')]}
@@ -235,6 +244,39 @@ def check_tools(snapshot):
     return mcp["version"]
 
 
+def check_version_json(snapshot):
+    """校验 version.json 顶层版本与各端下载元数据的一致性与格式合法性。"""
+    data = json.loads(snapshot.read("version.json"))
+    top_version = data.get("version")
+    if not isinstance(top_version, str):
+        raise ValueError("version.json: missing string top-level 'version'")
+    validate_version(top_version)
+    downloads = data.get("downloads")
+    if not isinstance(downloads, dict):
+        raise ValueError("version.json: missing object 'downloads'")
+    expected_keys = ("windows-x64", "android-arm64", "ios-arm64")
+    for key in expected_keys:
+        entry = downloads.get(key)
+        if not isinstance(entry, dict):
+            raise ValueError(f"version.json: missing downloads.{key}")
+        entry_ver = entry.get("version")
+        if not isinstance(entry_ver, str):
+            raise ValueError(f"version.json: downloads.{key}.version must be a string")
+        validate_version(entry_ver)
+        if entry_ver != top_version:
+            raise ValueError(f"version.json: downloads.{key}.version={entry_ver} != top-level version={top_version}")
+        url = entry.get("url")
+        if not isinstance(url, str) or not url.startswith("https://"):
+            raise ValueError(f"version.json: downloads.{key}.url must be an https:// URL")
+        sha256 = entry.get("sha256")
+        if not isinstance(sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", sha256):
+            raise ValueError(f"version.json: downloads.{key}.sha256 must be 64 lowercase hex characters")
+        size = entry.get("size")
+        if not isinstance(size, int) or size <= 0:
+            raise ValueError(f"version.json: downloads.{key}.size must be a positive integer")
+    return top_version
+
+
 def check_release(snapshot, version):
     base, expected = client_release_versions(re.sub(r"^(?:android-|ios-)?v", "", version))
     client = snapshot.state("client")["version"]
@@ -299,7 +341,7 @@ def parser():
     show.add_argument("--json", action="store_true", help="Print machine-readable values")
     show.add_argument("--field", choices=("version", "build", "native_version", "android_build", "ios_build", "harmony_build"), help="Print one field of one component")
     check = sub.add_parser("check", help="Validate version formats and synchronized fields")
-    check.add_argument("component", nargs="?", choices=COMPONENT_CHOICES)
+    check.add_argument("component", nargs="?", choices=(*COMPONENT_CHOICES, "version-json"))
     # The CLI and MCP artifact jobs run separately from the desktop release.
     # Apply the tag check in every job, before any of them can package stale versions.
     tag = re.fullmatch(r"refs/tags/((?:android-|ios-)?v.+)", os.environ.get("GITHUB_REF", ""))
@@ -324,6 +366,10 @@ def main(argv=None, root=ROOT):
     args = parser().parse_args(argv)
     snapshot = Snapshot(root)
     if args.command in ("show", "check"):
+        if args.command == "check" and args.component == "version-json":
+            ver = check_version_json(snapshot)
+            print(f"Version check passed: version.json ({ver})")
+            return
         selected = (args.component,) if args.component else COMPONENTS
         values, errors = {}, []
         for component in selected:

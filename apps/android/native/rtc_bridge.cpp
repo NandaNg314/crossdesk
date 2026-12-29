@@ -1371,13 +1371,18 @@ extern "C" JNIEXPORT jboolean JNICALL JNI_METHOD(nKeymapVault)(
     JNIEnv* env, jclass, jlong handle, jbyteArray bytes) {
   try {
     auto s = LookupSession(handle);
-    if (!s || s->stopping || !bytes || !s->controller) return JNI_FALSE;
+    if (!s || s->stopping || !bytes) return JNI_FALSE;
     const auto size = env->GetArrayLength(bytes);
     if (env->ExceptionCheck() || size <= 0 || size > 60000) return JNI_FALSE;
     std::string data(static_cast<size_t>(size), '\0');
     env->GetByteArrayRegion(bytes, 0, size, reinterpret_cast<jbyte*>(data.data()));
     if (env->ExceptionCheck()) { env->ExceptionClear(); return JNI_FALSE; }
     if (data.empty()) return JNI_FALSE;
+    // Shutdown() 在 peer_mutex 内置空 controller 后再销毁句柄；发送期间必须
+    // 全程持锁，否则会在对端拆除时读到悬空指针。MiniRtcSendReliableDataFrame
+    // 只做数据帧排队，不会回调进入 Shutdown 或重新获取 peer_mutex，故无死锁。
+    std::lock_guard<std::mutex> lock(s->peer_mutex);
+    if (s->stopping || !s->controller) return JNI_FALSE;
     return MiniRtcSendReliableDataFrame(s->controller, data.data(), data.size(), kControlStream) == 0 ? JNI_TRUE : JNI_FALSE;
   } catch (...) {
     return JNI_FALSE;

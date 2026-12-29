@@ -109,6 +109,9 @@ class ScreenCapturerWin : public ScreenCapturer {
   CaptureDib web_cursor_patch_;
   std::vector<uint8_t> web_cursor_nv12_;  // Borrowed through the synchronous send.
   bool PrepareUnattendedDisplay();
+  // 无可用显示器（拔掉最后一台/虚拟屏尚未绑定）时，保留已协商的流 ID
+  // 并把后端停用，等待后续探测重新绑定，而不是让采集直接失败退出。
+  bool DeferHeadlessCapture();
   void UpdateNativeCursor(ScreenCapturer* backend);
   void ReleaseNativeCursor();
   std::unique_ptr<PrivacyCursorGuard> native_cursor_guard_;

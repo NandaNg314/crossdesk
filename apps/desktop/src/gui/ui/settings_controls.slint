@@ -21,7 +21,8 @@ export component SettingsButton inherits FlatSurface {
     private property <bool> has-icon: root.icon.width > 0;
     private property <length> content-padding: root.has-icon ? 8px : 12px;
     callback clicked();
-    width: 88px; height: 32px; border-radius: UiRadius.control;
+    // Keep non-quiet buttons wide while letting quiet buttons and explicit widths shrink.
+    width: root.quiet ? self.label-width : max(88px, self.label-width); height: 32px; border-radius: UiRadius.control;
     background: !root.enabled ? ControlStyle.disabled
         : root.primary ? (touch.pressed ? ButtonStyle.selected-pressed
             : touch.has-hover ? ButtonStyle.selected-hover

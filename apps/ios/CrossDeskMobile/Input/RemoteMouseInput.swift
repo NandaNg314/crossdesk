@@ -25,6 +25,9 @@ extension CGPoint {
     weak var floatingKeymap: FloatingKeymapHostView?
     var didCancel: (() -> Void)?
     var viewportSize = CGSize(width: 0, height: 0)
+    var pointerSensitivity: Double = PointerBallistics.defaultSensitivity
+    var pointerAcceleration: Bool = PointerBallistics.defaultAcceleration
+    private var pointerSpeedTracker = PointerSpeedTracker()
     var lastPrimaryInput: CGPoint?
     private(set) var x: Float = 0.5
     private(set) var y: Float = 0.5
@@ -76,13 +79,36 @@ extension CGPoint {
         }
     }
 
-    func moveVirtualPointer(by delta: CGSize, sendMove: Bool = true) {
+    /// 重置间接指针速度 EMA，避免快速甩动后的微调残留误加速。
+    func resetPointerSpeed() {
+        pointerSpeedTracker.reset()
+    }
+
+    /// 对间接滑动增量应用速度追踪与加速度增益。
+    func applyPointerBallistics(to delta: CGSize) -> CGSize {
+        let distance = hypot(Double(delta.width), Double(delta.height))
+        let speed = pointerSpeedTracker.update(distanceDp: distance,
+                                               at: ProcessInfo.processInfo.systemUptime)
+        let gain = PointerBallistics.effectiveMultiplierForSpeed(
+            speed, sensitivity: pointerSensitivity, acceleration: pointerAcceleration)
+        return CGSize(width: Double(delta.width) * gain, height: Double(delta.height) * gain)
+    }
+
+    /// 移动虚拟指针。`ballistic` 仅用于间接滑动（触控板式划屏）增量；
+    /// 刚性鼠标机身拖动必须传 false，保持 1:1 跟随手感。
+    func moveVirtualPointer(by delta: CGSize, sendMove: Bool = true, ballistic: Bool = true) {
+        var effective = delta
+        if ballistic {
+            effective = applyPointerBallistics(to: delta)
+        } else {
+            resetPointerSpeed()
+        }
         if let surface = touchSurface, surface.fixedMousePointer {
-            surface.panFromFixedPointer(delta)
+            surface.panFromFixedPointer(effective)
         } else {
             guard let point = virtualPointer, viewportSize.width > 0, viewportSize.height > 0 else { return }
-            let target = CGPoint(x: point.x + delta.width / viewportSize.width,
-                                 y: point.y + delta.height / viewportSize.height).clamped(to: virtualPointerBounds)
+            let target = CGPoint(x: point.x + effective.width / viewportSize.width,
+                                 y: point.y + effective.height / viewportSize.height).clamped(to: virtualPointerBounds)
             virtualPointer = target
             touchSurface?.panForVirtualPointer(from: point, to: target)
         }
@@ -123,6 +149,7 @@ extension CGPoint {
     }
 
     @MainActor func releaseAll() {
+        resetPointerSpeed()
         floatingKeymap?.releaseAllInputs()
         setHardwareButtons(0)
         setGestureLeft(false)

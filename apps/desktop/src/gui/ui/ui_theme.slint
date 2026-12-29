@@ -13,13 +13,14 @@ export global UiTheme {
     out property <color> surface: pick(white, #121215);
     out property <color> panel: pick(#F5F5F7, #09090B);
 
-    // 统一强调色（#0071E3 / 深色 #0A84FF）与状态色（#30D158 / #FF9F0A / #FF453A）
+    // 统一强调色（#0071E3 / 深色 #0A84FF）与状态色（浅色加深，深色保持 Apple 系统色）
     out property <color> accent: pick(#0071E3, #0A84FF);
     out property <color> accent-hover: pick(#0077ED, #2492FF);
     out property <color> accent-pressed: pick(#005BB5, #006EE6);
-    out property <color> status-success: #30D158;
-    out property <color> status-warning: #FF9F0A;
-    out property <color> status-danger: #FF453A;
+    // 浅色使用加深色阶，保证白底上的状态色对比度达标
+    out property <color> status-success: pick(#1B7A37, #30D158);
+    out property <color> status-warning: pick(#B25000, #FF9F0A);
+    out property <color> status-danger: pick(#D92D20, #FF453A);
     out property <color> danger-fill: pick(#D92D20, #FF453A);
     out property <color> danger-hover: pick(#C4251A, #E0342A);
     out property <color> danger-pressed: pick(#A61D14, #C7281F);

@@ -99,6 +99,86 @@ enum MobileTheme {
     }
 }
 
+// MARK: - 统一深色玻璃 Token（单一来源）
+
+/// 深色玻璃浮层固定色板：不依赖系统浅/深色 trait，避免浅色模式下动态 UIColor
+/// 解析为黑字导致浮球菜单 / 悬浮编辑器不可读。
+enum FloatingGlass {
+    static let surface = Color(red: 0x16 / 255, green: 0x16 / 255, blue: 0x1A / 255).opacity(0.92)
+    static let hairline = Color.white.opacity(0.14)
+    static let textPrimary = Color(red: 0xED / 255, green: 0xED / 255, blue: 0xEF / 255)
+    static let textSecondary = Color.white.opacity(0.72)
+    static let textMuted = Color.white.opacity(0.45)
+    static let accent = Color(red: 0x0A / 255, green: 0x84 / 255, blue: 1.0)
+    static let success = Color(red: 0x30 / 255, green: 0xD1 / 255, blue: 0x58 / 255)
+    static let warning = Color(red: 0xFF / 255, green: 0x9F / 255, blue: 0x0A / 255)
+    static let error = Color(red: 0xFF / 255, green: 0x45 / 255, blue: 0x3A / 255)
+    static let destructiveFill = Color(red: 0xC8 / 255, green: 0x23 / 255, blue: 0x2C / 255)
+    static let destructiveSoft = Color(red: 0xFF / 255, green: 0x45 / 255, blue: 0x3A / 255).opacity(0.14)
+    static let teal = Color(red: 0x65 / 255, green: 0xDD / 255, blue: 0xCD / 255)
+    static let controlFill = Color.white.opacity(0.10)
+    static let controlBorder = Color.white.opacity(0.14)
+    static let selectedBorder = Color.white.opacity(0.24)
+    static let inputFill = Color.white.opacity(0.08)
+    static let badgeFill = Color.white.opacity(0.12)
+    static let cardFill = Color.white.opacity(0.055)
+    static let cardBorder = Color.white.opacity(0.10)
+    static let scrim = Color.black.opacity(0.36)
+    static let hudSurface = Color(red: 0x12 / 255, green: 0x12 / 255, blue: 0x15 / 255).opacity(0.90)
+}
+
+/// 远程键盘固定深色调色板（键盘面板、快捷键面板共用）。
+enum RemoteKeyboardPalette {
+    static let background = Color(red: 0x12 / 255.0, green: 0x12 / 255.0, blue: 0x15 / 255.0)
+    static let characterKey = Color(red: 0x24 / 255.0, green: 0x24 / 255.0, blue: 0x2B / 255.0)
+    static let specialKey = Color(red: 0x1A / 255.0, green: 0x1A / 255.0, blue: 0x20 / 255.0)
+    static let pressedKey = Color(red: 0x2E / 255.0, green: 0x2E / 255.0, blue: 0x38 / 255.0)
+    static let activeKey = Color(red: 0x0A / 255.0, green: 0x84 / 255.0, blue: 0xFF / 255.0, opacity: 0.28)
+    static let activeText = Color(red: 0x64 / 255.0, green: 0xB5 / 255.0, blue: 0xFF / 255.0)
+    static let keyText = Color(red: 0xED / 255.0, green: 0xED / 255.0, blue: 0xEF / 255.0)
+    static let keyShadow = Color.black.opacity(0.30)
+}
+
+/// 顶部 HUD 深色玻璃胶囊（toast / 仅观看提示 / 编辑器提示共用）。
+struct HudCapsule: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 13, weight: .medium))
+            .multilineTextAlignment(.center)
+            .foregroundStyle(FloatingGlass.textPrimary)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 9)
+            .background(Capsule().fill(FloatingGlass.hudSurface))
+            .overlay(Capsule().strokeBorder(FloatingGlass.hairline, lineWidth: 0.8))
+            .shadow(color: .black.opacity(0.32), radius: 10, y: 4)
+    }
+}
+
+// The session HUD is behind presented editor sheets.
+struct KeymapNotice: View {
+    let message: String?
+
+    var body: some View {
+        if let message {
+            Text(message)
+                .font(.callout)
+                .multilineTextAlignment(.center)
+                .foregroundStyle(FloatingGlass.textPrimary)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .background(FloatingGlass.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(FloatingGlass.hairline, lineWidth: 0.8)
+                }
+                .shadow(color: .black.opacity(0.28), radius: 8, y: 3)
+                .padding(.horizontal)
+        }
+    }
+}
+
 struct PressScaleButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label

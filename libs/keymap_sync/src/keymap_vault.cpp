@@ -28,8 +28,9 @@ using json = nlohmann::json;
 #define KEYMAP_SYNC_CATCH(exception_type) catch (exception_type)
 #endif
 
-constexpr std::size_t kMaxDataBytes = 56000;
-constexpr std::size_t kMaxSnapshotBytes = 512U * 1024U;
+// 统一引用头文件导出的协议上限，避免实现与调用方各自维护一份常数。
+constexpr std::size_t kMaxDataBytes = kMaxKeymapVaultPayloadBytes;
+constexpr std::size_t kMaxSnapshotBytes = kMaxKeymapVaultSnapshotBytes;
 
 bool IsContinuation(unsigned char value) {
   return (value & 0xc0U) == 0x80U;

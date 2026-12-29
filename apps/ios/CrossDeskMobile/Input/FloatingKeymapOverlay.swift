@@ -12,6 +12,7 @@ final class FloatingWidgetView: UIView {
     var onMouseDrag: ((CGSize) -> Void)?
     var onScrollStep: ((Int) -> Void)?
     var onTapAction: (() -> Void)?
+    var onOpenClipboard: (() -> Void)?
 
     private let label = UILabel()
     private let wheelView = WheelTrackView()
@@ -42,6 +43,10 @@ final class FloatingWidgetView: UIView {
     private var dragUnlocked = false
     private var wheelRemainder: CGFloat = 0
     private var wheelScrolled = false
+    private var longPressWork: DispatchWorkItem?
+    private var longPressFired = false
+    private static let clipboardLongPressDelay: TimeInterval = 0.45
+    private static let tapMoveThreshold: CGFloat = 18
 
     init(widget: FloatingKeymapWidget) {
         self.widget = widget
@@ -123,6 +128,20 @@ final class FloatingWidgetView: UIView {
         dragUnlocked = false
         wheelRemainder = 0
         wheelScrolled = false
+        longPressFired = false
+        cancelLongPress()
+        if widget.widgetType == .ACTION_CLIPBOARD {
+            let work = DispatchWorkItem { [weak self] in
+                guard let self, self.window != nil, !self.isHidden,
+                      self.activeTouch != nil, !self.bindingCancelled,
+                      !self.dragUnlocked, !self.longPressFired else { return }
+                self.longPressFired = true
+                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                self.onOpenClipboard?()
+            }
+            longPressWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.clipboardLongPressDelay, execute: work)
+        }
         UIDevice.current.playInputClick()
         applyHighlight(true)
 
@@ -146,6 +165,7 @@ final class FloatingWidgetView: UIView {
         let current = activeTouch.location(in: self)
         let travel = hypot(current.x - downPoint.x, current.y - downPoint.y)
         maxTravel = max(maxTravel, travel)
+        if travel > Self.tapMoveThreshold { cancelLongPress() }
         switch widget.widgetType {
         case .MOUSE_LEFT, .MOUSE_RIGHT, .MOUSE_MIDDLE:
             guard dragUnlocked || travel >= 8 else { return }
@@ -181,7 +201,9 @@ final class FloatingWidgetView: UIView {
         let endPoint = activeTouch.location(in: self)
         let travel = max(maxTravel, hypot(endPoint.x - downPoint.x, endPoint.y - downPoint.y))
         let inBounds = bounds.insetBy(dx: -8, dy: -8).contains(endPoint)
-        let canTap = !bindingCancelled && downSignature == InputSignature(widget) && inBounds && travel <= 24
+        let wasLongPress = longPressFired
+        cancelLongPress()
+        let canTap = !wasLongPress && !bindingCancelled && downSignature == InputSignature(widget) && inBounds && travel <= Self.tapMoveThreshold
         releaseInput()
         guard canTap else { return }
         switch widget.widgetType {
@@ -199,10 +221,17 @@ final class FloatingWidgetView: UIView {
         releaseInput()
     }
 
+    private func cancelLongPress() {
+        longPressWork?.cancel()
+        longPressWork = nil
+    }
+
     func releaseInput() {
+        cancelLongPress()
         activeTouch = nil
         downSignature = nil
         dragUnlocked = false
+        longPressFired = false
         if !pressedKeys.isEmpty {
             for code in pressedKeys.reversed() { onRawKey?(code, false) }
             pressedKeys.removeAll()
@@ -310,7 +339,8 @@ final class FloatingKeymapHostView: UIView {
                    onMouseButton: @escaping (RemoteMouseInput.Button, Bool) -> Void,
                    onMouseDrag: @escaping (CGSize) -> Void,
                    onScrollStep: @escaping (Int) -> Void,
-                   onTapAction: @escaping (FloatingKeymapWidget) -> Void) {
+                   onTapAction: @escaping (FloatingKeymapWidget) -> Void,
+                   onOpenClipboard: @escaping () -> Void) {
         let activeIDs = Set(widgets.map { $0.id })
         for (id, view) in widgetViews where !activeIDs.contains(id) {
             view.releaseInput()
@@ -346,6 +376,7 @@ final class FloatingKeymapHostView: UIView {
             view.onMouseDrag = onMouseDrag
             view.onScrollStep = onScrollStep
             view.onTapAction = { onTapAction(w) }
+            view.onOpenClipboard = onOpenClipboard
         }
         setNeedsLayout()
         layoutIfNeeded()
@@ -437,6 +468,7 @@ final class FloatingKeymapHostView: UIView {
     var onPaste: () -> Void
     var onOpenMenu: () -> Void
     var onToggleKeyboard: () -> Void
+    var onOpenClipboard: () -> Void
 
     func makeUIView(context: Context) -> FloatingKeymapHostView {
         let v = FloatingKeymapHostView()
@@ -462,7 +494,7 @@ final class FloatingKeymapHostView: UIView {
                 mouseInput.setVirtualButton(btn, down: down)
             },
             onMouseDrag: { delta in
-                mouseInput.moveVirtualPointer(by: delta, sendMove: true)
+                mouseInput.moveVirtualPointer(by: delta, sendMove: true, ballistic: false)
             },
             onScrollStep: { dir in
                 mouseInput.scroll(dir)
@@ -474,7 +506,8 @@ final class FloatingKeymapHostView: UIView {
                 case .ACTION_KEYBOARD: onToggleKeyboard()
                 default: break
                 }
-            }
+            },
+            onOpenClipboard: onOpenClipboard
         )
     }
 
@@ -483,29 +516,23 @@ final class FloatingKeymapHostView: UIView {
     }
 }
 
-// MARK: - 悬浮按键编辑器（含方案 B 电脑中转同步）
+// MARK: - 紧凑方案列表弹窗（入口跳转全屏所见即所得编辑器）
 
 @MainActor struct FloatingKeymapEditorSheet: View {
     @ObservedObject var session: RemoteSessionModel
     @ObservedObject var store: FloatingKeymapStoreModel
-    var onUploadToHost: () -> Void
-    var onFetchFromHost: () -> Void
+    var onOpenFullScreen: () -> Void
     var onCloseOverlay: () -> Void
 
     @Environment(\.dismiss) private var dismiss
-    @State private var selectedWidgetId: String?
-    @State private var showImportExport = false
-    @State private var jsonDraft = ""
     @State private var newProfileName = ""
-
-    private var profile: FloatingKeymapProfile { store.activeProfile }
 
     var body: some View {
         NavigationStack {
             Form {
                 Section {
                     if store.saveFailed {
-                        Text("悬浮按键方案过大或格式无效，未保存本次更改").foregroundStyle(.red)
+                        Text("悬浮按键方案过大或格式无效，未保存本次更改").foregroundStyle(MobileTheme.error)
                     }
                     Toggle("开启悬浮自定义按键", isOn: Binding(
                         get: { store.state.enabled },
@@ -513,17 +540,27 @@ final class FloatingKeymapHostView: UIView {
                     ))
                     Text("与安卓版按键格式完全兼容：单指按住悬浮键的同时，另一根手指仍可自由触控远端画面。")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(MobileTheme.secondary)
                 }
+                .listRowBackground(MobileTheme.surface)
 
-                Section("按键方案") {
-                    Picker("当前方案", selection: Binding(
-                        get: { profile.id },
-                        set: { store.selectProfile($0) }
-                    )) {
-                        ForEach(store.state.profiles) { p in
-                            Text(p.name).tag(p.id)
+                Section("按键方案（\(store.state.profiles.count)/16）") {
+                    ForEach(store.state.profiles) { p in
+                        Button {
+                            store.selectProfile(p.id)
+                        } label: {
+                            HStack {
+                                Text(p.name).foregroundStyle(MobileTheme.ink)
+                                Spacer()
+                                Text("\(p.widgets.count) 键")
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(MobileTheme.secondary)
+                                if p.id == store.state.activeProfileId {
+                                    Image(systemName: "checkmark").foregroundStyle(MobileTheme.accent)
+                                }
+                            }
                         }
+                        .buttonStyle(.plain)
                     }
                     HStack {
                         TextField("新建方案名称", text: $newProfileName)
@@ -533,394 +570,37 @@ final class FloatingKeymapHostView: UIView {
                         }
                         .disabled(store.state.profiles.count >= 16)
                     }
-                    HStack {
-                        Button("复制当前方案") { store.duplicateActiveProfile() }
-                            .disabled(store.state.profiles.count >= 16)
-                        Spacer()
-                        Button("删除当前方案", role: .destructive) { store.deleteActiveProfile() }
-                    }
-
-                    VStack(alignment: .leading) {
-                        HStack {
-                            Text("整体缩放")
-                            Spacer()
-                            Text(String(format: "%.0f%%", store.state.globalScale * 100))
-                                .foregroundStyle(.secondary)
-                        }
-                        Slider(value: Binding(
-                            get: { store.state.globalScale },
-                            set: { store.updateGlobal(scale: $0) }
-                        ), in: 0.75...1.50, step: 0.05)
-                    }
-                    VStack(alignment: .leading) {
-                        HStack {
-                            Text("按键不透明度")
-                            Spacer()
-                            Text(String(format: "%.0f%%", store.state.globalOpacity * 100))
-                                .foregroundStyle(.secondary)
-                        }
-                        Slider(value: Binding(
-                            get: { store.state.globalOpacity },
-                            set: { store.updateGlobal(opacity: $0) }
-                        ), in: 0.20...1.00, step: 0.02)
-                    }
-                    HStack {
-                        Button("恢复默认键位布局") { store.resetToDefaultWidgets() }
-                    }
+                    Button("复制当前方案") { store.duplicateActiveProfile() }
+                        .disabled(store.state.profiles.count >= 16)
+                    Button("删除当前方案", role: .destructive) { store.deleteActiveProfile() }
                 }
+                .listRowBackground(MobileTheme.surface)
 
-                // 方案 B：通过被控端（Windows 电脑）中转存档同步按键方案
                 Section {
                     Button {
-                        onUploadToHost()
+                        onCloseOverlay()
+                        dismiss()
+                        DispatchQueue.main.async { onOpenFullScreen() }
                     } label: {
-                        Label("上传按键方案到电脑中转", systemImage: "arrow.up.circle")
+                        Label("打开全屏编辑器", systemImage: "rectangle.expand.vertical")
                     }
-                    .disabled(!session.isConnected || session.viewOnly)
-
-                    Button {
-                        onFetchFromHost()
-                    } label: {
-                        Label("从电脑拉取按键方案", systemImage: "arrow.down.circle")
-                    }
-                    .disabled(!session.isConnected)
-
-                    Button {
-                        jsonDraft = store.exportJSONString()
-                        showImportExport = true
-                    } label: {
-                        Label("导入 / 导出安卓悬浮按键 JSON", systemImage: "doc.text")
-                    }
-
-                    Text(session.remotePlatform == .unknown
-                         ? "当前未识别远端系统类型，上传将仅同步悬浮按键（不影响电脑端已存键盘映射）。"
-                         : "手机（安卓）连上新版电脑点「上传」，iPad 连同一台电脑点「从电脑拉取」，即可把安卓上的整套按键和键盘映射同步过来。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                } header: {
-                    Text("跨设备同步（经被控电脑中转）")
+                } footer: {
+                    Text("全屏编辑器直接叠加在实时画面上，可拖拽调整位置、尺寸与透明度。")
                 }
-
-                Section("拖动调整按键位置") {
-                    PositionCanvas(widgets: profile.widgets, selectedId: $selectedWidgetId) { id, x, y in
-                        var list = profile.widgets
-                        if let idx = list.firstIndex(where: { $0.id == id }) {
-                            list[idx].normX = x
-                            list[idx].normY = y
-                            store.updateProfile(widgets: list)
-                        }
-                    }
-                }
-
-                Section("悬浮按键（\(profile.widgets.count)/48）") {
-                    ForEach(profile.widgets) { w in
-                        DisclosureGroup(isExpanded: Binding(
-                            get: { selectedWidgetId == w.id },
-                            set: { expanded in selectedWidgetId = expanded ? w.id : nil }
-                        )) {
-                            widgetEditor(w)
-                        } label: {
-                            HStack {
-                                Text(w.displayLabel(platform: session.remotePlatform.rawValue))
-                                    .font(.subheadline.weight(.medium))
-                                Spacer()
-                                Text(w.widgetType.defaultTitle)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                    Menu {
-                        ForEach(FloatingWidgetType.allCases, id: \.self) { type in
-                            Button(type.defaultTitle) { addWidget(type) }
-                        }
-                    } label: {
-                        Label("添加悬浮按键", systemImage: "plus")
-                    }
-                    .disabled(profile.widgets.count >= 48)
-                }
+                .listRowBackground(MobileTheme.surface)
             }
-            .onValueChange(of: profile.id) { _ in selectedWidgetId = nil }
-            .onValueChange(of: profile.widgets.map(\.id)) { ids in
-                if let selectedWidgetId, !ids.contains(selectedWidgetId) { self.selectedWidgetId = nil }
-            }
-            .navigationTitle("悬浮自定义按键")
+            .mobileListBackground()
+            .navigationTitle("悬浮按键方案")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
+                ToolbarItem(placement: .cancellationAction) {
                     Button("完成") {
                         onCloseOverlay()
                         dismiss()
                     }
                 }
             }
-            .sheet(isPresented: $showImportExport) {
-                NavigationStack {
-                    VStack(spacing: 12) {
-                        Text("可直接粘贴安卓端导出的 FloatingKeymap JSON，或与电脑互导：")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal)
-                        TextEditor(text: $jsonDraft)
-                            .font(.system(size: 12, design: .monospaced))
-                            .frame(minHeight: 220)
-                            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.secondary.opacity(0.25)))
-                            .padding(.horizontal)
-                        Button("校验并应用此 JSON") {
-                            Task { @MainActor in applyImportedJSON() }
-                        }
-                        .buttonStyle(.borderedProminent)
-                        Spacer()
-                    }
-                    .padding(.top, 12)
-                    .navigationTitle("按键 JSON")
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar {
-                        ToolbarItem(placement: .cancellationAction) {
-                            Button("关闭") { showImportExport = false }
-                        }
-                    }
-                }
-                .safeAreaInset(edge: .bottom) { KeymapNotice(message: session.floatingToastMessage) }
-                .presentationDetents([.large])
-            }
+            .safeAreaInset(edge: .bottom) { KeymapNotice(message: session.floatingToastMessage) }
         }
-        .safeAreaInset(edge: .bottom) { KeymapNotice(message: session.floatingToastMessage) }
-    }
-
-    @ViewBuilder
-    private func widgetEditor(_ w: FloatingKeymapWidget) -> some View {
-        let binding = Binding<FloatingKeymapWidget>(
-            get: { store.activeProfile.widgets.first(where: { $0.id == w.id }) ?? w },
-            set: { newVal in
-                var list = store.activeProfile.widgets
-                if let idx = list.firstIndex(where: { $0.id == w.id }) {
-                    let old = list[idx]
-                    var next = newVal
-                    if old.type != next.type || old.key != next.key || old.modifiers != next.modifiers {
-                        if next.label == old.automaticLabel(platform: session.remotePlatform.rawValue) {
-                            next.label = ""
-                        }
-                    }
-                    list[idx] = next
-                    store.updateProfile(widgets: list)
-                }
-            }
-        )
-        let typeBinding = Binding<FloatingWidgetType>(
-            get: { binding.wrappedValue.widgetType },
-            set: { type in
-                var next = binding.wrappedValue
-                let oldType = next.widgetType
-                let wasKey = oldType == .SINGLE_KEY || oldType == .COMBO_KEY
-                next.type = type.rawValue
-                switch type {
-                case .SINGLE_KEY:
-                    if !wasKey || next.key == 0 { next.key = 0x09 }
-                    next.modifiers = []
-                case .COMBO_KEY:
-                    if !wasKey || next.key == 0 { next.key = 65 }
-                    if oldType != .COMBO_KEY { next.modifiers = [0xA2] }
-                default:
-                    next.key = 0
-                    next.modifiers = []
-                }
-                binding.wrappedValue = next
-            }
-        )
-        let keyBinding = Binding<Int>(
-            get: { binding.wrappedValue.key },
-            set: { key in
-                var next = binding.wrappedValue
-                next.key = key
-                binding.wrappedValue = next
-            }
-        )
-        Group {
-            TextField("显示文字（留空自动命名）", text: binding.label)
-            Picker("类型", selection: typeBinding) {
-                ForEach(FloatingWidgetType.allCases, id: \.rawValue) { t in
-                    Text(t.defaultTitle).tag(t)
-                }
-            }
-            if w.widgetType == .SINGLE_KEY || w.widgetType == .COMBO_KEY {
-                Picker("按键", selection: keyBinding) {
-                    let entries = FloatingKeymapCatalog.catalogEntries
-                    if !entries.contains(where: { $0.id == w.key }) {
-                        Text(w.key == 0 ? "未设置" : FloatingKeymapCatalog.keyLabel(w.key, platform: session.remotePlatform.rawValue)).tag(w.key)
-                    }
-                    ForEach(entries) { entry in
-                        Text(entry.label).tag(entry.id)
-                    }
-                }
-            }
-            if w.widgetType == .COMBO_KEY {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("组合修饰键")
-                    HStack {
-                        ForEach(FloatingKeymapCatalog.modifierOptions) { item in
-                            let on = w.modifiers.contains(item.id)
-                            Button(item.label) {
-                                var next = binding.wrappedValue
-                                if on {
-                                    next.modifiers.removeAll { $0 == item.id }
-                                } else {
-                                    next.modifiers.append(item.id)
-                                }
-                                binding.wrappedValue = next
-                            }
-                            .buttonStyle(.bordered)
-                            .tint(on ? .blue : .gray)
-                        }
-                    }
-                }
-            }
-            Stepper("尺寸：\(w.sizeDp) dp", value: Binding(
-                get: { w.sizeDp },
-                set: { val in var n = binding.wrappedValue; n.sizeDp = val; binding.wrappedValue = n }
-            ), in: 36...88, step: 2)
-            Stepper("X 位置：\(Int(w.normX * 100))%", value: Binding(
-                get: { w.normX },
-                set: { val in var n = binding.wrappedValue; n.normX = val; binding.wrappedValue = n }
-            ), in: 0.04...0.96, step: 0.02)
-            Stepper("Y 位置：\(Int(w.normY * 100))%", value: Binding(
-                get: { w.normY },
-                set: { val in var n = binding.wrappedValue; n.normY = val; binding.wrappedValue = n }
-            ), in: 0.06...0.94, step: 0.02)
-            Button("删除此按键", role: .destructive) {
-                store.updateProfile(widgets: profile.widgets.filter { $0.id != w.id })
-                if selectedWidgetId == w.id { selectedWidgetId = nil }
-            }
-        }
-    }
-
-    private func freeSlot(in widgets: [FloatingKeymapWidget]) -> (x: Double, y: Double) {
-        // 56 candidates for at most 47 existing widgets. In a crowded custom
-        // layout use the candidate with the largest nearest-neighbor distance.
-        var best = (x: 0.08, y: 0.11)
-        var bestDistance = -1.0
-        for row in 0..<7 {
-            for column in 0..<8 {
-                let x = 0.08 + Double(column) * 0.12
-                let y = 0.11 + Double(row) * 0.13
-                let distance = widgets.reduce(Double.infinity) {
-                    min($0, hypot(x - $1.normX, y - $1.normY))
-                }
-                if distance >= 0.115 { return (x, y) }
-                if distance > bestDistance {
-                    best = (x, y)
-                    bestDistance = distance
-                }
-            }
-        }
-        return best
-    }
-
-    private func addWidget(_ type: FloatingWidgetType) {
-        var list = profile.widgets
-        let slot = freeSlot(in: list)
-        var w = FloatingKeymapWidget(type: type.rawValue, label: "", normX: slot.x, normY: slot.y)
-        switch type {
-        case .SINGLE_KEY:
-            w.key = 0x09
-        case .COMBO_KEY:
-            w.key = 65
-            w.modifiers = [0xA2]
-            w.sizeDp = 50
-        case .MOUSE_LEFT, .MOUSE_RIGHT, .MOUSE_MIDDLE:
-            w.sizeDp = 50
-        case .SCROLL_WHEEL:
-            w.sizeDp = 46
-        case .ACTION_CLIPBOARD, .ACTION_DRAWER, .ACTION_KEYBOARD:
-            break
-        }
-        list.append(w)
-        store.updateProfile(widgets: list)
-        selectedWidgetId = w.id
-    }
-
-    private func applyImportedJSON() {
-        let data = Data(jsonDraft.utf8)
-        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              root["data"] == nil,
-              let profiles = root["profiles"] as? [[String: Any]], !profiles.isEmpty else {
-            session.showFloatingToast("请粘贴悬浮按键布局 JSON（含 profiles 字段），而不是中转存档报文")
-            return
-        }
-        guard let parsed = try? JSONDecoder().decode(FloatingKeymapState.self, from: data),
-              store.replaceState(parsed) else {
-            session.showFloatingToast("按键 JSON 格式无效或过大")
-            return
-        }
-        selectedWidgetId = nil
-        showImportExport = false
-        session.showFloatingToast("已应用悬浮按键方案")
-    }
-}
-
-// The session HUD is behind presented editor sheets.
-struct KeymapNotice: View {
-    let message: String?
-
-    var body: some View {
-        if let message {
-            Text(message)
-                .font(.callout)
-                .multilineTextAlignment(.center)
-                .foregroundStyle(Color(red: 0xED / 255, green: 0xED / 255, blue: 0xEF / 255))
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-                .background(
-                    Color(red: 0x16 / 255, green: 0x16 / 255, blue: 0x1A / 255).opacity(0.94),
-                    in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-                )
-                .overlay {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.8)
-                }
-                .shadow(color: .black.opacity(0.28), radius: 8, y: 3)
-                .padding(.horizontal)
-        }
-    }
-}
-
-/// 编辑器内的可视化位置预览画布（支持手指直接拖动图标调位置）。
-private struct PositionCanvas: View {
-    let widgets: [FloatingKeymapWidget]
-    @Binding var selectedId: String?
-    let onMove: (String, Double, Double) -> Void
-
-    var body: some View {
-        GeometryReader { geo in
-            let w = geo.size.width
-            let h = geo.size.height
-            ZStack {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(Color(red: 0x12 / 255, green: 0x12 / 255, blue: 0x15 / 255))
-                ForEach(widgets) { widget in
-                    let isSel = selectedId == widget.id
-                    Text(widget.label.isEmpty ? String(widget.displayLabel(platform: "windows").prefix(4)) : String(widget.label.prefix(4)))
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
-                        .padding(.horizontal, 6)
-                        .frame(width: isSel ? 52 : 44, height: 30)
-                        .background(
-                            Capsule().fill(isSel ? Color(red: 0x0A / 255, green: 0x84 / 255, blue: 1.0) : Color.white.opacity(0.18))
-                        )
-                        .position(x: widget.normX * w, y: widget.normY * h)
-                        .gesture(
-                            DragGesture(minimumDistance: 0)
-                                .onChanged { value in
-                                    selectedId = widget.id
-                                    let nx = min(max(Double(value.location.x / max(w, 1)), 0.04), 0.96)
-                                    let ny = min(max(Double(value.location.y / max(h, 1)), 0.06), 0.94)
-                                    onMove(widget.id, nx, ny)
-                                }
-                        )
-                }
-            }
-        }
-        .frame(height: 200)
     }
 }

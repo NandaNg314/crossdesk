@@ -1,7 +1,6 @@
 package cn.crossdesk.mobile;
 
 import android.annotation.SuppressLint;
-import android.app.AlertDialog;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
@@ -27,9 +26,9 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Slide-out Side Control Drawer from the right edge over a dim scrim.
- * Houses quick session tiles, touch-mode switch, mouse tuning controls, floating keymap profile manager,
- * and complete CrossDesk display / video / file / privacy / network controls.
+ * 从右侧滑出的侧边控制抽屉（深色玻璃）。
+ * 顶部一行 4 个高频磁贴，其后按「显示 / 输入 / 按键映射 / 会话」分组，
+ * 底部为独立危险按钮「退出远控」；所有弹窗统一使用深色玻璃样式。
  */
 @SuppressLint("ViewConstructor")
 final class SideControlDrawer extends LinearLayout {
@@ -44,6 +43,9 @@ final class SideControlDrawer extends LinearLayout {
         int fileCount();
         java.io.File singleSaveableFile();
         boolean clipboardSyncEnabled();
+        void toggleKeyboard();
+        // 按键方案同步进行中时，抽屉内的上传/拉取按钮需要置灰防重入。
+        boolean keymapSyncBusy();
     }
 
     private static final int SURFACE_BG = SessionControls.GLASS_SURFACE_92;
@@ -66,7 +68,7 @@ final class SideControlDrawer extends LinearLayout {
     private RemoteVideoSettings settings = new RemoteVideoSettings(1);
     private RemoteDisplayResolutions resolutions = new RemoteDisplayResolutions();
     private int resolutionDisplay;
-    private AlertDialog resolutionDialog;
+    private MobileUi.GlassDialog modalDialog;
     private RemotePrivacyScreen privacy = new RemotePrivacyScreen();
     private RemoteNetworkStatistics.Snapshot network = new RemoteNetworkStatistics().snapshot(0);
     private String transferStatus = "";
@@ -139,9 +141,9 @@ final class SideControlDrawer extends LinearLayout {
     }
 
     void closeDialogs() {
-        if (resolutionDialog != null) {
-            resolutionDialog.dismiss();
-            resolutionDialog = null;
+        if (modalDialog != null) {
+            modalDialog.dismiss();
+            modalDialog = null;
         }
     }
 
@@ -197,7 +199,7 @@ final class SideControlDrawer extends LinearLayout {
     }
 
     void refreshState() {
-        if ("main".equals(page) || "other".equals(page)) rebuild();
+        if ("main".equals(page)) rebuild();
     }
 
     private void openSubPage(String next) {
@@ -240,8 +242,7 @@ final class SideControlDrawer extends LinearLayout {
         }
 
         String headerTitle = "main".equals(page) ? L10n.tr("远控操作")
-                : "video".equals(page) ? L10n.tr("画面设置")
-                : "other".equals(page) ? L10n.tr("其他设置") : L10n.tr("网络状态");
+                : "video".equals(page) ? L10n.tr("画面设置") : L10n.tr("网络状态");
         TextView titleTv = darkText(headerTitle, 15, true, TEXT_PRIMARY);
         titleTv.setSingleLine(true);
         titleTv.setEllipsize(TextUtils.TruncateAt.END);
@@ -254,50 +255,53 @@ final class SideControlDrawer extends LinearLayout {
             buildMainPage();
         } else if ("video".equals(page)) {
             buildVideoPage();
-        } else if ("other".equals(page)) {
-            buildOtherSettingsPage();
         } else {
             buildNetworkPage();
         }
     }
 
     private void buildMainPage() {
-        // 1. Top 3x2 Quick Action Tiles
-        LinearLayout r1 = ui.row();
-        r1.addView(quickTile("exit", L10n.tr("退出远控"), false, true, () -> {
+        // 1. 顶部固定一行 4 个高频磁贴：键盘 / 画面 / 剪贴板 / 虚拟鼠标
+        LinearLayout tiles = ui.row();
+        tiles.addView(quickTile("keyboard", L10n.tr("键盘"), false, false, host::toggleKeyboard), tileLp(0));
+        tiles.addView(quickTile("sliders", L10n.tr("画面"), false, false, () -> openSubPage("video")), tileLp(6));
+        tiles.addView(quickTile("clipboard", L10n.tr("剪贴板"), host.clipboardSyncEnabled(), false, () -> {
             host.closeDrawer();
-            actions.disconnect();
-        }), tileLp(0));
-        r1.addView(quickTile("rotate", L10n.tr("旋转") + "·" + actions.orientationLabel(),
-                actions.isOrientationLocked(), false, () -> {
-                    actions.cycleOrientation();
-                    rebuild();
-                }), tileLp(6));
-        r1.addView(quickTile(muted ? "audio_off" : "audio", muted ? L10n.tr("已静音") : L10n.tr("声音"),
-                !muted, false, actions::mute), tileLp(6));
-        body.addView(r1);
-        ui.gap(body, 6);
-
-        LinearLayout r2 = ui.row();
-        r2.addView(quickTile("eye", L10n.tr("仅观看"), actions.isViewOnly(), false, () -> {
-            actions.toggleViewOnly();
-            rebuild();
-        }), tileLp(0));
-        r2.addView(quickTile("mouse", L10n.tr("虚拟鼠标"), host.isVirtualMouseVisible(), false, () -> {
+            actions.clipboard();
+        }), tileLp(6));
+        tiles.addView(quickTile("mouse", L10n.tr("虚拟鼠标"), host.isVirtualMouseVisible(), false, () -> {
             host.toggleVirtualMouse();
             rebuild();
         }), tileLp(6));
-        r2.addView(quickTile("lock", L10n.tr("锁定屏幕"), false, false, () -> {
+        body.addView(tiles);
+
+        // 2. 显示
+        ui.gap(body, 14);
+        sectionTitle(L10n.tr("显示"));
+        LinearLayout displayCard = cardBox();
+        drawerRow(displayCard, "display", L10n.tr("切换显示器"), "", () -> {
             host.closeDrawer();
-            actions.lockWorkstation();
-        }), tileLp(6));
-        body.addView(r2);
+            actions.display();
+        });
+        cardDivider(displayCard);
+        drawerRow(displayCard, "sliders", L10n.tr("画面设置"), "", () -> openSubPage("video"));
+        cardDivider(displayCard);
+        drawerRow(displayCard, "rotate", L10n.tr("旋转") + "·" + actions.orientationLabel(),
+                actions.isOrientationLocked() ? L10n.tr("已锁定") : "", () -> {
+                    actions.cycleOrientation();
+                    rebuild();
+                });
+        cardDivider(displayCard);
+        drawerRow(displayCard, "eye", L10n.tr("仅观看"), actions.isViewOnly() ? L10n.tr("已开启") : L10n.tr("已关闭"), () -> {
+            actions.toggleViewOnly();
+            rebuild();
+        });
+        body.addView(displayCard);
 
-        ui.gap(body, 12);
-
-        // 2. Touch Mode Segmented Switch: 屏幕触控 vs 鼠标指针 + Gesture Hint & Mouse Controls
-        sectionTitle(L10n.tr("触控模式"));
-        LinearLayout touchCard = cardBox();
+        // 3. 输入：触控模式分段 + 指针灵敏度/加速/自然滚动 + 悬浮虚拟鼠标（唯一入口）
+        ui.gap(body, 14);
+        sectionTitle(L10n.tr("输入"));
+        LinearLayout inputCard = cardBox();
         LinearLayout segWrap = ui.column();
         segWrap.setPadding(ui.dp(8), ui.dp(8), ui.dp(8), ui.dp(8));
         segWrap.addView(darkSegments(
@@ -313,14 +317,12 @@ final class SideControlDrawer extends LinearLayout {
         gestureHint.setLineSpacing(ui.dp(2), 1f);
         gestureHint.setPadding(ui.dp(4), ui.dp(7), ui.dp(4), ui.dp(1));
         segWrap.addView(gestureHint);
-        touchCard.addView(segWrap);
+        inputCard.addView(segWrap);
+        appendMouseControlsToCard(inputCard, true);
+        body.addView(inputCard);
 
-        appendMouseControlsToCard(touchCard, relative);
-        body.addView(touchCard);
-
-        ui.gap(body, 12);
-
-        // 3. 按键映射 Card
+        // 4. 按键映射
+        ui.gap(body, 14);
         sectionTitle(L10n.tr("按键映射"));
         LinearLayout keymapCard = cardBox();
         drawerSwitchRow(keymapCard, L10n.tr("启用按键映射"), keymapStore.isEnabled(), checked -> {
@@ -328,7 +330,6 @@ final class SideControlDrawer extends LinearLayout {
             host.onKeymapChanged();
         });
         cardDivider(keymapCard);
-
         drawerRow(keymapCard, "keymap", L10n.tr("切换操控方案"),
                 keymapStore.activeProfile().name, this::showProfileManagerDialog);
         cardDivider(keymapCard);
@@ -336,36 +337,21 @@ final class SideControlDrawer extends LinearLayout {
             host.closeDrawer();
             host.openKeymapEditor();
         });
+        boolean syncBusy = host.keymapSyncBusy();
         cardDivider(keymapCard);
-        drawerRow(keymapCard, "keymap", L10n.tr("上传到电脑中转"), L10n.tr("同步到其他设备"), () -> {
-            actions.uploadKeymapToComputer();
-        });
+        drawerRow(keymapCard, "keymap", L10n.tr("上传到电脑中转"),
+                syncBusy ? L10n.tr("同步中…") : L10n.tr("同步到其他设备"),
+                () -> actions.uploadKeymapToComputer(), !syncBusy);
         cardDivider(keymapCard);
-        drawerRow(keymapCard, "edit", L10n.tr("从电脑拉取方案"), L10n.tr("手机/iPad 互传"), () -> {
-            actions.fetchKeymapFromComputer();
-        });
-        cardDivider(keymapCard);
-        drawerRow(keymapCard, "settings", L10n.tr("其他设置"), "", () -> openSubPage("other"));
+        drawerRow(keymapCard, "edit", L10n.tr("从电脑拉取方案"),
+                syncBusy ? L10n.tr("同步中…") : L10n.tr("手机/iPad 互传"),
+                () -> actions.fetchKeymapFromComputer(), !syncBusy);
         body.addView(keymapCard);
 
-        ui.gap(body, 12);
-
-        // 4. Session & Display Settings Card
-        sectionTitle(L10n.tr("会话与画面"));
+        // 5. 会话
+        ui.gap(body, 14);
+        sectionTitle(L10n.tr("会话"));
         LinearLayout sessionCard = cardBox();
-        drawerRow(sessionCard, "display", L10n.tr("切换显示器"), "", () -> {
-            host.closeDrawer();
-            actions.display();
-        });
-        cardDivider(sessionCard);
-        drawerRow(sessionCard, "sliders", L10n.tr("画面设置"), "", () -> openSubPage("video"));
-        cardDivider(sessionCard);
-        drawerRow(sessionCard, "clipboard", L10n.tr("剪贴板"),
-                host.clipboardSyncEnabled() ? L10n.tr("双向同步中") : "", () -> {
-            host.closeDrawer();
-            actions.clipboard();
-        });
-        cardDivider(sessionCard);
         int filesCount = host.fileCount();
         drawerRow(sessionCard, "folder", L10n.tr("文件传输"),
                 filesCount > 0 ? filesCount + " " + L10n.tr("项") : L10n.tr("发送 / 列表"), () -> {
@@ -379,7 +365,11 @@ final class SideControlDrawer extends LinearLayout {
                 host.openFilePanel("browser");
             });
         }
-
+        cardDivider(sessionCard);
+        drawerRow(sessionCard, "lock", L10n.tr("锁定屏幕"), "", () -> {
+            host.closeDrawer();
+            actions.lockWorkstation();
+        });
         if (secureAttentionVisible) {
             cardDivider(sessionCard);
             drawerRow(sessionCard, "lock", "Ctrl+Alt+Del", "", () -> {
@@ -387,12 +377,14 @@ final class SideControlDrawer extends LinearLayout {
                 actions.secureAttention();
             });
         }
-
         if (privacy.desktopAvailable()) {
             cardDivider(sessionCard);
             privacyRowView = drawerRowWithValueRef(sessionCard, "eye", L10n.tr("隐私屏"), () -> actions.togglePrivacy());
         }
-
+        cardDivider(sessionCard);
+        drawerSwitchRow(sessionCard, L10n.tr("静音"), muted, checked -> {
+            if (checked != muted) actions.mute();
+        });
         cardDivider(sessionCard);
         drawerRow(sessionCard, "chart", L10n.tr("网络状态"), "", () -> openSubPage("network"));
         body.addView(sessionCard);
@@ -423,37 +415,37 @@ final class SideControlDrawer extends LinearLayout {
         saveLp.topMargin = ui.dp(8);
         body.addView(saveReceivedBtn, saveLp);
         renderFileStatus();
+
+        // 6. 底部独立危险按钮：退出远控（红色文字 + 红色柔底，先弹出深色玻璃二次确认）
+        ui.gap(body, 16);
+        TextView exitBtn = ui.action(L10n.tr("退出远控"), SessionControls.GLASS_RED, this::confirmExitSession);
+        exitBtn.setTextSize(15);
+        exitBtn.setMinHeight(ui.dp(44));
+        exitBtn.setSingleLine(true);
+        exitBtn.setEllipsize(TextUtils.TruncateAt.END);
+        exitBtn.setBackground(SessionControls.glassShape(ui, SessionControls.GLASS_RED_SOFT,
+                SessionControls.GLASS_RED_STROKE, 12));
+        SessionControls.bindPressScale(exitBtn);
+        body.addView(exitBtn, new LayoutParams(LayoutParams.MATCH_PARENT, ui.dp(44)));
     }
 
-    private void buildOtherSettingsPage() {
-        sectionTitle(L10n.tr("触控模式"));
-        LinearLayout modeCard = cardBox();
-        LinearLayout segWrap = ui.column();
-        segWrap.setPadding(ui.dp(8), ui.dp(8), ui.dp(8), ui.dp(8));
-        segWrap.addView(darkSegments(
-                new String[]{L10n.tr("屏幕触控"), L10n.tr("鼠标指针")},
-                relative ? 1 : 0,
-                true,
-                idx -> {
-                    actions.setRelativeMouse(idx == 1);
-                    rebuild();
-                }));
-        TextView hint = darkText(
-                L10n.tr(relative
-                        ? "单指滑动移指针 · 轻触左键 · 双击不松手拖拽 · 双指轻触右键 · 双指滑动滚轮"
-                        : "点按直达点击 · 单指滑动拖拽 · 长按/双指轻触右键 · 双指捏合缩放"),
-                11, false, TEXT_SECONDARY);
-        hint.setLineSpacing(ui.dp(2), 1f);
-        hint.setPadding(ui.dp(4), ui.dp(7), ui.dp(4), ui.dp(2));
-        segWrap.addView(hint);
-        modeCard.addView(segWrap);
-        body.addView(modeCard);
-
-        ui.gap(body, 12);
-        sectionTitle(L10n.tr("鼠标控制"));
-        LinearLayout mouseCard = cardBox();
-        appendMouseControlsToCard(mouseCard, true);
-        body.addView(mouseCard);
+    private void confirmExitSession() {
+        if (modalDialog != null && modalDialog.isShowing()) return;
+        MobileUi.GlassDialog dialog = ui.glassDialog(L10n.tr("退出远控"))
+                .message(L10n.tr("断开后将返回首页"));
+        if (actions.supportsDisconnectLock()) {
+            dialog.option(L10n.tr("锁屏并断开"), false, false, () -> {
+                host.closeDrawer();
+                actions.disconnectLocked();
+            });
+        }
+        dialog.buttons(L10n.tr("取消"), L10n.tr("断开连接"), true, () -> {
+            host.closeDrawer();
+            actions.disconnectNow();
+        });
+        modalDialog = dialog;
+        dialog.setOnDismiss(() -> { if (modalDialog == dialog) modalDialog = null; });
+        dialog.show();
     }
 
     private void appendMouseControlsToCard(LinearLayout card, boolean includePointerSpeedAndAccel) {
@@ -805,24 +797,21 @@ final class SideControlDrawer extends LinearLayout {
     private void chooseResolution() {
         RemoteDisplayResolutions.Display display = resolutions.display(resolutionDisplay);
         if (display == null || resolutions.pending || display.modes.isEmpty()) return;
-        String[] labels = new String[display.modes.size()];
-        int selected = -1;
-        for (int i = 0; i < labels.length; i++) {
-            labels[i] = display.modes.get(i).label();
-            if (display.current.same(display.modes.get(i))) selected = i;
+        if (modalDialog != null && modalDialog.isShowing()) return;
+        MobileUi.GlassDialog dialog = ui.glassDialog(L10n.tr("被控端分辨率"));
+        for (int i = 0; i < display.modes.size(); i++) {
+            RemoteDisplayResolutions.Mode mode = display.modes.get(i);
+            dialog.option(mode.label(), display.current.same(mode), false, () -> {
+                RemoteDisplayResolutions.Display current = resolutions.display(resolutionDisplay);
+                if (current != null && current.id == display.id && current.key.equals(display.key)) {
+                    actions.displayResolution(mode);
+                }
+            });
         }
-        resolutionDialog = new AlertDialog.Builder(getContext())
-                .setTitle(L10n.tr("被控端分辨率"))
-                .setSingleChoiceItems(labels, selected, (dialog, index) -> {
-                    dialog.dismiss();
-                    resolutionDialog = null;
-                    RemoteDisplayResolutions.Display current = resolutions.display(resolutionDisplay);
-                    if (current != null && current.id == display.id && current.key.equals(display.key)) {
-                        actions.displayResolution(display.modes.get(index));
-                    }
-                })
-                .setNegativeButton(L10n.tr("取消"), null)
-                .show();
+        dialog.buttons(L10n.tr("取消"), null, false, null);
+        modalDialog = dialog;
+        dialog.setOnDismiss(() -> { if (modalDialog == dialog) modalDialog = null; });
+        dialog.show();
     }
 
     private void renderVideoSubPage() {
@@ -875,117 +864,87 @@ final class SideControlDrawer extends LinearLayout {
     }
 
     private void showProfileManagerDialog() {
+        if (modalDialog != null && modalDialog.isShowing()) return;
         List<FloatingKeymapStore.Profile> list = keymapStore.profiles();
         FloatingKeymapStore.Profile current = keymapStore.activeProfile();
-        String[] names = new String[list.size()];
-        int checked = 0;
-        for (int i = 0; i < list.size(); i++) {
-            names[i] = list.get(i).name + " (" + list.get(i).widgets.size() + ")";
-            if (list.get(i).id.equals(current.id)) checked = i;
+        MobileUi.GlassDialog dialog = ui.glassDialog(L10n.tr("切换操控方案"));
+        for (FloatingKeymapStore.Profile profile : list) {
+            dialog.option(profile.name + " (" + profile.widgets.size() + ")",
+                    profile.id.equals(current.id), false, () -> {
+                        keymapStore.selectProfile(profile.id);
+                        host.onKeymapChanged();
+                        rebuild();
+                    });
         }
-
-        LinearLayout footer = ui.row();
-        footer.setPadding(ui.dp(14), ui.dp(8), ui.dp(14), ui.dp(10));
-        AlertDialog[] ref = new AlertDialog[1];
-
-        TextView newBtn = dialogChip("+ " + L10n.tr("新建"), ui.primaryFill, Color.WHITE, () -> {
-            if (ref[0] != null) ref[0].dismiss();
-            promptCreateOrRenameProfile(true, null);
-        });
-        TextView renameBtn = dialogChip(L10n.tr("改名"), ui.control, ui.ink, () -> {
-            if (ref[0] != null) ref[0].dismiss();
-            promptCreateOrRenameProfile(false, keymapStore.activeProfile());
-        });
-        TextView dupBtn = dialogChip(L10n.tr("复制"), ui.control, ui.ink, () -> {
-            if (ref[0] != null) ref[0].dismiss();
-            keymapStore.duplicateProfile(keymapStore.activeProfile().id);
-            host.onKeymapChanged();
-            rebuild();
-        });
-        TextView delBtn = dialogChip(L10n.tr("删除"), ui.errorSurface, ui.red, () -> {
-            if (ref[0] != null) ref[0].dismiss();
-            confirmDeleteProfile(keymapStore.activeProfile());
-        });
-
-        for (int i = 0; i < 4; i++) {
-            TextView b = i == 0 ? newBtn : i == 1 ? renameBtn : i == 2 ? dupBtn : delBtn;
-            LayoutParams lp = new LayoutParams(0, ui.dp(44), 1f);
-            if (i > 0) lp.leftMargin = ui.dp(6);
-            footer.addView(b, lp);
-        }
-
-        AlertDialog dialog = new AlertDialog.Builder(getContext())
-                .setTitle(L10n.tr("切换操控方案"))
-                .setSingleChoiceItems(names, checked, (d, which) -> {
-                    keymapStore.selectProfile(list.get(which).id);
+        TextView newBtn = ui.glassButton(L10n.tr("新建"), TEXT_PRIMARY,
+                SessionControls.GLASS_CONTROL, CARD_BORDER, () -> {
+                    if (modalDialog != null) modalDialog.dismiss();
+                    promptCreateOrRenameProfile(true, null);
+                });
+        TextView renameBtn = ui.glassButton(L10n.tr("改名"), TEXT_PRIMARY,
+                SessionControls.GLASS_CONTROL, CARD_BORDER, () -> {
+                    if (modalDialog != null) modalDialog.dismiss();
+                    promptCreateOrRenameProfile(false, keymapStore.activeProfile());
+                });
+        TextView dupBtn = ui.glassButton(L10n.tr("复制"), TEXT_PRIMARY,
+                SessionControls.GLASS_CONTROL, CARD_BORDER, () -> {
+                    if (modalDialog != null) modalDialog.dismiss();
+                    keymapStore.duplicateProfile(keymapStore.activeProfile().id);
                     host.onKeymapChanged();
-                    d.dismiss();
                     rebuild();
-                })
-                .setView(footer)
-                .setNegativeButton(L10n.tr("关闭"), null)
-                .show();
-        ref[0] = dialog;
+                });
+        TextView delBtn = ui.glassButton(L10n.tr("删除"), SessionControls.GLASS_RED,
+                SessionControls.GLASS_RED_SOFT, SessionControls.GLASS_RED_STROKE, () -> {
+                    if (modalDialog != null) modalDialog.dismiss();
+                    confirmDeleteProfile(keymapStore.activeProfile());
+                });
+        dialog.footerRow(newBtn, renameBtn, dupBtn, delBtn);
+        dialog.buttons(L10n.tr("关闭"), null, false, null);
+        modalDialog = dialog;
+        dialog.setOnDismiss(() -> { if (modalDialog == dialog) modalDialog = null; });
+        dialog.show();
     }
 
     private void promptCreateOrRenameProfile(boolean create, FloatingKeymapStore.Profile target) {
-        EditText input = new EditText(getContext());
-        input.setSingleLine(true);
-        input.setInputType(InputType.TYPE_CLASS_TEXT);
+        if (modalDialog != null && modalDialog.isShowing()) return;
+        MobileUi.GlassDialog dialog = ui.glassDialog(L10n.tr(create ? "新建操控方案" : "修改方案名称"));
+        EditText input = dialog.input(L10n.tr("方案名称"), InputType.TYPE_CLASS_TEXT);
         String initial = create ? keymapStore.suggestNewProfileName() : (target == null ? "" : target.name);
         input.setText(initial);
         input.setSelection(initial.length());
-        input.setTextSize(15);
-        input.setTextColor(ui.ink);
-        input.setPadding(ui.dp(12), 0, ui.dp(12), 0);
-        input.setBackground(ui.background(ui.input, 10));
         input.setFilters(new InputFilter[]{new InputFilter.LengthFilter(32)});
-
         LinearLayout wrap = ui.column();
-        wrap.setPadding(ui.dp(20), ui.dp(12), ui.dp(20), ui.dp(4));
+        wrap.setPadding(0, ui.dp(6), 0, 0);
         wrap.addView(input, ui.size(-1, 46));
-
-        new AlertDialog.Builder(getContext())
-                .setTitle(L10n.tr(create ? "新建操控方案" : "修改方案名称"))
-                .setView(wrap)
-                .setNegativeButton(L10n.tr("取消"), null)
-                .setPositiveButton(L10n.tr("保存"), (d, w) -> {
-                    String val = input.getText().toString().trim();
-                    if (create) {
-                        keymapStore.createProfile(val);
-                    } else if (target != null && !val.isEmpty()) {
-                        keymapStore.renameProfile(target.id, val);
-                    }
-                    host.onKeymapChanged();
-                    rebuild();
-                })
-                .show();
+        dialog.add(wrap);
+        dialog.buttons(L10n.tr("取消"), L10n.tr("保存"), false, () -> {
+            String val = input.getText().toString().trim();
+            if (create) {
+                keymapStore.createProfile(val);
+            } else if (target != null && !val.isEmpty()) {
+                keymapStore.renameProfile(target.id, val);
+            }
+            host.onKeymapChanged();
+            rebuild();
+        });
+        modalDialog = dialog;
+        dialog.setOnDismiss(() -> { if (modalDialog == dialog) modalDialog = null; });
+        dialog.show();
     }
 
     private void confirmDeleteProfile(FloatingKeymapStore.Profile target) {
         if (target == null) return;
-        new AlertDialog.Builder(getContext())
-                .setTitle(L10n.tr("删除操控方案？"))
-                .setMessage(target.name)
-                .setNegativeButton(L10n.tr("取消"), null)
-                .setPositiveButton(L10n.tr("删除"), (d, w) -> {
+        if (modalDialog != null && modalDialog.isShowing()) return;
+        MobileUi.GlassDialog dialog = ui.glassDialog(L10n.tr("删除操控方案？"))
+                .message(target.name)
+                .buttons(L10n.tr("取消"), L10n.tr("删除"), true, () -> {
                     keymapStore.deleteProfile(target.id);
                     host.onKeymapChanged();
                     rebuild();
-                })
-                .show();
-    }
-
-    private TextView dialogChip(String title, int bg, int fg, Runnable click) {
-        TextView tv = ui.action(title, fg, click);
-        tv.setTextSize(12);
-        tv.setMinHeight(ui.dp(44));
-        tv.setSingleLine(true);
-        tv.setEllipsize(TextUtils.TruncateAt.END);
-        tv.setAutoSizeTextTypeUniformWithConfiguration(9, 12, 1, TypedValue.COMPLEX_UNIT_SP);
-        tv.setBackground(ui.background(bg, 10));
-        SessionControls.bindPressScale(tv);
-        return tv;
+                });
+        modalDialog = dialog;
+        dialog.setOnDismiss(() -> { if (modalDialog == dialog) modalDialog = null; });
+        dialog.show();
     }
 
     private LayoutParams tileLp(int leftMarginDp) {
@@ -998,13 +957,14 @@ final class SideControlDrawer extends LinearLayout {
         LinearLayout tile = ui.column();
         tile.setGravity(Gravity.CENTER);
         tile.setPadding(ui.dp(4), ui.dp(6), ui.dp(4), ui.dp(6));
-        int bgColor = destructive ? SessionControls.GLASS_RED_SOFT
-                : active ? SessionControls.GLASS_ACCENT_SOFT : CARD_BG;
+        // active 只高亮图标/文字与描边，背景保持卡片深色，避免一屏多个蓝块稀释主按钮。
+        int bgColor = destructive ? SessionControls.GLASS_RED_SOFT : CARD_BG;
         int strokeColor = destructive ? SessionControls.GLASS_RED_STROKE
                 : active ? SessionControls.GLASS_ACCENT_STROKE : CARD_BORDER;
         int iconColor = destructive ? SessionControls.GLASS_RED
                 : active ? SessionControls.GLASS_ACCENT : TEXT_PRIMARY;
-        int labelColor = destructive ? SessionControls.GLASS_RED : TEXT_PRIMARY;
+        int labelColor = destructive ? SessionControls.GLASS_RED
+                : active ? SessionControls.GLASS_ACCENT : TEXT_PRIMARY;
         tile.setBackground(SessionControls.glassShape(ui, bgColor, strokeColor, 12));
 
         tile.addView(ui.icon(iconName, iconColor), ui.size(18, 18));
@@ -1013,7 +973,7 @@ final class SideControlDrawer extends LinearLayout {
         cap.setSingleLine(true);
         cap.setEllipsize(TextUtils.TruncateAt.END);
         cap.setGravity(Gravity.CENTER);
-        cap.setAutoSizeTextTypeUniformWithConfiguration(8, 11, 1, TypedValue.COMPLEX_UNIT_SP);
+        cap.setAutoSizeTextTypeUniformWithConfiguration(9, 11, 1, TypedValue.COMPLEX_UNIT_SP);
         tile.addView(cap, new LayoutParams(LayoutParams.MATCH_PARENT, ui.dp(15)));
 
         tile.setContentDescription(title);
@@ -1061,6 +1021,11 @@ final class SideControlDrawer extends LinearLayout {
     }
 
     private View drawerRow(LinearLayout parent, String iconName, String title, String detail, Runnable click) {
+        return drawerRow(parent, iconName, title, detail, click, true);
+    }
+
+    private View drawerRow(LinearLayout parent, String iconName, String title, String detail, Runnable click,
+                           boolean enabled) {
         LinearLayout row = ui.row();
         row.setMinimumHeight(ui.dp(48));
         row.setPadding(ui.dp(12), ui.dp(10), ui.dp(10), ui.dp(10));
@@ -1080,12 +1045,14 @@ final class SideControlDrawer extends LinearLayout {
         }
         LayoutParams clp = ui.size(14, 14);
         clp.leftMargin = ui.dp(4);
-        row.addView(ui.icon("chevron_right", 0xFF63636A), clp);
+        row.addView(ui.icon("chevron_right", SessionControls.GLASS_ICON_MUTED), clp);
         row.setContentDescription(title + (detail.isEmpty() ? "" : "，" + detail));
-        row.setClickable(true);
-        row.setFocusable(true);
+        row.setEnabled(enabled);
+        row.setAlpha(enabled ? 1f : 0.45f);
+        row.setClickable(enabled);
+        row.setFocusable(enabled);
         SessionControls.bindPressScale(row);
-        row.setOnClickListener(v -> click.run());
+        row.setOnClickListener(v -> { if (enabled) click.run(); });
         parent.addView(row);
         return row;
     }
@@ -1107,7 +1074,7 @@ final class SideControlDrawer extends LinearLayout {
         row.addView(privacyValueLabel);
         LayoutParams clp = ui.size(14, 14);
         clp.leftMargin = ui.dp(4);
-        row.addView(ui.icon("chevron_right", 0xFF63636A), clp);
+        row.addView(ui.icon("chevron_right", SessionControls.GLASS_ICON_MUTED), clp);
         row.setClickable(true);
         row.setFocusable(true);
         SessionControls.bindPressScale(row);
@@ -1118,7 +1085,8 @@ final class SideControlDrawer extends LinearLayout {
 
     private View darkSegments(String[] titles, int selectedIndex, boolean enabled,
                               java.util.function.IntConsumer changed) {
-        boolean scrollable = titles.length > 4;
+        // 帧率/码率等长选项行始终横向滚动，避免在窄抽屉里把字号压缩到 9sp。
+        boolean scrollable = titles.length > 3;
         LinearLayout bar = ui.row();
         bar.setPadding(ui.dp(3), ui.dp(3), ui.dp(3), ui.dp(3));
         if (!scrollable) {
@@ -1158,7 +1126,7 @@ final class SideControlDrawer extends LinearLayout {
                 tv.setPadding(ui.dp(10), 0, ui.dp(10), 0);
                 bar.addView(tv, new LayoutParams(LayoutParams.WRAP_CONTENT, ui.dp(38)));
             } else {
-                tv.setAutoSizeTextTypeUniformWithConfiguration(9, 12, 1, TypedValue.COMPLEX_UNIT_SP);
+                tv.setAutoSizeTextTypeUniformWithConfiguration(10, 12, 1, TypedValue.COMPLEX_UNIT_SP);
                 tv.setPadding(ui.dp(6), 0, ui.dp(6), 0);
                 bar.addView(tv, new LayoutParams(0, ui.dp(38), 1f));
             }
@@ -1219,28 +1187,33 @@ final class SideControlDrawer extends LinearLayout {
         }
 
         private void promptCustomValue() {
-            EditText input = new EditText(getContext());
-            input.setInputType(InputType.TYPE_CLASS_NUMBER);
+            if (modalDialog != null && modalDialog.isShowing()) return;
             boolean isFps = field == 1;
             int maxFps = settings.highFrameRate ? 240 : 60;
-            input.setHint(isFps ? ("15 - " + maxFps) : "0 - 100 (0 = " + L10n.tr("自动") + ")");
+            String hint = isFps ? ("15 - " + maxFps) : "0 - 100 (0 = " + L10n.tr("自动") + ")";
             int cur = isFps ? settings.selection.frameRate : settings.selection.maxBitrateBps / 1_000_000;
+            MobileUi.GlassDialog dialog = ui.glassDialog(
+                    isFps ? L10n.tr("自定义采集帧率 (fps)") : L10n.tr("自定义最大码率 (Mbps)"));
+            EditText input = dialog.input(hint, InputType.TYPE_CLASS_NUMBER);
             input.setText(String.valueOf(cur));
-            new AlertDialog.Builder(getContext())
-                    .setTitle(isFps ? L10n.tr("自定义采集帧率 (fps)") : L10n.tr("自定义最大码率 (Mbps)"))
-                    .setView(input)
-                    .setPositiveButton(L10n.tr("确定"), (d, w) -> {
-                        try {
-                            int v = Integer.parseInt(input.getText().toString().trim());
-                            if (isFps) {
-                                if (v >= 15 && v <= maxFps) actions.videoSettings(1, v);
-                            } else {
-                                if (v >= 0 && v <= 100) actions.videoSettings(3, v * 1_000_000);
-                            }
-                        } catch (NumberFormatException ignored) { }
-                    })
-                    .setNegativeButton(L10n.tr("取消"), null)
-                    .show();
+            input.setSelection(input.getText().length());
+            LinearLayout wrap = ui.column();
+            wrap.setPadding(0, ui.dp(6), 0, 0);
+            wrap.addView(input, ui.size(-1, 46));
+            dialog.add(wrap);
+            dialog.buttons(L10n.tr("取消"), L10n.tr("确定"), false, () -> {
+                try {
+                    int v = Integer.parseInt(input.getText().toString().trim());
+                    if (isFps) {
+                        if (v >= 15 && v <= maxFps) actions.videoSettings(1, v);
+                    } else {
+                        if (v >= 0 && v <= 100) actions.videoSettings(3, v * 1_000_000);
+                    }
+                } catch (NumberFormatException ignored) { }
+            });
+            modalDialog = dialog;
+            dialog.setOnDismiss(() -> { if (modalDialog == dialog) modalDialog = null; });
+            dialog.show();
         }
 
         int currentValue() {

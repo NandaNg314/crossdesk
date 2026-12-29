@@ -86,23 +86,73 @@ std::string BuildVaultErrorReply(const char* data, size_t size, const char* erro
   }
 }
 
-// 返回：0 = 成功（missing=true 表示文件不存在，store 保持空）；1 = 读取/解析失败。
-int LoadKeymapVaultFromDisk(const std::filesystem::path& path,
-                            crossdesk::keymap_sync::KeymapVaultStore& store) {
+enum class KeymapVaultLoadStatus {
+  Ok,       // 文件不存在（保持空 store）或成功读取并解析
+  Corrupt,  // 空/超限/JSON 损坏或格式非法，允许隔离重置
+  IoError,  // 临时 I/O、权限或占用错误，严禁隔离正常存档
+};
+
+KeymapVaultLoadStatus LoadKeymapVaultFromDisk(const std::filesystem::path& path,
+                                              crossdesk::keymap_sync::KeymapVaultStore& store) {
   try {
     std::error_code ec;
     const bool exists = std::filesystem::exists(path, ec);
-    if (ec) return 1;
-    if (!exists) return 0;
+    if (ec) return KeymapVaultLoadStatus::IoError;
+    if (!exists) return KeymapVaultLoadStatus::Ok;
     const auto size = std::filesystem::file_size(path, ec);
-    if (ec || size == 0 || size > 512 * 1024) return 1;
+    if (ec) return KeymapVaultLoadStatus::IoError;
+    if (size == 0 || size > crossdesk::keymap_sync::kMaxKeymapVaultSnapshotBytes) {
+      return KeymapVaultLoadStatus::Corrupt;
+    }
     std::ifstream in(path, std::ios::binary);
-    if (!in) return 1;
+    if (!in) return KeymapVaultLoadStatus::IoError;
     std::string content((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    if (in.bad()) return 1;
-    return store.RestoreFromFileContent(content) ? 0 : 1;
+    if (in.bad() || (!in.eof() && in.fail())) return KeymapVaultLoadStatus::IoError;
+    return store.RestoreFromFileContent(content)
+        ? KeymapVaultLoadStatus::Ok
+        : KeymapVaultLoadStatus::Corrupt;
   } catch (...) {
-    return 1;
+    return KeymapVaultLoadStatus::IoError;
+  }
+}
+
+// 损坏存档隔离：把无法解析/截断/超限的 keymap_vault.json 原子改名为
+// keymap_vault.json.corrupt.<now_ms>.bak，成功后内存 store 可回到空状态继续自愈。
+// 全程使用 std::error_code / MoveFileExW，不抛异常，也不会在失败时删除原文件。
+bool QuarantineCorruptKeymapVault(const std::filesystem::path& path, int64_t now_ms) {
+  try {
+    std::filesystem::path base_backup = path;
+    base_backup += ".corrupt." + std::to_string(now_ms) + ".bak";
+    std::filesystem::path backup = base_backup;
+    std::error_code exists_ec;
+    // 同一毫秒重复触发或旧备份已存在时递增后缀，避免 Windows MoveFileExW 失败或 POSIX rename 静默覆盖。
+    for (int suffix = 1; std::filesystem::exists(backup, exists_ec); ++suffix) {
+      if (exists_ec || suffix > 1000) return false;
+      backup = base_backup;
+      backup += "." + std::to_string(suffix);
+    }
+    if (exists_ec) return false;
+#if _WIN32
+    // MoveFileExW 不覆盖已存在目标，也不会像 rename 一样跨卷失败时丢失原文件。
+    if (MoveFileExW(path.c_str(), backup.c_str(), MOVEFILE_WRITE_THROUGH)) return true;
+    const DWORD error = GetLastError();
+    // 文件已在此期间被外部清理：不再阻塞，允许以空存档继续自愈。
+    if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) return true;
+    LOG_WARN("Could not quarantine corrupt keymap vault '{}' -> '{}', error={}",
+             PathToUtf8(path), PathToUtf8(backup), error);
+    return false;
+#else
+    std::error_code rename_ec;
+    std::filesystem::rename(path, backup, rename_ec);
+    if (rename_ec) {
+      LOG_WARN("Could not quarantine corrupt keymap vault '{}' -> '{}': {}",
+               PathToUtf8(path), PathToUtf8(backup), rename_ec.message());
+      return false;
+    }
+    return true;
+#endif
+  } catch (...) {
+    return false;
   }
 }
 
@@ -116,7 +166,9 @@ bool SaveKeymapVaultToDisk(const std::filesystem::path& path,
       if (parent_ec) return false;
     }
     const std::string content = store.ExportFileContent();
-    if (content.empty() || content.size() > 512 * 1024) return false;
+    if (content.empty() || content.size() > crossdesk::keymap_sync::kMaxKeymapVaultSnapshotBytes) {
+      return false;
+    }
     auto tmp = path;
     tmp += ".tmp";
     {
@@ -200,9 +252,24 @@ bool PeerEventHandler::HandleKeymapVaultVaultOnHost(const std::string& remote_id
         base = std::make_unique<KeymapVaultStore>(*g_keymap_vault_store);
       } else {
         base = std::make_unique<KeymapVaultStore>();
-        if (LoadKeymapVaultFromDisk(desired, *base) != 0) {
+        const auto load_status = LoadKeymapVaultFromDisk(desired, *base);
+        if (load_status == KeymapVaultLoadStatus::IoError) {
+          // 临时 I/O、权限或占用错误严禁隔离重置正常存档。
+          LOG_WARN("Keymap vault archive '{}' is temporarily unreadable; refusing to quarantine",
+                   PathToUtf8(desired));
           reply = BuildVaultErrorReply(data, size, "storage_unavailable");
           handled = true;
+        } else if (load_status == KeymapVaultLoadStatus::Corrupt) {
+          // 仅在存档损坏/截断/超限时原子改名隔离，成功后以空 store 继续自愈。
+          if (QuarantineCorruptKeymapVault(desired, now_ms)) {
+            LOG_WARN("Keymap vault archive '{}' was corrupt; quarantined and reset to empty",
+                     PathToUtf8(desired));
+            g_keymap_vault_store = std::make_unique<KeymapVaultStore>();
+            g_keymap_vault_path = desired;
+          } else {
+            reply = BuildVaultErrorReply(data, size, "storage_unavailable");
+            handled = true;
+          }
         }
       }
 
@@ -227,6 +294,10 @@ bool PeerEventHandler::HandleKeymapVaultVaultOnHost(const std::string& remote_id
             g_keymap_vault_store = std::make_unique<KeymapVaultStore>(std::move(candidate));
             g_keymap_vault_path = desired;
           }
+        } else if (handled) {
+          // store 认为已处理但无法构造成功/失败回包（例如异常路径）时，
+          // 必须显式补发错误包，避免客户端干等 6 秒超时。
+          reply = BuildVaultErrorReply(data, size, "unsupported_op");
         }
       }
     }
@@ -321,9 +392,29 @@ void PeerEventHandler::OnReceiveDataBuffer(
   if ((source_id == runtime->control_data_label_ || source_id == kWebControlStream) &&
       runtime->transfers_.HandleBrowser(data, size, handler, remote_id)) return;
   // 方案 B 按键方案中转存档：由前台用户会话统一存取 keymap_vault.json（服务模式经 ForwardUserSessionData 转到此处）。
-  if (source_id == runtime->control_data_label_ && !runtime->unattended_host_ &&
-      runtime->IsAuthorizedController(remote_id) &&
-      handler->HandleKeymapVaultVaultOnHost(remote_id, data, size)) return;
+  if (source_id == runtime->control_data_label_ &&
+      crossdesk::keymap_sync::KeymapVaultClient::MayHandle(std::string_view(data, size))) {
+    if (!runtime->unattended_host_ && runtime->IsAuthorizedController(remote_id) &&
+        handler->HandleKeymapVaultVaultOnHost(remote_id, data, size))
+      return;
+    // 仅对非控制端（!viewer）、已通过授权校验且 op 为 get/put 的请求回发 frontend_unavailable。
+    // 对 reply、未知 op 或未授权连接一律静默丢弃，避免乒乓回包风暴与未授权探测。
+    if (!viewer &&
+        (runtime->IsAuthorizedController(remote_id) ||
+         (runtime->unattended_host_ && runtime->TrustedControllerAllowed(remote_id)))) {
+      const auto req = nlohmann::json::parse(data, data + size, nullptr, false);
+      if (req.is_object()) {
+        const auto op = req.find("op");
+        if (op != req.end() && op->is_string() && (*op == "get" || *op == "put")) {
+          const std::string vault_reply = BuildVaultErrorReply(data, size, "frontend_unavailable");
+          if (!vault_reply.empty())
+            runtime->SendControllerData(remote_id, vault_reply.data(), vault_reply.size(),
+                                        runtime->control_data_label_.c_str());
+        }
+      }
+    }
+    return;
+  }
   if (source_id == web_clipboard::kStream) {
     runtime->clipboard_.ReceiveWeb(
         data, size, remote_id, handler);

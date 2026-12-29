@@ -36,6 +36,7 @@ struct VirtualMouseLayout {
 
     init(video: CGRect, surface: CGRect, controls: CGSize, keyboard: CGRect?, target preferred: CGPoint?,
          fixedPicture: Bool = false, fixedPointer: Bool = false, followsPointer: Bool = false,
+         fillScreen: Bool = false,
          manualCenter: CGPoint? = nil,
          collapsedCenter: CGPoint? = nil,
          targetBounds: CGRect = RemoteMouseInput.desktopBounds,
@@ -80,7 +81,7 @@ struct VirtualMouseLayout {
             return
         }
         if fixedPointer {
-            let fitted = RemoteVideoGeometry.aspectFitRect(containerSize: surface.size, videoSize: video.size)?
+            let fitted = RemoteVideoGeometry.videoRect(containerSize: surface.size, videoSize: video.size, fill: fillScreen)?
                 .offsetBy(dx: surface.minX, dy: surface.minY) ?? video
             let inset = VirtualMouseBar.pinnedHotspotInset
             let x = min(maxX, max(0, fitted.maxX - min(inset, fitted.width / 2) - inset))
@@ -730,10 +731,12 @@ private final class PrimaryMousePlate: UIView {
             dragUnlocked = true
             let ratio = max(0, (dist - deadzone) / max(0.001, dist))
             input.moveVirtualPointer(by: CGSize(width: (pt.x - downPoint.x) * ratio,
-                                                height: (pt.y - downPoint.y) * ratio))
+                                                height: (pt.y - downPoint.y) * ratio),
+                                     ballistic: false)
             lastPoint = pt
         } else if pt != lastPoint {
-            input.moveVirtualPointer(by: CGSize(width: pt.x - lastPoint.x, height: pt.y - lastPoint.y))
+            input.moveVirtualPointer(by: CGSize(width: pt.x - lastPoint.x, height: pt.y - lastPoint.y),
+                                     ballistic: false)
             lastPoint = pt
         }
     }

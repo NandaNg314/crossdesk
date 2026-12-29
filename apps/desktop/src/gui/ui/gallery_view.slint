@@ -76,6 +76,7 @@ export struct GalleryRecentDevice {
     selected: bool,
     added: bool,
     online: bool,
+    presence-known: bool,
 }
 export struct GalleryActionDevice {
     id: string,
@@ -1037,7 +1038,7 @@ export component GalleryView inherits Rectangle {
                         Rectangle { x: parent.width - 74px; y: 19px; width: 6px; height: 6px; border-radius: 3px; background: !device.added && device.online ? UiTheme.status-success : UiTheme.inactive-text(#92969e); }
                         Text {
                             x: parent.width - 61px; y: 12px; width: 57px; height: 20px;
-                            text: device.added ? GalleryStrings.texts[200] : device.online ? GalleryStrings.texts[166] : device.endpoint != "" ? GalleryStrings.texts[100] : GalleryStrings.texts[167];
+                            text: device.added ? GalleryStrings.texts[200] : device.online ? GalleryStrings.texts[166] : device.presence-known ? GalleryStrings.texts[167] : GalleryStrings.texts[100];
                             color: device.added ? UiTheme.inactive-text(#92969e) : device.online ? UiTheme.success-text(#17854c) : UiTheme.subtle-text(#808080); font-size: 11px; vertical-alignment: center;
                         }
                         row-touch := TouchArea { enabled: !device.added; clicked => { root.action("recent-select", device.id); } }

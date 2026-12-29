@@ -47,6 +47,7 @@ final class FloatingKeymapEditor extends FrameLayout {
 
     private final List<FloatingKeymapStore.Widget> workingWidgets = new ArrayList<>();
     private final FrameLayout stage;
+    private final FrameLayout topShell;
     private final LinearLayout topBar;
     private final TextView profileNameLabel;
     private final LinearLayout propertyCard;
@@ -103,7 +104,7 @@ final class FloatingKeymapEditor extends FrameLayout {
         addView(stage, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
         // Top Frosted Bar
-        FrameLayout topShell = new FrameLayout(context);
+        topShell = new FrameLayout(context);
         topShell.setBackground(SessionControls.glassShape(
                 ui, SessionControls.GLASS_SURFACE_92, SessionControls.GLASS_HAIRLINE, 14));
         topShell.setElevation(ui.dp(12));
@@ -247,6 +248,18 @@ final class FloatingKeymapEditor extends FrameLayout {
         propParams.setMargins(ui.dp(10), ui.dp(68), ui.dp(10), ui.dp(10));
         addView(propertyCard, propParams);
 
+        topShell.addOnLayoutChangeListener((v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+            if (v.getVisibility() == GONE) return;
+            int barHeight = bottom - top;
+            if (barHeight <= 0) return;
+            int targetTopMargin = barHeight + ui.dp(8);
+            LayoutParams propLp = (LayoutParams) propertyCard.getLayoutParams();
+            if (propLp.topMargin != targetTopMargin) {
+                propLp.topMargin = targetTopMargin;
+                propertyCard.post(propertyCard::requestLayout);
+            }
+        });
+
         renderStage();
     }
 
@@ -254,6 +267,10 @@ final class FloatingKeymapEditor extends FrameLayout {
         int maxW = Math.max(ui.dp(180), MeasureSpec.getSize(widthSpec) - ui.dp(20));
         LayoutParams lp = (LayoutParams) propertyCard.getLayoutParams();
         lp.width = Math.min(ui.dp(460), maxW);
+        // 顶部工具条高度随字号与内容变化，属性卡片避让使用实测高度 + 8dp。
+        int measuredBar = topShell.getVisibility() != GONE ? topShell.getMeasuredHeight() : 0;
+        int topMargin = (measuredBar > 0 ? measuredBar : ui.dp(60)) + ui.dp(8);
+        if (lp.topMargin != topMargin) lp.topMargin = topMargin;
         super.onMeasure(widthSpec, heightSpec);
     }
 

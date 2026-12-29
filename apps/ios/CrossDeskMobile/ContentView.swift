@@ -1515,26 +1515,26 @@ private struct ServerSettingsView: View {
         Section(NSLocalizedString("键盘", comment: "")) {
             Toggle(NSLocalizedString("点击输入框自动弹出键盘", comment: ""), isOn: profile.autoKeyboard)
         }
+        Section {
+            Toggle(NSLocalizedString("双向自动同步文本剪贴板", comment: ""), isOn: profile.clipboardSync)
+        } header: {
+            Text(NSLocalizedString("剪贴板", comment: ""))
+        } footer: {
+            Text(NSLocalizedString("默认开启。返回前台时会发送新复制的文本。远端复制的文本会覆盖本机剪贴板。", comment: ""))
+        }
+        .listRowBackground(MobileTheme.surface)
         Section(NSLocalizedString("鼠标控制", comment: "")) {
             Toggle(NSLocalizedString("游戏模式", comment: ""), isOn: profile.gameMode)
             Toggle(NSLocalizedString("原生触控", comment: ""), isOn: profile.nativeTouch)
-            VStack(alignment: .leading) {
-                Text(NSLocalizedString("控制模式", comment: "")).font(.subheadline)
-                Picker(NSLocalizedString("控制模式", comment: ""), selection: profile.mouseControlMode) {
-                    ForEach(MouseControlMode.allCases) { mode in
-                        Text(mode.title).tag(mode)
-                    }
+            Picker(NSLocalizedString("控制模式", comment: ""), selection: profile.mouseControlMode) {
+                ForEach(MouseControlMode.allCases) { mode in
+                    Text(mode.title).tag(mode)
                 }
-                .pickerStyle(.segmented)
-                Text(NSLocalizedString("单指轻点左击，滑动移动光标，长按后拖动。双指轻点右击，滑动滚动，捏合缩放。放大后三指平移画面。", comment: "")).font(.footnote).foregroundStyle(MobileTheme.secondary)
             }
-            VStack(alignment: .leading) {
-                Text(NSLocalizedString("虚拟鼠标", comment: "")).font(.subheadline)
-                Picker(NSLocalizedString("虚拟鼠标", comment: ""), selection: profile.virtualMouseVisible) {
-                    Text(NSLocalizedString("显示", comment: "")).tag(true)
-                    Text(NSLocalizedString("隐藏", comment: "")).tag(false)
-                }
-                .pickerStyle(.segmented)
+            Text(NSLocalizedString("单指轻点左击，滑动移动光标，长按后拖动。双指轻点右击，滑动滚动，捏合缩放。放大后三指平移画面。", comment: "")).font(.footnote).foregroundStyle(MobileTheme.secondary)
+            Picker(NSLocalizedString("虚拟鼠标", comment: ""), selection: profile.virtualMouseVisible) {
+                Text(NSLocalizedString("显示", comment: "")).tag(true)
+                Text(NSLocalizedString("隐藏", comment: "")).tag(false)
             }
             Toggle(NSLocalizedString("固定虚拟鼠标指针", comment: ""), isOn: profile.fixedMousePointer)
             Toggle(NSLocalizedString("虚拟鼠标按键跟随指针", comment: ""), isOn: profile.mouseBarFollowsPointer)
@@ -1555,24 +1555,22 @@ private struct ServerSettingsView: View {
         }
         .listRowBackground(MobileTheme.surface)
         Section(NSLocalizedString("画面偏好", comment: "")) {
-            VStack(alignment: .leading) {
-                Text(NSLocalizedString("偏好模式", comment: "")).font(.subheadline)
-                Picker(NSLocalizedString("偏好模式", comment: ""), selection: profile.videoPreference) {
-                    ForEach(VideoAdaptationPolicy.allCases) { policy in
-                        Text(policy.title).tag(policy)
-                    }
+            Picker(NSLocalizedString("偏好模式", comment: ""), selection: profile.videoPreference) {
+                ForEach(VideoAdaptationPolicy.allCases) { policy in
+                    Text(policy.title).tag(policy)
                 }
-                .pickerStyle(.segmented)
             }
-            VStack(alignment: .leading) {
-                Text(NSLocalizedString("画面质量", comment: "")).font(.subheadline)
-                let recommended = session.recommendedVideoQuality
-                let labels = qualityTitles.enumerated().map { index, title in
-                    index == recommended ? String(format: NSLocalizedString("%1$@（推荐）", comment: ""), title) : title
+            let recommended = session.recommendedVideoQuality
+            let labels = qualityTitles.enumerated().map { index, title in
+                index == recommended ? String(format: NSLocalizedString("%1$@（推荐）", comment: ""), title) : title
+            }
+            Picker(NSLocalizedString("画面质量", comment: ""), selection: Binding(
+                get: { RemoteVideoSettings.quality(saved: profile.wrappedValue.savedVideoQuality, recommended: recommended) },
+                set: { profile.wrappedValue.savedVideoQuality = $0 }
+            )) {
+                ForEach(labels.indices, id: \.self) { index in
+                    Text(labels[index]).tag(index)
                 }
-                SettingsSegments(labels: labels,
-                    selectedIndex: RemoteVideoSettings.quality(saved: profile.wrappedValue.savedVideoQuality, recommended: recommended)
-                ) { profile.wrappedValue.savedVideoQuality = $0 }
             }
             VStack(alignment: .leading, spacing: 6) {
                 Text(NSLocalizedString("画面采集帧率", comment: "")).font(.subheadline)
@@ -1732,10 +1730,13 @@ private struct ServerSettingsView: View {
     var body: some View {
         Form {
             Section(NSLocalizedString("主题模式", comment: "")) {
-                SettingsSegments(labels: ThemeMode.allCases.map(\.title),
-                                 selectedIndex: ThemeMode.allCases.firstIndex(of: themeMode)) { index in
-                    themeMode = ThemeMode.allCases[index]
+                Picker(NSLocalizedString("主题模式", comment: ""), selection: $themeMode) {
+                    ForEach(ThemeMode.allCases, id: \.self) { mode in
+                        Text(mode.title).tag(mode)
+                    }
                 }
+                .pickerStyle(.segmented)
+                .labelsHidden()
             }
             .listRowBackground(MobileTheme.surface)
             if !session.recentConnections.isEmpty {

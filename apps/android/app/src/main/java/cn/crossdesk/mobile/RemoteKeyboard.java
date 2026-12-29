@@ -43,7 +43,7 @@ final class RemoteKeyboard extends LinearLayout {
 
     private static final String[] SUBPAGE_TITLES = {"主键盘", "功能符号", "中文标点", "小键盘"};
 
-    private static final int COLOR_HEADER_BG = 0xFF23262E;
+    private static final int COLOR_HEADER_BG = SessionControls.GLASS_SURFACE_92;
     private static final int COLOR_KEYS_BG = 0xFF121215;
     private static final int COLOR_KEY_NORMAL = 0xFF24242B;
     private static final int COLOR_KEY_FUNCTION = 0xFF1A1A20;
@@ -167,14 +167,15 @@ final class RemoteKeyboard extends LinearLayout {
             toolbar.addView(tab, new LayoutParams(0, LayoutParams.MATCH_PARENT, 1f));
         }
 
-        // Right circular close button (22dp light circle + 11dp dark close icon inside a 44x40dp hit area)
+        // 右侧圆形关闭按钮：深色玻璃控制底色 + 浅色关闭图标，避免浅灰圆在深色标题栏上割裂。
         FrameLayout hide = new FrameLayout(context);
         hide.setContentDescription(L10n.tr("收起键盘"));
         hide.setClickable(true);
         hide.setFocusable(false);
         FrameLayout circle = new FrameLayout(context);
-        circle.setBackground(ui.background(0xFFE2E5EC, 11));
-        circle.addView(ui.icon("close", COLOR_HEADER_BG),
+        circle.setBackground(SessionControls.glassShape(ui, SessionControls.GLASS_CONTROL,
+                SessionControls.GLASS_HAIRLINE, 11));
+        circle.addView(ui.icon("close", SessionControls.GLASS_TEXT_PRIMARY),
                 new FrameLayout.LayoutParams(ui.dp(11), ui.dp(11), Gravity.CENTER));
         hide.addView(circle, new FrameLayout.LayoutParams(ui.dp(22), ui.dp(22), Gravity.CENTER));
         hide.setOnClickListener(v -> {

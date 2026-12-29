@@ -88,7 +88,8 @@ final class NativeSession implements AutoCloseable {
     private volatile boolean unlockForeground;
 
     private final int port;
-    private long handle;
+    // 由 RTC 线程创建与销毁，UI 线程仅做非零判断，因此必须 volatile。
+    private volatile long handle;
     private boolean remoteUnresponsive;
     // Main-thread state follows the retained peer across Activity recreation.
     private boolean signalingResumePending;
@@ -377,6 +378,14 @@ final class NativeSession implements AutoCloseable {
         }, delaySeconds, TimeUnit.SECONDS);
     }
     private volatile AudioPlayer audio;
+    private volatile boolean muted;
+
+    boolean isMuted() { return muted; }
+
+    void setMuted(boolean value) {
+        muted = value;
+        if (connected) control(2, value ? 0 : 1);
+    }
     private final SessionDocuments documents;
     private boolean supportsFileBrowser;
     String remoteDirectory = "";
@@ -596,8 +605,8 @@ final class NativeSession implements AutoCloseable {
                         connected = true; main.removeCallbacks(timeout);
                         nReady(handle,BuildConfig.VERSION_NAME,resolutionStore.load(host,port,remote).toString().getBytes(StandardCharsets.UTF_8));
                         scheduleFirstFrameRetry(1);
-                        audio = new AudioPlayer();
-                        nControl(handle, 2, 1, false);
+                        audio = new AudioPlayer(!muted);
+                        nControl(handle, 2, audio.isEnabled() ? 1 : 0, false);
                         pumpFiles();
                         ui(() -> { listener.connected(); if (!closed) statisticsTick.run(); });
                     } else if (status == 0 || status == 2) ui(() -> listener.status(L10n.tr("正在建立安全连接…")));
@@ -846,15 +855,41 @@ final class NativeSession implements AutoCloseable {
                 nGameInput(handle, control, x, y, binding, supportsRelativeMouse);
         });
     }
-    boolean sendKeymapVault(String json) {
-        if (json == null || json.isEmpty()) return false;
-        byte[] payload = json.getBytes(StandardCharsets.UTF_8);
-        if (payload.length > 60000) return false;
-        final boolean[] result = {false};
-        if (connected) {
-            result[0] = nKeymapVault(handle, payload);
+    // 按键方案同步帧必须在单线程 RTC 执行器内发送：JNI 侧控制器句柄只在
+    // 该线程上创建与销毁，直接跨线程调用会与 Shutdown 形成悬空指针竞争。
+    void sendKeymapVault(String json, java.util.function.Consumer<Boolean> callback) {
+        java.util.concurrent.atomic.AtomicBoolean completed = new java.util.concurrent.atomic.AtomicBoolean();
+        java.util.function.Consumer<Boolean> deliver = sent -> {
+            if (completed.compareAndSet(false, true)) {
+                main.post(() -> callback.accept(sent));
+            }
+        };
+        if (json == null || json.isEmpty()) {
+            deliver.accept(false);
+            return;
         }
-        return result[0];
+        byte[] payload = json.getBytes(StandardCharsets.UTF_8);
+        // 整帧上限与 JNI 侧保持一致，超限在投递前就拒绝，避免无意义的线程切换。
+        if (payload.length > 60000) {
+            deliver.accept(false);
+            return;
+        }
+        if (closed) {
+            deliver.accept(false);
+            return;
+        }
+        try {
+            safeRtc(() -> {
+                boolean sent = false;
+                try {
+                    sent = !closed && connected && handle != 0 && nKeymapVault(handle, payload);
+                } finally {
+                    deliver.accept(sent);
+                }
+            });
+        } catch (RuntimeException ignored) {
+            deliver.accept(false);
+        }
     }
 
     /** Raw logical presses are balanced down/up edges. Auto-repeat belongs to the

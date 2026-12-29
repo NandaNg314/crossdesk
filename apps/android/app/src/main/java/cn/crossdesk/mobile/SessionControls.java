@@ -8,6 +8,7 @@ import android.graphics.Color;
 import android.graphics.Rect;
 import android.graphics.drawable.GradientDrawable;
 import android.util.TypedValue;
+import android.view.DisplayCutout;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
 import android.view.KeyEvent;
@@ -24,6 +25,8 @@ import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.TextView;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.function.IntConsumer;
 import cn.crossdesk.mobile.VirtualMousePreference.Mode;
 
@@ -38,6 +41,10 @@ import cn.crossdesk.mobile.VirtualMousePreference.Mode;
 final class SessionControls extends FrameLayout implements RemoteVideoView.DesktopMouseControls {
     interface Actions {
         void disconnect();
+        // 抽屉底部的危险按钮确认后直接断开，不再经过 Activity 的二次确认框。
+        default void disconnectNow() { disconnect(); }
+        default boolean supportsDisconnectLock() { return false; }
+        default void disconnectLocked() { }
         void display();
         void clipboard();
         default void pasteClipboardOneTap() { }
@@ -80,6 +87,8 @@ final class SessionControls extends FrameLayout implements RemoteVideoView.Deskt
         default void togglePrivacy() { }
         default void keyboardMapping() { }
         default boolean preImeKey(KeyEvent event) { return false; }
+        // 按键方案同步进行中时，抽屉内的上传/拉取按钮需要置灰防重入。
+        default boolean keymapSyncBusy() { return false; }
     }
 
     static final String SWAP_MAC_CTRL_CMD_KEY = "swapMacCtrlCmd";
@@ -214,6 +223,7 @@ final class SessionControls extends FrameLayout implements RemoteVideoView.Deskt
     private boolean dockRight = true;
     private boolean dockCollapsed = false;
     private float dockNormY = 0.28f;
+    private final List<SessionCutout> cutouts = new ArrayList<>();
 
     private final ViewTreeObserver.OnGlobalLayoutListener legacyKeyboardLayout = this::legacyKeyboardLayout;
     private final Rect desktopBounds = new Rect();
@@ -327,11 +337,15 @@ final class SessionControls extends FrameLayout implements RemoteVideoView.Deskt
             @Override public boolean clipboardSyncEnabled() {
                 return gameSession != null && gameSession.clipboardSync.enabled();
             }
+            @Override public boolean keymapSyncBusy() { return actions.keymapSyncBusy(); }
+            @Override public void toggleKeyboard() { SessionControls.this.toggleKeyboard(); }
         });
         drawer.setVisibility(GONE);
         drawer.setClickable(true);
         drawer.setOnGenericMotionListener(CONSUME_MOUSE_BUTTONS);
-        addView(drawer, new LayoutParams(ui.dp(336), LayoutParams.MATCH_PARENT, Gravity.END));
+        int initialDrawerWidth = Math.min(ui.dp(336),
+                (int) (getResources().getDisplayMetrics().widthPixels * 0.86f));
+        addView(drawer, new LayoutParams(initialDrawerWidth, LayoutParams.MATCH_PARENT, Gravity.END));
     }
 
     private View createDockAction(String iconName, String title, Runnable action) {
@@ -356,9 +370,34 @@ final class SessionControls extends FrameLayout implements RemoteVideoView.Deskt
         return item;
     }
 
+    // 设备专属设置启用时，把全局保存的边缘快捷栏位置复制进该设备档案。
+    static void copyOrbPlacement(Context context, SharedPreferences.Editor edit) {
+        SharedPreferences dock = context.getSharedPreferences("session_dock_v1", Context.MODE_PRIVATE);
+        if (!dock.contains("dockNormY")) return;
+        edit.putBoolean("dockRight", dock.getBoolean("dockRight", true))
+                .putBoolean("dockCollapsed", dock.getBoolean("dockCollapsed", false))
+                .putFloat("dockNormY", dock.getFloat("dockNormY", 0.28f));
+    }
+
+    // 边缘快捷栏位置既写回全局，也同步到设备专属档案（如果该档案已启用）。
+    private void saveDockPlacement() {
+        dockPrefs.edit()
+                .putBoolean("dockRight", dockRight)
+                .putBoolean("dockCollapsed", dockCollapsed)
+                .putFloat("dockNormY", dockNormY)
+                .apply();
+        if (inputDefaults != null && inputDefaults != dockPrefs && inputDefaults.contains("dockNormY")) {
+            inputDefaults.edit()
+                    .putBoolean("dockRight", dockRight)
+                    .putBoolean("dockCollapsed", dockCollapsed)
+                    .putFloat("dockNormY", dockNormY)
+                    .apply();
+        }
+    }
+
     private void toggleDockCollapsed() {
         dockCollapsed = !dockCollapsed;
-        dockPrefs.edit().putBoolean("dockCollapsed", dockCollapsed).apply();
+        saveDockPlacement();
         styleEdgeDock();
         edgeDock.requestLayout();
         post(this::positionEdgeDock);
@@ -428,11 +467,18 @@ final class SessionControls extends FrameLayout implements RemoteVideoView.Deskt
                         int w = getWidth();
                         int h = getHeight();
                         if (w > 0 && h > 0) {
-                            float nx = bound(startDockX + dx, 0, Math.max(0, w - edgeDock.getWidth()));
-                            float ny = bound(startDockY + dy, ui.dp(6), Math.max(ui.dp(6), h - edgeDock.getHeight() - ui.dp(6)));
-                            edgeDock.setTranslationX(nx);
-                            edgeDock.setTranslationY(ny);
-                            dockNormY = bound((ny + edgeDock.getHeight() / 2f) / h, 0.08f, 0.88f);
+                            int padLeft = getPaddingLeft(), padRight = getPaddingRight();
+                            int padTop = getPaddingTop(), padBottom = getPaddingBottom();
+                            // edgeDock 为 SessionControls 直接子 View，layout 原点已被 padding 偏移到 (padLeft, padTop)。
+                            float maxTx = Math.max(0f, w - padLeft - padRight - edgeDock.getWidth());
+                            float minTy = ui.dp(6);
+                            float maxTy = Math.max(minTy, h - padTop - padBottom - edgeDock.getHeight() - ui.dp(6));
+                            float ntx = bound(startDockX + dx, 0f, maxTx);
+                            float nty = bound(startDockY + dy, minTy, maxTy);
+                            edgeDock.setTranslationX(ntx);
+                            edgeDock.setTranslationY(nty);
+                            float visualY = padTop + nty;
+                            dockNormY = bound((visualY + edgeDock.getHeight() / 2f) / h, 0.08f, 0.88f);
                         }
                         break;
                     case MotionEvent.ACTION_UP:
@@ -462,17 +508,15 @@ final class SessionControls extends FrameLayout implements RemoteVideoView.Deskt
     private void snapDockToNearestEdge() {
         int w = getWidth();
         if (w <= 0) return;
-        float center = edgeDock.getTranslationX() + edgeDock.getWidth() / 2f;
+        int padLeft = getPaddingLeft(), padRight = getPaddingRight();
+        float center = padLeft + edgeDock.getTranslationX() + edgeDock.getWidth() / 2f;
         boolean nextRight = center >= w / 2f;
         if (dockRight != nextRight) {
             dockRight = nextRight;
             styleEdgeDock();
         }
-        dockPrefs.edit()
-                .putBoolean("dockRight", dockRight)
-                .putFloat("dockNormY", dockNormY)
-                .apply();
-        float targetX = dockRight ? Math.max(0, w - edgeDock.getWidth()) : 0;
+        saveDockPlacement();
+        float targetX = dockRight ? Math.max(0f, w - padLeft - padRight - edgeDock.getWidth()) : 0f;
         edgeDock.animate()
                 .translationX(targetX)
                 .setDuration(160)
@@ -486,14 +530,23 @@ final class SessionControls extends FrameLayout implements RemoteVideoView.Deskt
         int dw = edgeDock.getMeasuredWidth();
         int dh = edgeDock.getMeasuredHeight();
         if (w <= 0 || h <= 0 || dw <= 0 || dh <= 0) return;
-        float x = dockRight ? Math.max(0, w - dw) : 0;
-        float maxBottom = h - dh - ui.dp(6);
+        int padLeft = getPaddingLeft(), padRight = getPaddingRight();
+        int padTop = getPaddingTop(), padBottom = getPaddingBottom();
+        float visualX = dockRight ? Math.max(padLeft, w - padRight - dw) : padLeft;
+        float maxVisualY = h - padBottom - dh - ui.dp(6);
         if (keyboard.isOpen() && keyboard.getTop() > 0) {
-            maxBottom = Math.min(maxBottom, keyboard.getTop() - dh - ui.dp(6));
+            maxVisualY = Math.min(maxVisualY, keyboard.getTop() - dh - ui.dp(6));
         }
-        float y = bound(dockNormY * h - dh / 2f, ui.dp(6), Math.max(ui.dp(6), maxBottom));
-        edgeDock.setTranslationX(x);
-        edgeDock.setTranslationY(y);
+        float minVisualY = padTop + ui.dp(6);
+        float visualY = bound(dockNormY * h - dh / 2f, minVisualY, Math.max(minVisualY, maxVisualY));
+        if (!cutouts.isEmpty()) {
+            // 停靠在摄像头旁时，让快捷栏紧贴挖孔上沿或下沿，避免遮住镜头区域。
+            int free = SessionCutout.orbTop(cutouts, Math.round(visualX), Math.round(visualY), dw, dh,
+                    Math.round(minVisualY), Math.round(maxVisualY));
+            if (free >= 0) visualY = free;
+        }
+        edgeDock.setTranslationX(visualX - padLeft);
+        edgeDock.setTranslationY(visualY - padTop);
     }
 
     void openDrawer() {
@@ -828,6 +881,13 @@ final class SessionControls extends FrameLayout implements RemoteVideoView.Deskt
         gameVideo = video;
         video.desktopControls = this;
         inputDefaults = defaults != null ? defaults : settingsPrefs;
+        if (inputDefaults.contains("dockNormY")) {
+            dockRight = inputDefaults.getBoolean("dockRight", true);
+            dockCollapsed = inputDefaults.getBoolean("dockCollapsed", false);
+            dockNormY = bound(inputDefaults.getFloat("dockNormY", 0.28f), 0.08f, 0.88f);
+            styleEdgeDock();
+            post(this::positionEdgeDock);
+        }
         gameMouseVisible = inputDefaults.getBoolean(VirtualMousePreference.GAME_KEY, false);
         updateAutoKeyboard();
         if (session != null && !session.isViewOnly() && inputDefaults.getBoolean("gameMode", false)) setGameActive(true);
@@ -859,12 +919,17 @@ final class SessionControls extends FrameLayout implements RemoteVideoView.Deskt
             gamePad = new GamePadView(getContext(), gameSession, gameVideo, this::acceptsGameInput, this::positionMouse);
             gamePad.setOnGenericMotionListener(CONSUME_MOUSE_BUTTONS);
             parent.addView(gamePad, parent.indexOfChild(gameVideo) + 1, new ViewGroup.LayoutParams(-1, -1));
+            updateGamePadInsets();
         }
         if (!active && gamePad != null) gamePad.setEditing(false);
         updateGamePadVisibility();
         positionMouse();
     }
 
+    private void updateGamePadInsets() {
+        if (gamePad != null)
+            gamePad.setControlInsets(getPaddingLeft(), getPaddingTop(), getPaddingRight(), getPaddingBottom());
+    }
     private void updateGamePadVisibility() {
         if (gamePad != null) {
             gamePad.setVisibility(gameActive && !pictureInPicture && waiting.getVisibility() == GONE ? VISIBLE : GONE);
@@ -1058,7 +1123,10 @@ final class SessionControls extends FrameLayout implements RemoteVideoView.Deskt
 
         float margin = ui.dp(6);
         float gap = ui.dp(6);
-        float maxBottomLimit = h - margin;
+        int padLeft = getPaddingLeft(), padRight = getPaddingRight();
+        int padTop = getPaddingTop(), padBottom = getPaddingBottom();
+        float minX = padLeft + margin, minY = padTop + margin;
+        float maxBottomLimit = h - padBottom - margin;
         if (keyboard.isOpen() && keyboard.getTop() > 0) {
             maxBottomLimit = Math.min(maxBottomLimit, keyboard.getTop() - gap);
         }
@@ -1079,8 +1147,8 @@ final class SessionControls extends FrameLayout implements RemoteVideoView.Deskt
             float cy = Float.isNaN(lastCursorY) ? h * 0.5f : lastCursorY;
             float rawX = PointerBallistics.coupledMouseCoord(cx, offsetX);
             float rawY = PointerBallistics.coupledMouseCoord(cy, offsetY);
-            float clampedX = bound(rawX, margin, Math.max(margin, w - bodyW - margin));
-            float clampedY = bound(rawY, margin, Math.max(margin, maxBottomLimit - bodyH));
+            float clampedX = bound(rawX, minX, Math.max(minX, w - padRight - bodyW - margin));
+            float clampedY = bound(rawY, minY, Math.max(minY, maxBottomLimit - bodyH));
             mouseBar.animate().cancel();
             mouseBar.setTranslationX(clampedX);
             mouseBar.setTranslationY(clampedY);
@@ -1098,12 +1166,12 @@ final class SessionControls extends FrameLayout implements RemoteVideoView.Deskt
                 rawX = collapsedNormX * w - barW * 0.5f;
                 rawY = collapsedNormY * h - barH * 0.5f;
             } else {
-                rawX = dockRight ? (w - barW - ui.dp(56)) : (w - barW - ui.dp(12));
+                rawX = dockRight ? (w - padRight - barW - ui.dp(56)) : (padLeft + ui.dp(12));
                 rawY = h * 0.52f - barH * 0.5f;
             }
-            float maxY = Math.max(margin, maxBottomLimit - barH);
-            float clampedX = bound(rawX, margin, Math.max(margin, w - barW - margin));
-            float clampedY = bound(rawY, margin, maxY);
+            float maxY = Math.max(minY, maxBottomLimit - barH);
+            float clampedX = bound(rawX, minX, Math.max(minX, w - padRight - barW - margin));
+            float clampedY = bound(rawY, minY, maxY);
             collapsedMouseX = clampedX;
             collapsedMouseY = clampedY;
             mouseBar.animate().cancel();
@@ -1266,8 +1334,9 @@ final class SessionControls extends FrameLayout implements RemoteVideoView.Deskt
     }
 
     private int drawerWidth(int viewportWidth) {
-        if (viewportWidth <= 0) return ui.dp(320);
-        return Math.min(viewportWidth, Math.min(ui.dp(344), Math.max(ui.dp(160), viewportWidth - ui.dp(24))));
+        int screen = getResources().getDisplayMetrics().widthPixels;
+        int viewport = viewportWidth > 0 ? viewportWidth : screen;
+        return Math.max(ui.dp(200), Math.min(ui.dp(336), (int) (viewport * 0.86f)));
     }
 
     void constrainPanels() {
@@ -1321,12 +1390,36 @@ final class SessionControls extends FrameLayout implements RemoteVideoView.Deskt
 
     @Override protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
         super.onLayout(changed, left, top, right, bottom);
+        // 摄像头挖孔旁的空隙也要能拦截点击，避免误触穿透到远端桌面。
+        if (drawerScrim != null) drawerScrim.layout(0, 0, getWidth(), getHeight());
+        if (filePanelScrim != null) filePanelScrim.layout(0, 0, getWidth(), getHeight());
         if (keyboard.isOpen() && (safeLeftPx > 0 || safeRightPx > 0)) {
             keyboard.layout(-safeLeftPx, keyboard.getTop(), getWidth() + safeRightPx, keyboard.getBottom());
         }
         keyboardInsetChanged.accept(keyboard.isOpen() ? getHeight() - keyboard.getTop() : 0);
         positionEdgeDock();
         positionMouse();
+    }
+
+    // 让面板始终留在安全区域内；边缘快捷栏则可以停靠在摄像头旁边。
+    @android.annotation.TargetApi(30)
+    void setCutouts(DisplayCutout display, android.graphics.Insets safe, android.graphics.Insets pad) {
+        setClipToPadding(false);
+        setPadding(safe.left - pad.left, safe.top - pad.top, safe.right - pad.right, safe.bottom - pad.bottom);
+        updateGamePadInsets();
+        List<SessionCutout> next = new ArrayList<>();
+        if (display != null) {
+            int gap = ui.dp(4);
+            for (Rect r : display.getBoundingRects()) {
+                next.add(new SessionCutout(r.left - pad.left - gap, r.top - pad.top - gap,
+                        r.right - pad.left + gap, r.bottom - pad.top + gap));
+            }
+        }
+        if (!cutouts.equals(next)) {
+            cutouts.clear();
+            cutouts.addAll(next);
+            requestLayout();
+        }
     }
 
     @Override public void onWindowFocusChanged(boolean focused) {

@@ -87,7 +87,7 @@ final class RemoteVideoView extends FrameLayout implements SurfaceHolder.Callbac
     private float fixedTipX, fixedTipY;
     private boolean landscapeAtFit;
     private boolean nativeTouchMovedPointer;
-    private float virtualX = Float.NaN, virtualY, barMaxX, barMaxY;
+    private float virtualX = Float.NaN, virtualY, barMinX, barMinY, barMaxX, barMaxY;
     private float manualBarX = Float.NaN, manualBarY = Float.NaN;
 
     private Surface activeSurface;
@@ -145,6 +145,7 @@ final class RemoteVideoView extends FrameLayout implements SurfaceHolder.Callbac
     private final SynthesizedMouseWheel synthesizedWheel;
     private boolean synthesizedWheelInside;
     private boolean gameMode, nativeTouch;
+    private boolean autoCaptureDesktopMouse;
     private boolean captureOnMove = true, mouseCaptureRequested, desktopCaptureHintShown;
     private float gameDeltaX, gameDeltaY;
 
@@ -235,9 +236,12 @@ final class RemoteVideoView extends FrameLayout implements SurfaceHolder.Callbac
     void positionMouseBar(VirtualMouseBar bar, float maxX, float maxY) {
         if (bar == null && virtualMouse == null) return;
         boolean visibilityChanged = bar != virtualMouse;
-        maxX = Math.max(0, maxX);
-        maxY = Math.max(0, maxY);
-        if (visibilityChanged || maxX != barMaxX || maxY != barMaxY) twoFingerTap.cancel();
+        maxX = Math.max(0f, maxX);
+        maxY = Math.max(0f, maxY);
+        if (visibilityChanged || barMinX != 0f || barMinY != 0f || maxX != barMaxX || maxY != barMaxY)
+            twoFingerTap.cancel();
+        barMinX = 0f;
+        barMinY = 0f;
         virtualMouse = bar;
         if (visibilityChanged) refreshCursorVisibility();
         if (bar != null) bar.setPinned(mouseBarMode == VirtualMousePreference.Mode.PINNED);
@@ -852,10 +856,10 @@ final class RemoteVideoView extends FrameLayout implements SurfaceHolder.Callbac
             float density = getResources().getDisplayMetrics().density;
             if (mouseBarMode == VirtualMousePreference.Mode.PINNED) {
                 float offsetX = uiCoupledOffsetX(virtualMouse);
-                float margin = uiMargin();
+                float margin = Math.max(uiMargin(), barMinX);
                 float barW = uiDp(VirtualMouseBar.WIDTH_DP);
                 float barX = bound(Math.min(barMaxX, getWidth() - barW - margin), margin, Math.max(margin, Math.min(barMaxX, getWidth() - margin)));
-                float barY = bound(maxY, margin, Math.max(margin, maxY));
+                float barY = bound(maxY, Math.max(margin, barMinY), Math.max(Math.max(margin, barMinY), maxY));
                 fixedTipX = barX + offsetX;
                 fixedTipY = Math.max(margin, barY - virtualMouse.pointerLift + Math.abs(uiOffsetY(virtualMouse)));
                 virtualX = active.normalizedX(fixedTipX);
@@ -873,11 +877,11 @@ final class RemoteVideoView extends FrameLayout implements SurfaceHolder.Callbac
                     float offsetY = uiOffsetY(virtualMouse);
                     float projectedX = active.left() + virtualX * active.width();
                     float projectedY = active.top() + virtualY * active.height();
-                    float tipX = Math.max(0, Math.min(getWidth() - 1, projectedX));
-                    float tipY = Math.max(0, Math.min(Math.max(0, active.visibleHeight() - 1), projectedY));
+                    float tipX = Math.max(barMinX, Math.min(getWidth() - 1, projectedX));
+                    float tipY = Math.max(Math.max(0, barMinY), Math.min(Math.max(0, active.visibleHeight() - 1), projectedY));
                     active.panDesktop(tipX - projectedX, tipY - projectedY, tipX, tipY);
-                    virtualMouse.setTranslationX(bound(projectedX - offsetX, 0, Math.max(0, getWidth() - virtualMouse.getWidth())));
-                    virtualMouse.setTranslationY(bound(projectedY - liftOffset(virtualMouse) - offsetY, 0, Math.max(0, maxY)));
+                    virtualMouse.setTranslationX(bound(projectedX - offsetX, barMinX, Math.max(barMinX, getWidth() - virtualMouse.getWidth())));
+                    virtualMouse.setTranslationY(bound(projectedY - liftOffset(virtualMouse) - offsetY, barMinY, Math.max(barMinY, maxY)));
                 } else {
                     float maxPointerX = getWidth() - 1;
                     float maxPointerY = nativeTouch ? Math.max(0, active.visibleHeight() - 1)
@@ -936,9 +940,10 @@ final class RemoteVideoView extends FrameLayout implements SurfaceHolder.Callbac
         float barX = Float.isNaN(manualBarX) ? barMaxX : manualBarX;
         float barY = Float.isNaN(manualBarY) ? maxY : manualBarY;
         float barW = virtualMouse.getLayoutParams() != null ? virtualMouse.getLayoutParams().width : uiDp(VirtualMouseBar.WIDTH_DP);
-        float maxBarX = Math.max(0, getWidth() - barW - density * 6f);
-        virtualMouse.setTranslationX(bound(barX, density * 6f, Math.max(density * 6f, Math.min(maxBarX, barMaxX))));
-        virtualMouse.setTranslationY(bound(barY, density * 6f, Math.max(density * 6f, maxY)));
+        float minX = Math.max(density * 6f, barMinX), minY = Math.max(density * 6f, barMinY);
+        float maxBarX = Math.max(minX, getWidth() - barW - density * 6f);
+        virtualMouse.setTranslationX(bound(barX, minX, Math.max(minX, Math.min(maxBarX, barMaxX))));
+        virtualMouse.setTranslationY(bound(barY, minY, Math.max(minY, maxY)));
     }
 
     private void finishPendingClick() {
@@ -983,6 +988,8 @@ final class RemoteVideoView extends FrameLayout implements SurfaceHolder.Callbac
         notifyCursorPosition(false);
         cursor.invalidate();
     }
+
+    void setAutoCaptureDesktopMouse(boolean enabled) { autoCaptureDesktopMouse = enabled; }
 
     void setImmersiveSession(boolean enabled) {
         immersiveSession = enabled;
@@ -1634,11 +1641,13 @@ final class RemoteVideoView extends FrameLayout implements SurfaceHolder.Callbac
         }
         if (inside && (action == MotionEvent.ACTION_HOVER_ENTER || action == MotionEvent.ACTION_HOVER_MOVE ||
                 action == MotionEvent.ACTION_DOWN)) {
+            // 捕获会绕过 Android 的指针速度与加速曲线。即使关闭自动捕获，
+            // 仍保留 Ctrl+Alt+Enter 手动切换捕获的入口。
             physicalMouse = isPhysicalMouse(event);
-            if (action == MotionEvent.ACTION_DOWN) {
-                if (physicalMouse) captureOnMove = true;
-            } else if (physicalMouse && captureOnMove && !mouseCaptureRequested && event.getButtonState() == 0) {
-                toggleMouseCapture();
+            if (physicalMouse && autoCaptureDesktopMouse && !mouseCaptureRequested) {
+                // 让本次点击先按普通方式送达，下一次悬停再重新捕获。
+                if (action == MotionEvent.ACTION_DOWN) captureOnMove = true;
+                else if (captureOnMove && event.getButtonState() == 0) toggleMouseCapture();
             }
         }
         if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_BUTTON_PRESS ||

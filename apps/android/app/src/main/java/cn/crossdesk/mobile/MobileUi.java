@@ -1,6 +1,7 @@
 package cn.crossdesk.mobile;
 
 import android.animation.ValueAnimator;
+import android.app.Dialog;
 import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.*;
@@ -49,9 +50,10 @@ final class MobileUi {
         selection=dark?0xFF27272A:Color.WHITE;
         accentSurface=dark?0x240A84FF:0x140071E3;
         warning=dark?statusOrange:0xFFB25E00;
-        warningSurface=dark?0x24FF9F0A:0x18FF9F0A;
-        errorSurface=dark?0x24FF453A:0x16FF453A;
-        successSurface=dark?0x2430D158:0x1630D158;
+        // 浅色模式提高状态色底的不透明度，保证白底上的文字与图标对比度。
+        warningSurface=dark?0x24FF9F0A:0x26FF9F0A;
+        errorSurface=dark?0x24FF453A:0x24FF453A;
+        successSurface=dark?0x2430D158:0x2430D158;
         secondaryFill=dark?0xFF1C1C20:Color.WHITE;
     }
     static PathInterpolator easeOut() { return new PathInterpolator(0.22f, 1f, 0.36f, 1f); }
@@ -102,6 +104,171 @@ final class MobileUi {
     }
     void tabular(TextView view) {
         view.setFontFeatureSettings("tnum");
+    }
+    /** 深色玻璃按钮：与会话内浮层一致的高对比浅色文字与描边。 */
+    TextView glassButton(String title,int textColor,int fill,int stroke,Runnable click) {
+        TextView v=action(title,textColor,click);
+        v.setTextSize(14);
+        v.setMinHeight(dp(44));
+        v.setSingleLine(true);
+        v.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        v.setAutoSizeTextTypeUniformWithConfiguration(11,14,1,TypedValue.COMPLEX_UNIT_SP);
+        v.setBackground(SessionControls.glassShape(MobileUi.this,fill,stroke,10));
+        return v;
+    }
+    /** 会话内深色玻璃弹窗：圆角 16dp、GLASS_SURFACE_92 底色、GLASS_HAIRLINE 描边与高对比浅色文字。 */
+    GlassDialog glassDialog(String title) { return new GlassDialog(title); }
+
+    final class GlassDialog {
+        private final Dialog dialog=new Dialog(context);
+        private final LinearLayout contentBox;
+        private final LinearLayout footerBox;
+
+        private GlassDialog(String title) {
+            dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+            LinearLayout sheet=column();
+            sheet.setPadding(dp(18),dp(16),dp(18),dp(16));
+            sheet.setBackground(SessionControls.glassShape(MobileUi.this,
+                    SessionControls.GLASS_SURFACE_92,SessionControls.GLASS_HAIRLINE,16));
+            if(title!=null&&!title.isEmpty()){
+                TextView heading=text(title,17,true);
+                heading.setTextColor(SessionControls.GLASS_TEXT_PRIMARY);
+                heading.setMaxLines(2);
+                heading.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                sheet.addView(heading);
+                gap(sheet,10);
+            }
+            contentBox=column();
+            sheet.addView(contentBox);
+            footerBox=column();
+            sheet.addView(footerBox);
+            dialog.setContentView(sheet);
+            Window window=dialog.getWindow();
+            if(window!=null){
+                window.setBackgroundDrawableResource(android.R.color.transparent);
+                window.setDimAmount(0.5f);
+            }
+            dialog.setOnShowListener(ignored->{
+                Window w=dialog.getWindow();
+                if(w==null)return;
+                int screen=context.getResources().getDisplayMetrics().widthPixels;
+                w.setLayout(Math.min(dp(340),Math.max(dp(240),screen-dp(48))),
+                        WindowManager.LayoutParams.WRAP_CONTENT);
+                w.setGravity(Gravity.CENTER);
+            });
+        }
+
+        GlassDialog add(View view) {
+            contentBox.addView(view,new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,LinearLayout.LayoutParams.WRAP_CONTENT));
+            return this;
+        }
+
+        GlassDialog message(String value) {
+            TextView tv=text(value,14,false);
+            tv.setTextColor(SessionControls.GLASS_TEXT_SECONDARY);
+            tv.setLineSpacing(dp(3),1f);
+            return add(tv);
+        }
+
+        /** 48dp 高选项行：选中项高亮并在右侧显示 check 图标，危险项使用红色文字。 */
+        GlassDialog option(String label,boolean selected,boolean destructive,Runnable click) {
+            LinearLayout row=row();
+            row.setMinimumHeight(dp(48));
+            row.setPadding(dp(10),dp(8),dp(10),dp(8));
+            if(selected)row.setBackground(SessionControls.glassShape(MobileUi.this,
+                    SessionControls.GLASS_ACCENT_SOFT,SessionControls.GLASS_ACCENT_STROKE,10));
+            TextView tv=text(label,15,selected);
+            tv.setTextColor(destructive?SessionControls.GLASS_RED:SessionControls.GLASS_TEXT_PRIMARY);
+            tv.setSingleLine(true);
+            tv.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            row.addView(tv,new LinearLayout.LayoutParams(0,LinearLayout.LayoutParams.WRAP_CONTENT,1f));
+            if(selected){
+                LinearLayout.LayoutParams checkLp=new LinearLayout.LayoutParams(dp(18),dp(18));
+                checkLp.leftMargin=dp(8);
+                row.addView(icon("check",SessionControls.GLASS_ACCENT),checkLp);
+            }
+            row.setContentDescription(label);
+            row.setClickable(true);
+            row.setFocusable(true);
+            SessionControls.bindPressScale(row);
+            row.setOnClickListener(v->{
+                dismiss();
+                if(click!=null)click.run();
+            });
+            return add(row);
+        }
+
+        /** 底部 44dp 等宽按钮行：取消为次要样式，确认默认主色、danger 时为红色。 */
+        GlassDialog buttons(String negativeLabel,String positiveLabel,boolean danger,Runnable onPositive) {
+            LinearLayout bar=row();
+            bar.setPadding(0,dp(14),0,0);
+            if(negativeLabel!=null){
+                TextView cancel=glassButton(negativeLabel,SessionControls.GLASS_TEXT_PRIMARY,
+                        SessionControls.GLASS_CONTROL,SessionControls.GLASS_HAIRLINE,this::dismiss);
+                LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(44),1f);
+                if(positiveLabel!=null)lp.rightMargin=dp(8);
+                bar.addView(cancel,lp);
+            }
+            if(positiveLabel!=null){
+                TextView confirm=glassButton(positiveLabel,Color.WHITE,
+                        danger?SessionControls.GLASS_RED:primaryFill,Color.TRANSPARENT,()->{
+                            dismiss();
+                            if(onPositive!=null)onPositive.run();
+                        });
+                bar.addView(confirm,new LinearLayout.LayoutParams(0,dp(44),1f));
+            }
+            footerBox.addView(bar);
+            return this;
+        }
+
+        /** 底部自定义等宽按钮行（例如方案管理的 4 个次要操作）。 */
+        GlassDialog footerRow(View... buttons) {
+            LinearLayout bar=row();
+            bar.setPadding(0,dp(12),0,0);
+            for(int i=0;i<buttons.length;i++){
+                LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(44),1f);
+                if(i>0)lp.leftMargin=dp(6);
+                bar.addView(buttons[i],lp);
+            }
+            footerBox.addView(bar);
+            return this;
+        }
+
+        /** 深色输入框：与弹窗玻璃表面区分开的填充与描边。 */
+        EditText input(String hint,int inputType) {
+            EditText field=new EditText(context);
+            field.setHint(hint);
+            field.setContentDescription(hint);
+            field.setInputType(inputType);
+            field.setSingleLine(true);
+            field.setTextSize(15);
+            field.setTextColor(SessionControls.GLASS_TEXT_PRIMARY);
+            field.setHintTextColor(SessionControls.GLASS_TEXT_SECONDARY);
+            field.setPadding(dp(12),0,dp(12),0);
+            field.setBackground(SessionControls.glassShape(MobileUi.this,
+                    SessionControls.GLASS_CONTROL,SessionControls.GLASS_HAIRLINE_STRONG,10));
+            field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+            return field;
+        }
+
+        GlassDialog setCancelable(boolean cancelable) {
+            dialog.setCancelable(cancelable);
+            return this;
+        }
+
+        GlassDialog setOnDismiss(Runnable action) {
+            dialog.setOnDismissListener(ignored->{if(action!=null)action.run();});
+            return this;
+        }
+
+        void show() {
+            if(!dialog.isShowing())dialog.show();
+        }
+        void dismiss() {
+            if(dialog.isShowing())dialog.dismiss();
+        }
+        boolean isShowing() { return dialog.isShowing(); }
     }
     void hideScrollbars(View view) {
         view.setVerticalScrollBarEnabled(false);

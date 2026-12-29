@@ -100,6 +100,9 @@ private:
 #ifdef _WIN32
   friend class GuiRuntime;
   friend class DeviceRegistration;
+  // 跨 Windows 会话的独立在线状态查询通道（非空表示本 handler 只做 presence 查询）。
+  std::string presence_id_;
+  std::atomic<bool> presence_connected_{false};
   // Immutable for the lifetime of this admission's SDK callback context.
   std::string endpoint_id_, endpoint_device_;
   uint64_t endpoint_epoch_ = 0;

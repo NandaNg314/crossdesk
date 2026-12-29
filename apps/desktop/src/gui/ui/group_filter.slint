@@ -13,7 +13,7 @@ export component GroupFilter inherits FlatSurface {
     in property <bool> embedded: false;
     in property <bool> show-indicator: true;
     in property <length> popup-min-width: 0px;
-    in property <length> text-size: 12px;
+    in property <length> text-size: 12.5px;
     in property <int> text-weight: 400;
     in property <color> text-color: UiTheme.text;
     in property <color> normal-background: ControlStyle.surface;
@@ -32,8 +32,8 @@ export component GroupFilter inherits FlatSurface {
     in property <string> delete-label;
     callback delete-requested(string);
     private property <bool> has-divider: root.system-count > 0 && root.model.length > root.system-count;
-    private property <length> list-height: root.model.length * 26px + (root.has-divider ? 6px : 0px);
-    private property <length> visible-height: min(root.list-height, 162px);
+    private property <length> list-height: root.model.length * 30px + (root.has-divider ? 6px : 0px);
+    private property <length> visible-height: min(root.list-height, 186px);
     // Fluent's scrollbar expands to 14px over the viewport on hover.
     // Leave a 4px gap between its full track and the option rows.
     private property <length> scrollbar-gutter: root.list-height > root.visible-height ? 18px : 0px;
@@ -47,7 +47,7 @@ export component GroupFilter inherits FlatSurface {
         enabled: root.popup-animation-enabled;
     }
 
-    width: 155px; height: 28px;
+    width: 180px; height: 28px;
     background: root.embedded ? (root.enabled && trigger-touch.has-hover ? ControlStyle.hover : transparent)
         : !root.enabled ? ControlStyle.disabled
         : trigger-touch.pressed || popup.is-open ? ControlStyle.pressed
@@ -68,10 +68,10 @@ export component GroupFilter inherits FlatSurface {
     accessible-action-default => { root.open-menu(); }
 
     function reveal(index: int) {
-        let top = index * 26px + (root.has-divider && index >= root.system-count ? 6px : 0px);
+        let top = index * 30px + (root.has-divider && index >= root.system-count ? 6px : 0px);
         if top < -root.scroll-y { root.scroll-y = -top; }
-        if top + 26px > -root.scroll-y + root.visible-height {
-            root.scroll-y = root.visible-height - top - 26px;
+        if top + 30px > -root.scroll-y + root.visible-height {
+            root.scroll-y = root.visible-height - top - 30px;
         }
         root.scroll-y = clamp(root.scroll-y, min(0px, root.visible-height - root.list-height), 0px);
     }
@@ -180,7 +180,7 @@ export component GroupFilter inherits FlatSurface {
                 opacity: root.popup-progress;
                 background: UiTheme.surface;
                 clip: true;
-                outline-color: root.normal-outline-color; border-radius: UiRadius.menu;
+                outline-color: UiSurface.popup-edge; border-radius: UiRadius.menu;
                 list := ScrollView {
                     x: 4px; y: 4px; width: parent.width - 8px; height: parent.height - 8px;
                     content-width: self.visible-width;
@@ -192,15 +192,15 @@ export component GroupFilter inherits FlatSurface {
                         x: 0px; y: 0px;
                         width: max(0px, list.content-width - root.scrollbar-gutter); height: root.list-height;
                         if root.has-divider: SurfaceSeparator {
-                            x: 6px; y: root.system-count * 26px + 3px;
+                            x: 6px; y: root.system-count * 30px + 3px;
                             width: parent.width - 12px; height: 1px; outline-color: UiSurface.separator;
                         }
                         for choice[index] in root.model: Rectangle {
                             private property <bool> renamable: root.rename-label != "" && index >= root.system-count;
                             private property <bool> deletable: root.delete-label != "" && index >= root.system-count;
                             private property <length> actions-width: (self.renamable ? 24px : 0px) + (self.deletable ? 24px : 0px);
-                            y: index * 26px + (root.has-divider && index >= root.system-count ? 6px : 0px);
-                            width: parent.width; height: 26px; border-radius: UiRadius.control;
+                            y: index * 30px + (root.has-divider && index >= root.system-count ? 6px : 0px);
+                            width: parent.width; height: 30px; border-radius: UiRadius.control;
                             background: index == root.current-index
                                 ? (option-touch.pressed ? ControlStyle.selected-pressed : option-touch.has-hover ? ControlStyle.selected-hover : ControlStyle.selected)
                                 : option-touch.pressed ? ControlStyle.pressed
@@ -215,7 +215,7 @@ export component GroupFilter inherits FlatSurface {
                                 x: 8px;
                                 width: max(0px, parent.width - (index == root.current-index ? 30px : 12px) - parent.actions-width);
                                 height: parent.height;
-                                text: choice; color: index == root.current-index ? ControlStyle.selected-text : UiTheme.text; font-size: 12px;
+                                text: choice; color: index == root.current-index ? ControlStyle.selected-text : UiTheme.text; font-size: 12.5px;
                                 font-weight: index == root.current-index ? 600 : 400;
                                 overflow: elide; vertical-alignment: center;
                                 accessible-role: none;

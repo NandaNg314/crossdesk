@@ -324,6 +324,8 @@ enum FloatingKeymapCatalog {
 final class FloatingKeymapStoreModel: ObservableObject {
     @Published private(set) var state = FloatingKeymapState()
     @Published private(set) var saveFailed = false
+    /// 仅在从电脑端拉取并应用远端存档时递增，供编辑器区分本地保存与远端覆盖。
+    @Published private(set) var remoteRevision: UInt64 = 0
 
     init() {
         reloadFromDefaults()
@@ -338,6 +340,11 @@ final class FloatingKeymapStoreModel: ObservableObject {
         } catch {
             preconditionFailure("Cannot decode normalized floating keymap: \(error)")
         }
+    }
+
+    func reloadFromRemoteHost() {
+        reloadFromDefaults()
+        remoteRevision &+= 1
     }
 
     private var activeProfileIndex: Int {

@@ -11,8 +11,7 @@ workflows:
         CI_XCODE_CLOUD: "TRUE"
         HOMEBREW_NO_AUTO_UPDATE: "1"
         HOMEBREW_NO_INSTALL_CLEANUP: "1"
-        IOS_VERSION_BASE: "1.8.2"
-        IOS_PATCH_TAG: "1.8.2"
+        IOS_VERSION_BASE: "1.8.3"
         IOS_DEPLOYMENT_TARGET: "16.0"
         CROSSDESK_ALLOW_IOS_OPENH264: "1"
 
@@ -41,6 +40,8 @@ workflows:
       - name: Build CrossDeskMobile (arm64 unsigned)
         script: |
           set -euo pipefail
+          IOS_BUILD_NUMBER="$(apps/ios/.xmake/xcode-cloud-host/bin/python3 scripts/version.py show ios --field build)"
+          echo "Building iOS version=$IOS_VERSION_BASE build=$IOS_BUILD_NUMBER"
           DERIVED_DATA="$CM_BUILD_DIR/build/DerivedData"
           xcodebuild \
             -project apps/ios/CrossDeskMobile.xcodeproj \
@@ -52,12 +53,14 @@ workflows:
             CODE_SIGNING_REQUIRED=NO \
             COMPILER_INDEX_STORE_ENABLE=NO \
             MARKETING_VERSION="$IOS_VERSION_BASE" \
+            CURRENT_PROJECT_VERSION="$IOS_BUILD_NUMBER" \
             IPHONEOS_DEPLOYMENT_TARGET="$IOS_DEPLOYMENT_TARGET" \
             build
 
       - name: Verify app bundle & package unsigned IPA
         script: |
           set -euo pipefail
+          IOS_BUILD_NUMBER="$(apps/ios/.xmake/xcode-cloud-host/bin/python3 scripts/version.py show ios --field build)"
           PRODUCTS_DIR="$CM_BUILD_DIR/build/DerivedData/Build/Products/Release-iphoneos"
           APP_PATH="$PRODUCTS_DIR/CrossDeskMobile.app"
           EXECUTABLE_PATH="$APP_PATH/CrossDeskMobile"
@@ -70,10 +73,12 @@ workflows:
 
           BUNDLE_ID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$INFO_PLIST")"
           APP_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$INFO_PLIST")"
+          APP_BUILD="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$INFO_PLIST")"
           MIN_OS="$(/usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$INFO_PLIST")"
-          echo "Bundle ID: $BUNDLE_ID | Version: $APP_VERSION | MinimumOSVersion: $MIN_OS"
+          echo "Bundle ID: $BUNDLE_ID | Version: $APP_VERSION | Build: $APP_BUILD | MinimumOSVersion: $MIN_OS"
           test "$BUNDLE_ID" = "org.enking.crossdesk"
           test "$APP_VERSION" = "$IOS_VERSION_BASE"
+          test "$APP_BUILD" = "$IOS_BUILD_NUMBER"
           test "$MIN_OS" = "$IOS_DEPLOYMENT_TARGET"
 
           apps/ios/.xmake/xcode-cloud-host/bin/python3 apps/ios/scripts/verify_app_bundle.py \

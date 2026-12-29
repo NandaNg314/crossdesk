@@ -16,6 +16,7 @@ export struct FileTransferEntry {
     status: string,
     progress: float,
     speed: string,
+    remaining-time: string,
     size: string,
 }
 
@@ -134,16 +135,18 @@ component StreamNotice inherits FlatSurface {
     in property <string> text;
     in property <length> text-size: ImGuiFontStyle.base;
     in property <bool> busy: false;
+    // Failures reuse this banner with the error palette instead of amber.
+    in property <bool> error: false;
     private property <length> spinner-space: root.busy ? 24px : 0px;
     preferred-width: message.preferred-width + 24px + root.spinner-space;
     height: message.preferred-height + 20px;
-    background: UiTheme.warning-fill(#FFF6E5);
-    outline-color: UiTheme.pick(#FF9F0A66, #FF9F0A55);
+    background: root.error ? UiTheme.error-fill(#FDECEC) : UiTheme.warning-fill(#FFF6E5);
+    outline-color: root.error ? UiTheme.pick(#D92D2066, #FF453A55) : UiTheme.pick(#FF9F0A66, #FF9F0A55);
     border-radius: UiRadius.surface;
     message := Text {
         x: 12px; y: 10px;
         width: parent.width - 24px - root.spinner-space;
-        text: root.text; color: UiTheme.warning-text(#805b12);
+        text: root.text; color: root.error ? UiTheme.danger-text : UiTheme.warning-text(#805b12);
         font-size: root.text-size; wrap: word-wrap;
     }
     if root.busy: Spinner {
@@ -456,7 +459,7 @@ export global WindowsTitlebarTheme {
     in-out property <color> active-text: UiTheme.primary-text(black);
     in-out property <color> inactive-background: UiTheme.surface;
     in-out property <color> inactive-text: UiTheme.secondary-text(#666);
-    in-out property <color> highlight: #0071E3;
+    in-out property <color> highlight: UiTheme.accent;
     in-out property <color> highlight-text: white;
     in-out property <bool> high-contrast;
 
@@ -1455,8 +1458,9 @@ export component StreamWindow inherits Window {
     private property <length> file-panel-height: min(190px, video.height * 0.32);
     private property <[string]> shortcuts: ["Ctrl+Alt+Del", "Win+L", "Win"];
     private property <bool> shortcut-menu-open;
-    private property <length> shortcut-menu-width: 180px;
-    private property <length> shortcut-menu-height: root.shortcuts.length * 30px + 16px;
+    // Grow with the longest shortcut label; 180px stays the floor.
+    private property <length> shortcut-menu-width: max(180px, shortcut-probe.preferred-width + 28px);
+    private property <length> shortcut-menu-height: root.shortcuts.length * 29px + 18px;
     private property <length> shortcut-menu-x: clamp(control.x + shortcut-button.x, 4px, video.width - root.shortcut-menu-width - 4px);
     private property <length> shortcut-menu-y: root.control-panel-y(root.shortcut-menu-height);
     changed shortcuts-enabled => { if !root.shortcuts-enabled { root.shortcut-menu-open = false; } }
@@ -2481,7 +2485,9 @@ export component StreamWindow inherits Window {
                     clip: true;
                     background: transparent;
                     private property <length> row-height: root.stats-row-height;
-                    private property <length> label-column-width: 64px;
+                    // Wide enough for the longest row label in any locale.
+                    private property <length> label-column-width:
+                        max(64px, label-probe.preferred-width + 8px);
                     private property <length> loss-column-width:
                         max(56px, stats-loss-label.preferred-width + 12px);
                     private property <length> value-column-width:
@@ -2492,6 +2498,18 @@ export component StreamWindow inherits Window {
                     private property <length> details-left-width: self.details-right-x - 18px;
                     private property <length> details-y:
                         root.stats-header-height + root.stats-rows.length * self.row-height + 4px;
+
+                    // Invisible probe: its preferred width is the widest label.
+                    label-probe := VerticalLayout {
+                        visible: false;
+                        width: 0px; height: 0px;
+                        padding: 0px; spacing: 0px;
+                        for row in root.stats-rows: Text {
+                            text: row.label;
+                            font-size: ImGuiFontStyle.body;
+                            font-weight: 600;
+                        }
+                    }
 
                     Rectangle {
                         x: 0px;
@@ -2545,6 +2563,7 @@ export component StreamWindow inherits Window {
                             font-size: ImGuiFontStyle.body;
                             font-weight: index == root.stats-rows.length - 1 ? 600 : 400;
                             vertical-alignment: center;
+                            overflow: elide;
                         }
                         Text {
                             x: stats-table.label-column-width + 4px;
@@ -2847,12 +2866,21 @@ export component StreamWindow inherits Window {
                     }
                 }
             }
+            // Measures the widest shortcut label without rendering anything.
+            shortcut-probe := VerticalLayout {
+                visible: false;
+                width: 0px; height: 0px;
+                padding: 0px; spacing: 0px;
+                for shortcut in root.shortcuts: Text {
+                    text: shortcut; font-size: ImGuiFontStyle.base;
+                }
+            }
             if root.shortcut-menu-open: StreamControlSurface {
                 x: root.shortcut-menu-x; y: root.shortcut-menu-y;
                 width: root.shortcut-menu-width; height: root.shortcut-menu-height; z: 11;
                 TouchArea { mouse-cursor: default; scroll-event(event) => { accept } }
                 VerticalLayout {
-                    padding: 8px; spacing: 1px;
+                    padding: 8px; spacing: 0px;
                     for shortcut in root.shortcuts: row := Rectangle {
                         height: 29px;
                         private property <bool> available: root.shortcuts-enabled
@@ -2872,8 +2900,10 @@ export component StreamWindow inherits Window {
                             }
                         }
                         Text {
-                            x: 8px; text: shortcut; color: row.available ? UiTheme.text : UiTheme.inactive-text(#8a8f96);
+                            x: 8px; width: parent.width - 16px; text: shortcut;
+                            color: row.available ? UiTheme.text : UiTheme.inactive-text(#8a8f96);
                             font-size: ImGuiFontStyle.base; vertical-alignment: center;
+                            overflow: elide;
                         }
                         touch := TouchArea {
                             mouse-cursor: row.available ? MouseCursor.pointer : default;
@@ -2919,7 +2949,7 @@ export component StreamWindow inherits Window {
                         }
                         if root.remote-resolution-visible && root.remote-resolution-feedback != "": Text {
                             text: root.remote-resolution-feedback; wrap: word-wrap;
-                            color: UiTheme.disabled-text; font-size: 11px; height: 24px;
+                            color: UiTheme.secondary-text(#667085); font-size: 11px; height: 24px;
                         }
                         VideoSettingRow {
                             label: StreamStrings.video-quality;
@@ -2947,7 +2977,7 @@ export component StreamWindow inherits Window {
                         }
                         if !root.video-settings-enabled || root.video-settings-feedback != "": Text {
                             text: root.video-settings-enabled ? root.video-settings-feedback : StreamStrings.video-settings-unavailable; wrap: word-wrap;
-                            color: UiTheme.disabled-text; font-size: 11px;
+                            color: UiTheme.secondary-text(#667085); font-size: 11px;
                         }
                         StreamSettingRow {
                             label: StreamStrings.keyboard;
@@ -2987,7 +3017,7 @@ export component StreamWindow inherits Window {
                             toggled(enabled) => { root.save-invert-wheel(enabled); }
                         }
                         if root.sensitivity-error != "": Text {
-                            text: root.sensitivity-error; color: UiTheme.secondary-text(#59636d); font-size: 11px; wrap: word-wrap;
+                            text: root.sensitivity-error; color: UiTheme.danger-text; font-size: 11px; wrap: word-wrap;
                         }
                     }
                 }
@@ -3066,6 +3096,7 @@ export component StreamWindow inherits Window {
                 width: min(root.disconnect-lock-pending || root.show-resizing-notice
                     ? self.preferred-width : 600px, parent.width - 32px);
                 busy: root.show-resizing-notice;
+                error: root.warning-text != "" && root.warning-text == root.drop-error;
                 text: root.show-resizing-notice ? root.resizing-text : root.warning-text;
                 z: 12;
                 Timer {
@@ -3164,13 +3195,13 @@ export component StreamWindow inherits Window {
                     text: StreamStrings.privacy-unlocked-message;
                     color: UiTheme.secondary-text(#667085); font-size: 15px; wrap: word-wrap;
                 }
-                SecondaryButton {
+                PrimaryButton {
                     x: parent.width - 244px; y: parent.height - 60px;
                     width: 104px; height: 36px;
                     text: StreamStrings.privacy-unlock-confirm;
                     clicked => { root.dismiss-privacy-unlock(); }
                 }
-                PrimaryButton {
+                SecondaryButton {
                     x: parent.width - 128px; y: parent.height - 60px;
                     width: 104px; height: 36px;
                     text: StreamStrings.privacy-unlock-lock;
@@ -3252,7 +3283,7 @@ export component StreamWindow inherits Window {
                         spacing: 8px;
                         for entry in root.file-transfers: VerticalLayout {
                             spacing: 3px;
-                            HorizontalLayout { height: 18px; Text { text: entry.name; color: UiTheme.text; font-size: ImGuiFontStyle.body; overflow: elide; } Text { width: 80px; text: entry.status; color: UiTheme.secondary-text(#5c6470); font-size: ImGuiFontStyle.body; horizontal-alignment: right; } }
+                            HorizontalLayout { height: 18px; Text { text: entry.name; color: UiTheme.text; font-size: ImGuiFontStyle.body; overflow: elide; } Text { min-width: 56px; max-width: 112px; overflow: elide; text: entry.status; color: UiTheme.secondary-text(#5c6470); font-size: ImGuiFontStyle.body; horizontal-alignment: right; } }
                             Rectangle {
                                 height: 7px;
                                 background: UiSurface.separator;
@@ -3269,7 +3300,9 @@ export component StreamWindow inherits Window {
                             }
                             HorizontalLayout {
                                 height: 14px;
+                                spacing: 6px;
                                 Text { text: round(entry.progress * 100) + "%  " + entry.speed; color: UiTheme.secondary-text(#6a717c); font-size: ImGuiFontStyle.small; }
+                                if entry.remaining-time != "": Text { text: entry.remaining-time; color: UiTheme.secondary-text(#6a717c); font-size: ImGuiFontStyle.small; horizontal-alignment: center; overflow: elide; }
                                 Text { text: entry.size; color: UiTheme.secondary-text(#6a717c); font-size: ImGuiFontStyle.small; horizontal-alignment: right; }
                             }
                         }
@@ -3304,7 +3337,7 @@ export component StreamWindow inherits Window {
             y: root.titlebar-height;
             width: parent.width;
             height: parent.height - self.y;
-            background: #09090B;
+            background: UiTheme.pick(#1D1D1F, #09090B);
             TouchArea { }
             Text {
                 x: 24px; width: parent.width - 48px;

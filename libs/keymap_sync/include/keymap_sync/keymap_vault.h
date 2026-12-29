@@ -7,7 +7,14 @@
 
 namespace crossdesk::keymap_sync {
 
-inline constexpr std::size_t kMaxFrameBytes = 60000;
+// 协议上限：data 字段序列化后最大字节数与整帧最大字节数。
+// 各平台（含桌面端磁盘自愈与前端转发）必须引用这里的常量，避免出现多套上限。
+inline constexpr std::size_t kMaxKeymapVaultPayloadBytes = 56000;
+inline constexpr std::size_t kMaxKeymapVaultFrameBytes = 60000;
+// 磁盘快照上限：本地 keymap_vault.json 允许的最大字节数。
+inline constexpr std::size_t kMaxKeymapVaultSnapshotBytes = 512U * 1024U;
+// 兼容既有调用点：整帧上限与 kMaxKeymapVaultFrameBytes 完全一致。
+inline constexpr std::size_t kMaxFrameBytes = kMaxKeymapVaultFrameBytes;
 
 bool IsValidKeyboardProfileString(const std::string& value);
 

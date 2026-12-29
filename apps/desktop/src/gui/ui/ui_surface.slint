@@ -6,8 +6,11 @@ export global UiSurface {
     out property <color> edge: UiTheme.pick(#00000010, #FFFFFF12);
     out property <color> hover: UiTheme.pick(#00000024, #FFFFFF28);
     out property <color> focus: UiTheme.accent;
-    out property <color> error: UiTheme.status-danger;
+    out property <color> error: UiTheme.pick(#D92D20, #FF453A);
     out property <color> separator: UiTheme.pick(#0000000F, #FFFFFF12);
+    // Popup outlines need more contrast than in-page hairlines to separate
+    // the floating surface from the content underneath it.
+    out property <color> popup-edge: UiTheme.pick(#0000002E, #FFFFFF26);
 }
 
 export component FlatSurface inherits Rectangle {

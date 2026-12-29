@@ -378,7 +378,7 @@ export component CompactComboBox inherits FlatSurface {
             height: parent.height * root.popup-progress;
             opacity: root.popup-progress;
             background: UiTheme.surface;
-            outline-color: root.normal-outline-color;
+            outline-color: UiSurface.popup-edge;
             border-radius: UiRadius.menu;
             clip: true;
             Flickable {
@@ -434,7 +434,7 @@ export component CompactComboBox inherits FlatSurface {
                 height: parent.height;
                 background: transparent;
                 clip: true;
-                outline-color: root.normal-outline-color;
+                outline-color: UiSurface.popup-edge;
                 border-radius: UiRadius.menu;
                 z: 2;
             }

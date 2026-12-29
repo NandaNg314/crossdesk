@@ -212,6 +212,10 @@ export component GalleryNetworkDialog inherits Rectangle {
     in property <string> controller-system;
     private property <length> row-height: 98px;
     private property <length> list-height: max(2, min(root.devices.length, 6)) * root.row-height;
+    // The 14px Fluent scrollbar track lives inside the 12px right margin, so
+    // the header and every row share the same right edge.
+    private property <length> scrollbar-gutter: 14px;
+    private property <length> row-width: self.width - 24px - self.scrollbar-gutter;
     private property <int> hovered-index: -1;
     private property <length> hovered-badge-x;
     callback close();
@@ -249,7 +253,7 @@ export component GalleryNetworkDialog inherits Rectangle {
             font-size: 11px; color: WorkbenchStyle.muted-text; overflow: elide;
         }
         NetworkRow {
-            x: 12px; y: 78px; width: parent.width - 38px; height: 30px;
+            x: 12px; y: 78px; width: root.row-width; height: 30px;
             heading: true; background: UiTheme.neutral-fill(#f3f5f8); border-radius: UiRadius.control;
             device: {
                 name: GalleryStrings.texts[53],
@@ -258,7 +262,7 @@ export component GalleryNetworkDialog inherits Rectangle {
         list := ScrollView {
             x: 12px; y: 108px; width: parent.width - 24px;
             height: parent.height - self.y - 12px;
-            content-width: self.width - 14px;
+            content-width: root.row-width;
             content-height: max(self.height, root.devices.length * root.row-height);
             horizontal-scrollbar-policy: always-off;
             vertical-scrollbar-policy: as-needed;

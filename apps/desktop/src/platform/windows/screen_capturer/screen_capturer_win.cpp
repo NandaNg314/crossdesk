@@ -545,6 +545,43 @@ bool ScreenCapturerWin::PrepareUnattendedDisplay() {
   return !name.empty();
 }
 
+bool ScreenCapturerWin::DeferHeadlessCapture() {
+  // GUI 宿主不得在空闲时安装驱动或弹提权提示；只有控制台会话且确实没有可用
+  // 显示器时才把失败的采集后端延迟处理。
+  if (unattended_host_ || GetWindowsPrivacyOutputState() != PrivacyOutputState::inactive ||
+      GetSystemMetrics(SM_REMOTESESSION) || !IsCurrentProcessSession(WTSGetActiveConsoleSessionId()))
+    return false;
+  bool unknown_empty = false;
+  const auto presence = DetectDisplayPresence(false, false, nullptr, &unknown_empty);
+  if (presence != DisplayPresence::headless && !unknown_empty) return false;
+
+  // 跨拔插/重连保留已协商的流 ID；零尺寸可避免输入与采集落到过期显示器上，
+  // 直到后续有后端重新绑定。
+  std::unique_ptr<ScreenCapturer> previous;
+  {
+    std::lock_guard impl_lock(impl_mutex_);
+    previous = std::move(impl_);
+    dxgi_delivery_.reset();
+    std::lock_guard alias_lock(alias_mutex_);
+    stream_id_alias_.clear();
+    handle_to_canonical_index_.clear();
+    backend_to_canonical_.clear();
+    replacement_display_name_.clear();
+    replacement_display_slot_ = -1;
+    if (canonical_displays_.empty()) {
+      canonical_displays_.emplace_back(nullptr, MakeDisplayStreamId(0), true, 0, 0, 0, 0);
+      monitor_index_.store(0);
+    } else {
+      for (auto& display : canonical_displays_)
+        display = DisplayInfo(nullptr, display.name, display.is_primary, 0, 0, 0, 0);
+    }
+  }
+  ReleaseNativeCursor();
+  last_capture_retry_tick_ = GetTickCount64();
+  LOG_INFO("Windows capturer: waiting for a physical or virtual display");
+  return true;
+}
+
 void ScreenCapturerWin::NotifyPrivacyCapture(bool running) {
   if (privacy_)
     privacy_->CaptureChanged(running);
@@ -717,6 +754,7 @@ int ScreenCapturerWin::Init(const int fps, cb_desktop_data cb) {
     return 0;
   }
 
+  if (DeferHeadlessCapture()) return 0;
   LOG_ERROR("Windows capturer: DXGI/WGC/GDI initialization failed, ret={}", ret);
   return -1;
 }
@@ -1084,10 +1122,12 @@ int ScreenCapturerWin::Start(bool show_cursor) {
                              BindIsolatedDisplay(requested_monitor);
   // Startup and recovery both stop trying backends when the session ends.
   running_.store(true, std::memory_order_relaxed);
+  bool backend_started = false;
   if (user_desktop) {
     // Input can still reset the display on reconnect. Keep the stopped
     // backend intact until PrepareBackend swaps it under impl_mutex_.
-    if (!display_ready || !StartPreferredBackend(requested_monitor)) {
+    backend_started = display_ready && StartPreferredBackend(requested_monitor);
+    if (!display_ready || (!backend_started && !DeferHeadlessCapture())) {
       running_.store(false, std::memory_order_relaxed);
       if (pre_privacy_monitor_ >= 0) RestorePrivacyStreamMapping();
       LOG_ERROR("Windows capturer: DXGI/WGC/GDI could not start");
@@ -1102,7 +1142,7 @@ int ScreenCapturerWin::Start(bool show_cursor) {
     LOG_INFO("Windows capturer: deferring normal capture until the user "
              "desktop is available");
   }
-  NotifyPrivacyCapture(user_desktop);
+  NotifyPrivacyCapture(backend_started);
   capture_task_ = std::async(std::launch::async,
       &ScreenCapturerWin::SecureDesktopCaptureLoop, this, !user_desktop);
   return 0;
@@ -1540,6 +1580,8 @@ bool ScreenCapturerWin::RestartCaptureBackendAfterSecureDesktop(bool isolated) {
     NotifyPrivacyCapture(true);
     return true;
   }
+  // 结束安全桌面重启阶段，让常规显示探测在最后一台显示器消失时重新拉起虚拟屏。
+  if (!isolated && DeferHeadlessCapture()) return true;
   LOG_WARN("Windows capturer: all backend restart attempts failed");
   ReleaseNativeCursor();
   return false;
@@ -1702,7 +1744,7 @@ void ScreenCapturerWin::CheckDisplayPresence(ULONGLONG now) {
     std::lock_guard lock(alias_mutex_);
     target_ready = !current.empty() && current == replacement_display_name_;
   }
-  const bool missing = headless || (console_unknown && unknown_empty && using_gdi) ||
+  const bool missing = headless || (console_unknown && unknown_empty && (using_gdi || !impl_)) ||
                        (owns_display && !target_ready);
   if (headless_recovery_.ShouldProvision(now, missing, provisioning, target_ready)) {
     if (!running_.load(std::memory_order_relaxed)) return;
@@ -1793,8 +1835,9 @@ void ScreenCapturerWin::CheckCaptureProgress(ULONGLONG now) {
   // outputs. Resume normal recovery once the isolated backend is bound.
   if (pre_privacy_monitor_ >= 0 && !privacy_virtual_capture_.load()) return;
   if (!impl_) {
-    // Both fallbacks failed after retiring DXGI. Keep retrying in the normal
-    // backend order without spinning on every management tick.
+    // 无显示器启动与 DXGI 恢复失败都会留下空后端；先等虚拟屏置备线程完成，
+    // 再把新输出绑定到后端，避免每轮管理 tick 空转。
+    if (virtual_display_busy_.load(std::memory_order_acquire)) return;
     if (now < last_capture_retry_tick_ || now - last_capture_retry_tick_ < kCaptureStallTimeoutMs)
       return;
     last_capture_retry_tick_ = now;

@@ -127,6 +127,7 @@
 #include <minirtc.h>
 #include "ui/announcement_text.h"
 #include "ui/model_update.h"
+#include "ui/progress_text.h"
 #include "ui/release_notes_text.h"
 #include "ui/ui_localization.h"
 #include "ui/ui_theme.h"
@@ -665,16 +666,6 @@ std::string FormatResolution(int width, int height) {
   return std::to_string(width) + " × " + std::to_string(height);
 }
 
-std::string FormatCountdown(long long seconds) {
-  char time[32];
-  if (seconds >= 3600)
-    std::snprintf(time, sizeof(time), "%lld:%02lld:%02lld", seconds / 3600, seconds / 60 % 60,
-                  seconds % 60);
-  else
-    std::snprintf(time, sizeof(time), "%02lld:%02lld", seconds / 60, seconds % 60);
-  return time;
-}
-
 std::string FormatBitrate(uint32_t bits_per_second) {
   char text[48];
   if (bits_per_second < 1000) {
@@ -687,32 +678,12 @@ std::string FormatBitrate(uint32_t bits_per_second) {
   return text;
 }
 
-std::string FormatTransferRate(uint32_t bits_per_second) {
-  return bits_per_second == 0 ? std::string{} : FormatBitrate(bits_per_second);
-}
-
 std::string FormatLossRate(float loss_rate) {
   if (loss_rate < 0.01f) {
     return "0%";
   }
   char text[24];
   std::snprintf(text, sizeof(text), "%.0f%%", loss_rate * 100.0f);
-  return text;
-}
-
-std::string FormatFileSize(uint64_t bytes) {
-  char text[48];
-  if (bytes < 1024) {
-    std::snprintf(text, sizeof(text), "%llu B",
-                  static_cast<unsigned long long>(bytes));
-  } else if (bytes < 1024 * 1024) {
-    std::snprintf(text, sizeof(text), "%.2f KB", bytes / 1024.0);
-  } else if (bytes < 1024ULL * 1024ULL * 1024ULL) {
-    std::snprintf(text, sizeof(text), "%.2f MB", bytes / (1024.0 * 1024.0));
-  } else {
-    std::snprintf(text, sizeof(text), "%.2f GB",
-                  bytes / (1024.0 * 1024.0 * 1024.0));
-  }
   return text;
 }
 
@@ -3065,8 +3036,7 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
     }
   });
   main->window().on_close_requested([this, main] {
-    // Closing DeskHub disconnects its remote sessions. The connection window
-    // still minimizes to the tray without terminating the application.
+    // 只有 DeskHub 独占的会话才会随其窗口关闭而结束；连接窗口仍然最小化到托盘。
     if (main->get_gallery_mode()) CloseGalleryWindow();
     else MinimizeMainWindowToTray();
     return slint::CloseRequestResponse::HideWindow;
@@ -4162,6 +4132,7 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
     if (!props->connection_established_) {
       return;
     }
+    props->resume_audio_after_wall_ = false;
     if (props->audio_capture_button_pressed_)
       MuteRemoteAudio(props);
     else
@@ -5916,10 +5887,10 @@ void GuiApplication::SyncMainWindow() {
       signature_builder << connection.controller_id << '\0' << connection.connected_at << '\n';
       continue;
     }
+    const auto online = device_presence_cache_.GetOnline(connection.remote_id);
     signature_builder << group_labels[connection.remote_id] << '\0'
-                      << device_presence_cache_.IsOnline(connection.remote_id)
-                      << '\0' << is_connected(connection.remote_id)
-                      << '\n';
+                      << online.has_value() << online.value_or(false) << '\0'
+                      << is_connected(connection.remote_id) << '\n';
   }
   const std::string signature = signature_builder.str();
   if (ui_->recent_model_signature == signature) {
@@ -5959,8 +5930,10 @@ void GuiApplication::SyncMainWindow() {
     if (item.lan)
       item.endpoint = UiText(lan::FormatEndpoint(connection.lan.address,
                                                  connection.lan.port));
-    item.online =
-        !item.lan && device_presence_cache_.IsOnline(connection.remote_id);
+    const auto online = item.lan ? std::nullopt
+                                 : device_presence_cache_.GetOnline(connection.remote_id);
+    item.online = online.value_or(false);
+    item.presence_known = online.has_value();
     item.connected = is_connected(connection.remote_id);
     if (save_previews && !connection.image_path.empty()) {
       const auto path = connection.image_path.string();
@@ -6894,9 +6867,8 @@ void GuiApplication::SyncStreamRecovery(StreamView& view) {
 void GuiApplication::InitializeStreamWindow(StreamView& view) {
   auto& stream = view.window;
   ui_theme::Apply(stream, config_center_->GetThemePreference());
-  // A DeskHub preview starts without input. Opening its control window
-  // promotes it to interactive use unless the user chose view-only mode.
-  if (view.session->wall_managed_ && !view.session->view_only_) {
+  // DeskHub 可能在这个预览窗口被请求打开后已经关闭，因此不再依赖 wall_managed_。
+  if (!view.session->view_only_) {
     view.session->control_mouse_ = true;
     view.session->enable_mouse_control_ = true;
     if (ui_->gallery_control_id == view.session->remote_id_)
@@ -9327,8 +9299,10 @@ void GuiApplication::SyncFileTransferNotifications() {
 
   auto& ids = ui_->visible_transfer_ids;
   ids.clear();
-  uint64_t bytes = 0, total = 0, rate = 0;
-  size_t active = 0, failed = 0, cancelled = 0, done_files = 0, file_count = 0;
+  uint64_t bytes = 0, total = 0, remaining = 0;
+  double rate = 0;
+  size_t active = 0;
+  gui_detail::FileTransferState::FileCounts totals;
   bool receiver_at_limit = false;
   ui_->transfer_details_peer.clear();
   std::erase_if(ui_->transfer_notifications, [&](const auto& item) {
@@ -9355,16 +9329,17 @@ void GuiApplication::SyncFileTransferNotifications() {
     }
     ids.push_back(id);
     receiver_at_limit |= info.receiver_at_limit;
-    failed += info.batch ? std::max(size_t(info.status == Status::Failed), info.batch->failed)
-                         : size_t(info.status == Status::Failed);
-    cancelled += info.batch ? info.batch->cancelled : size_t(info.status == Status::Cancelled);
+    info.CountFiles(totals);
     if (info.status != Status::Failed && info.status != Status::Cancelled && info.status != Status::Completed)
       ++active;
     total += info.file_size;
     bytes += info.sent_bytes;
-    rate += info.rate_bps;
-    done_files += info.batch ? info.batch->completed : size_t(info.status == Status::Completed);
-    file_count += info.batch ? info.batch->files : 1;
+    if (info.Transferring()) {
+      rate += info.rate_bps;
+      remaining += info.RemainingBytes();
+    } else if (info.status == Status::Queued) {
+      remaining += info.RemainingBytes();
+    }
     if (ui_->transfer_details_peer.empty() && transfers_.BrowserSupported(info.remote_id) &&
         transfers_.BrowserConnected(info.remote_id))
       ui_->transfer_details_peer = info.remote_id;
@@ -9426,19 +9401,26 @@ void GuiApplication::SyncFileTransferNotifications() {
     });
   }
   auto& component = *ui_->transfer_window;
-  const bool completed = !active && !failed && !cancelled;
+  const bool completed = !active && !totals.failed && !totals.cancelled;
   ui::FileTransferEntry entry;
   auto count = localization::Literal("{0} / {1} 个文件", localization_language_index_);
-  for (const auto& [key, value] : {std::pair{"{0}", done_files}, std::pair{"{1}", file_count}})
+  for (const auto& [key, value] : {std::pair{"{0}", totals.completed}, std::pair{"{1}", totals.files}})
     if (const auto pos = count.find(key); pos != std::string::npos) count.replace(pos, 3, std::to_string(value));
   entry.name = UiText(first.file_name + (ids.size() > 1 ? " +" + std::to_string(ids.size() - 1) : ""));
-  auto status = ids.size() == 1 && first.status == Status::Queued
-      ? std::string(localization::queued[localization_language_index_]) : count;
-  if (failed) status += " · " + std::to_string(failed) + " " + localization::failed[localization_language_index_];
-  if (cancelled) status += " · " + std::to_string(cancelled) + " " + localization::cancelled[localization_language_index_];
+  auto status = count;
+  if (ids.size() == 1 && first.status == Status::Queued)
+    status = totals.waiting ? FormatQueuedFiles(totals.waiting, localization_language_index_)
+                            : localization::Literal("正在准备", localization_language_index_);
+  else if (totals.waiting)
+    status += " · " + FormatQueuedFiles(totals.waiting, localization_language_index_);
+  if (totals.failed) status += " · " + std::to_string(totals.failed) + " " + localization::failed[localization_language_index_];
+  if (totals.cancelled) status += " · " + std::to_string(totals.cancelled) + " " + localization::cancelled[localization_language_index_];
   entry.status = UiText(status);
   entry.progress = completed ? 1.f : total ? std::clamp(float(bytes) / total, 0.f, 1.f) : 0.f;
-  entry.speed = UiText(FormatTransferRate(static_cast<uint32_t>(std::min<uint64_t>(rate, UINT32_MAX))));
+  if (totals.transferring) {
+    entry.speed = UiText(FormatTransferRate(rate));
+    entry.remaining_time = UiText(FormatTransferRemaining(remaining, rate, localization_language_index_));
+  }
   entry.size = UiText(FormatFileSize(bytes) + " / " + FormatFileSize(total));
   component->set_entry(entry);
   component->set_failure_reason(receiver_at_limit
@@ -9453,8 +9435,8 @@ void GuiApplication::SyncFileTransferNotifications() {
   component->set_heading(UiText(localization::file_transfer_progress[localization_language_index_]));
   component->set_transferring(active > 0);
   component->set_completed(completed);
-  component->set_failed(failed > 0);
-  component->set_cancelled(cancelled && !active);
+  component->set_failed(totals.failed > 0);
+  component->set_cancelled(totals.cancelled && !active);
   component->set_can_open(!ui_->transfer_details_peer.empty());
   component->set_can_cancel(ids.size() == 1 && !first.batch && !first.receiving &&
       (first.status == Status::Queued || first.status == Status::Sending));
@@ -9725,6 +9707,7 @@ void GuiApplication::StopIdConnections() {
   if (!managed_host_frontend_) CloseConnectionPeer();
   else announcements_.Reset();
 #ifdef _WIN32
+  CloseDetachedPresence();
   local_reconnect_deadline_ = 0;
   local_reconnect_on_attach_ = false;
 #endif
@@ -10503,9 +10486,13 @@ void GuiApplication::DisconnectSession(const std::string& id) {
     ui_->gallery_auth_id.clear();
     show_connection_status_window_ = false;
   }
-  if (!props) {
-    return;
-  }
+  if (!props) return;
+  RemoveRemoteSession(props);
+  if (connection_dialog_target_ == remote_id) connection_dialog_target_.clear();
+}
+
+void GuiApplication::RemoveRemoteSession(const std::shared_ptr<RemoteSession>& props) {
+  const auto& remote_id = props->remote_id_;
   if (controlled_remote_id_ == remote_id || ui_->gallery_control_id == remote_id)
     ReleaseControl();
   else if (!gallery_group_control_id_.empty())
@@ -10517,7 +10504,6 @@ void GuiApplication::DisconnectSession(const std::string& id) {
     std::unique_lock lock(remote_sessions_mutex_);
     remote_sessions_.erase(remote_id);
   }
-  if (connection_dialog_target_ == remote_id) connection_dialog_target_.clear();
 }
 
 void GuiApplication::ResetPointerMotion() {
@@ -11428,7 +11414,11 @@ void GuiApplication::ShowGalleryWindow() {
       for (const auto& [_, props] : remote_sessions_)
         if (props && !props->closing_) sessions.push_back(props);
     }
-    for (const auto& props : sessions) MuteRemoteAudio(props);
+    for (const auto& props : sessions) {
+      props->resume_audio_after_wall_ =
+          props->stream_window_open_ && props->audio_capture_button_pressed_;
+      MuteRemoteAudio(props);
+    }
     // The original monitor may have disappeared while DeskHub was hidden.
     if (!ui_->gallery_shown || (!ui_->gallery_window.wall_maximized &&
                                 !ui_->gallery_window.wall_fullscreen)) {
@@ -11461,26 +11451,28 @@ void GuiApplication::CloseGalleryWindow() {
     ui_->wall->invoke_lan_cancel_connect();
     ui_->wall->set_lan_open(false);
   }
-  ReleaseControl();
-  // Snapshot all receivers, not just the current wall page/group. Include
-  // requests without a live session so no queued work can reconnect on close.
-  std::set<std::string> disconnect_ids;
+  if (!ui_->gallery_control_id.empty()) ReleaseControl();
+  // 前台的重新连接或在线探测可能指向与壁纸请求同一台设备，因此按来源（后台模式）
+  // 取消壁纸请求，绝不能仅按设备 ID 一刀切断开。
+  ui_->batch_operations.clear();
+  const auto background = [](const auto& entry) { return entry.second.mode.background; };
+  std::erase_if(pending_reconnects_, background);
+  std::erase_if(reconnect_errors_, background);
+  std::vector<std::shared_ptr<RemoteSession>> wall_only;
   {
     std::shared_lock lock(remote_sessions_mutex_);
-    for (const auto& [id, _] : remote_sessions_) disconnect_ids.insert(id);
+    for (const auto& [_, props] : remote_sessions_) {
+      if (!props->stream_window_open_) {
+        wall_only.push_back(props);
+        continue;
+      }
+      // 最小化窗口仍持有自己的会话；在 SyncGallery 计算下一个订阅前先解除预览限制。
+      if (props->wall_managed_.exchange(false)) props->preview_needs_sync_ = true;
+      if (std::exchange(props->resume_audio_after_wall_, false) && !props->closing_)
+        props->audio_capture_button_pressed_ = true;
+    }
   }
-  for (const auto& [id, _] : pending_reconnects_) disconnect_ids.insert(id);
-  for (const auto& operation : ui_->batch_operations)
-    disconnect_ids.insert(operation.id);
-  {
-    std::lock_guard lock(pending_presence_probe_mutex_);
-    if (!pending_presence_remote_id_.empty())
-      disconnect_ids.insert(pending_presence_remote_id_);
-  }
-  // Reuse explicit disconnect: cancel retries, release input/media resources,
-  // and queue peer teardown without waiting for the transport on the UI thread.
-  for (const auto& id : disconnect_ids) DisconnectSession(id);
-  need_to_rejoin_ = false;
+  for (const auto& props : wall_only) RemoveRemoteSession(props);
   ui_->wall->invoke_reset_gallery_transient();
   ui_->wall->set_alias_open(false);
   ui_->wall->set_rename_group_open(false);
@@ -11493,7 +11485,7 @@ void GuiApplication::CloseGalleryWindow() {
   ResetSettingsUi(true);
   ui_->gallery_requested_auth.clear();
   ui_->gallery_auth_id.clear();
-  show_connection_status_window_ = false;
+  // 同一个连接对话框也承载主窗口发起的待连接请求，因此关闭壁纸时不要强行关掉它。
   SyncConnectionDialog();
   SyncWindowGeometry(true);
   ui_->gallery_transition.Cancel();
@@ -11933,7 +11925,9 @@ void GuiApplication::GalleryAction(const std::string& action,
       device.id = UiText(id);
       if (direct) device.endpoint = UiText(lan::FormatEndpoint(recent.lan.address, recent.lan.port));
       device.name = UiText(settings_.RecentConnectionDisplayName(recent));
-      device.online = !direct && device_presence_cache_.IsOnline(id);
+      const auto online = direct ? std::nullopt : device_presence_cache_.GetOnline(id);
+      device.online = online.value_or(false);
+      device.presence_known = online.has_value();
       device.added = wall.Contains(id);
       device.selected = device.added;
       if (!device.added) ++available;
@@ -12073,6 +12067,7 @@ void GuiApplication::GalleryAction(const std::string& action,
         if (auto props = FindRemoteSession(id);
             props && !props->closing_ &&
             props->connection_status_ == MiniRtcConnectionConnected) {
+          props->resume_audio_after_wall_ = false;
           if (action == "mute") {
             MuteRemoteAudio(props);
           } else {
@@ -12432,12 +12427,15 @@ void GuiApplication::SyncGallery() {
     for (size_t i = 0; i < ui_->gallery_recent_model->row_count(); ++i) {
       auto device = *ui_->gallery_recent_model->row_data(i);
       const auto props = device.endpoint.empty() ? nullptr : FindRemoteSession(std::string(device.id));
-      const bool online = device.endpoint.empty()
-          ? device_presence_cache_.IsOnline(std::string(device.id))
-          : props && props->connection_status_ == MiniRtcConnectionConnected && !props->closing_;
+      const auto presence = device.endpoint.empty()
+          ? device_presence_cache_.GetOnline(std::string(device.id)) : std::nullopt;
+      const bool online = presence.value_or(false) ||
+          (props && props->connection_status_ == MiniRtcConnectionConnected && !props->closing_);
       const bool added = ui_->gallery.Contains(std::string(device.id));
-      if (device.online != online || device.added != added) {
+      if (device.online != online || device.presence_known != presence.has_value() ||
+          device.added != added) {
         device.online = online;
+        device.presence_known = presence.has_value();
         if (device.added != added) device.selected = added;
         device.added = added;
         ui_->gallery_recent_model->set_row_data(i, device);

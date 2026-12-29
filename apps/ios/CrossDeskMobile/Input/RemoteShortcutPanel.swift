@@ -9,17 +9,10 @@ struct RemoteShortcutPanel: View {
     let dismiss: () -> Void
     let manage: () -> Void
     @State private var category = "common"
-    @State private var page = 0
     private let groups = ["common", "keys", "system", "mine"]
     private let labels = ["常用", "按键", "系统", "我的"]
     private var platform: String { session.remotePlatform.rawValue }
     private var items: [RemoteShortcut] { store.items(platform: platform).filter { $0.group == category } }
-
-    private static let keybedBackground = Color(red: 0x12 / 255.0, green: 0x12 / 255.0, blue: 0x15 / 255.0)
-    private static let cardFill = Color(red: 0x1E / 255.0, green: 0x1E / 255.0, blue: 0x24 / 255.0)
-    private static let cardHairline = Color.white.opacity(0.08)
-    private static let primaryText = Color(red: 0xED / 255.0, green: 0xED / 255.0, blue: 0xEF / 255.0)
-    private static let mutedText = Color(red: 0x98 / 255.0, green: 0x98 / 255.0, blue: 0xA0 / 255.0)
 
     var body: some View {
         VStack(spacing: 0) {
@@ -45,47 +38,47 @@ struct RemoteShortcutPanel: View {
                     }.frame(maxWidth: .infinity, alignment: .leading)
                 }
                 GeometryReader { geometry in
-                  ScrollView {
-                    if items.isEmpty {
-                        Text(NSLocalizedString(!RemoteShortcut.platforms.contains(platform) ? "等待远端平台信息" : category == "system" ? "选择桌面方案以加载系统预设" : "还没有自定义快捷键", comment: ""))
-                            .font(.footnote).foregroundStyle(Self.mutedText).frame(maxWidth: .infinity).padding(.vertical, 16)
-                    } else {
-                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 3), spacing: 6) {
-                            ForEach(Array(items.dropFirst(page * 6).prefix(6))) { item in
-                                Button {
-                                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                                    session.sendShortcut(item)
-                                } label: {
-                                    VStack(spacing: 3) {
-                                        Text(item.title).font(.subheadline.weight(.medium))
-                                            .foregroundStyle(Self.primaryText)
-                                        Text(item.chord).font(.caption2).foregroundStyle(Self.mutedText)
-                                    }
-                                    .multilineTextAlignment(.center)
-                                    .frame(maxWidth: .infinity, minHeight: max(44, (geometry.size.height - (session.keyboardInputStatus.isEmpty ? 6 : 34)) / 2))
-                                    .background(Self.cardFill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Self.cardHairline))
-                                }.disabled(!session.isConnected)
-                                .accessibilityLabel(item.title + ", " + item.chord)
+                    ScrollView {
+                        if items.isEmpty {
+                            Text(NSLocalizedString(!RemoteShortcut.platforms.contains(platform) ? "等待远端平台信息" : category == "system" ? "选择桌面方案以加载系统预设" : "还没有自定义快捷键", comment: ""))
+                                .font(.footnote).foregroundStyle(FloatingGlass.textSecondary).frame(maxWidth: .infinity).padding(.vertical, 16)
+                        } else {
+                            // 按可用宽度自适应 3–6 列，全量展示不再分页。
+                            let columnCount = max(3, min(6, Int((geometry.size.width + 6) / 112)))
+                            let columns = Array(repeating: GridItem(.flexible(), spacing: 6), count: columnCount)
+                            LazyVGrid(columns: columns, spacing: 6) {
+                                ForEach(items) { item in
+                                    Button {
+                                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                        session.sendShortcut(item)
+                                    } label: {
+                                        VStack(spacing: 3) {
+                                            Text(item.title).font(.subheadline.weight(.medium))
+                                                .foregroundStyle(RemoteKeyboardPalette.keyText)
+                                                .lineLimit(2)
+                                                .minimumScaleFactor(0.8)
+                                            Text(item.chord).font(.caption2).foregroundStyle(FloatingGlass.textSecondary)
+                                                .lineLimit(1)
+                                                .minimumScaleFactor(0.75)
+                                        }
+                                        .multilineTextAlignment(.center)
+                                        .frame(maxWidth: .infinity, minHeight: 56)
+                                        .padding(.horizontal, 4)
+                                        .background(RemoteKeyboardPalette.characterKey, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(FloatingGlass.cardBorder))
+                                    }.disabled(!session.isConnected)
+                                    .accessibilityLabel(item.title + ", " + item.chord)
+                                }
                             }
                         }
+                        if !session.keyboardInputStatus.isEmpty {
+                            Text(session.keyboardInputStatus).font(.caption).foregroundStyle(FloatingGlass.textSecondary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
                     }
-                    if !session.keyboardInputStatus.isEmpty {
-                        Text(session.keyboardInputStatus).font(.caption).foregroundStyle(Self.mutedText)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                }
                 }
                 HStack(spacing: 6) {
-                    if items.count > 6 {
-                        Button { page = max(0, page - 1) } label: { Image(systemName: "chevron.left").frame(width: 44, height: 44) }
-                            .disabled(page == 0).accessibilityLabel(NSLocalizedString("上一页", comment: ""))
-                        Text("\(page + 1) / \((items.count + 5) / 6)").font(.caption).foregroundStyle(Self.primaryText)
-                        Button { page += 1 } label: { Image(systemName: "chevron.right").frame(width: 44, height: 44) }
-                            .disabled((page + 1) * 6 >= items.count).accessibilityLabel(NSLocalizedString("下一页", comment: ""))
-                    } else {
-                        Text(RemoteShortcut.platformName(platform)).font(.caption).foregroundStyle(Self.mutedText)
-                    }
+                    Text(RemoteShortcut.platformName(platform)).font(.caption).foregroundStyle(FloatingGlass.textSecondary)
                     Spacer(minLength: 0)
                     Button(NSLocalizedString("管理与自定义", comment: ""), action: manage)
                         .font(.subheadline).foregroundStyle(MobileTheme.accent).frame(minHeight: 44)
@@ -97,10 +90,7 @@ struct RemoteShortcutPanel: View {
         }
         .preferredColorScheme(.dark)
         .buttonStyle(.plain)
-        .background(Self.keybedBackground)
-        .onValueChange(of: category) { _ in page = 0 }
-        .onValueChange(of: platform) { _ in page = 0 }
-        .onValueChange(of: store.revision) { _ in page = min(page, max(0, (items.count - 1) / 6)) }
+        .background(RemoteKeyboardPalette.background)
     }
 }
 

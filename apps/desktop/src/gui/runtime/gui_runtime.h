@@ -435,6 +435,12 @@ class GuiRuntime : protected gui_detail::GuiState {
   friend class DeviceRegistration;
   std::atomic<std::shared_ptr<DeviceRegistration>> registration_;
   int StartDeviceRegistration(const std::string& diagnostics, const std::string& announcements);
+  // 另一个 Windows 用户会话里的前台界面可以以控制端身份查询设备在线状态，
+  // 但绝不能接管服务的设备注册身份，也不能开启被控端命令。
+  std::shared_ptr<PeerEventHandler> detached_presence_;
+  std::chrono::steady_clock::time_point detached_presence_retry_{};
+  void UpdateDetachedPresence(bool other_session_online);
+  void CloseDetachedPresence();
   IdSessionRouter id_router_{*this};
   std::map<std::string, EndpointRoute> endpoint_routes_;
   bool endpoint_transport_configured_ = false;

@@ -101,8 +101,23 @@ enum VideoAdaptationPolicy: String, CaseIterable, Identifiable, Codable {
 
 struct MobileSessionPreferences: Codable {
     struct OrbPlacement: Codable {
+        static let margin: CGFloat = 39
         let dockedLeading: Bool
-        let y: CGFloat
+        private let y: CGFloat
+        private let verticalFraction: CGFloat?
+
+        init(dockedLeading: Bool, y: CGFloat, height: CGFloat) {
+            self.dockedLeading = dockedLeading
+            self.y = y
+            let travel = height - 2 * Self.margin
+            verticalFraction = travel > 0 ? min(max((y - Self.margin) / travel, 0), 1) : nil
+        }
+
+        func centerY(in height: CGFloat) -> CGFloat {
+            // Older profiles saved only the absolute center.
+            guard let verticalFraction else { return y }
+            return Self.margin + verticalFraction * max(0, height - 2 * Self.margin)
+        }
     }
 
     private static let orbPlacementKey = "crossdesk.mobile.status-orb-placement"
@@ -124,6 +139,16 @@ struct MobileSessionPreferences: Codable {
     }
     // Older profiles have no placement and use the default control positions.
     var statusOrbPlacement: OrbPlacement?
+    private var storedAudioEnabled: Bool?
+    var audioEnabled: Bool {
+        get { storedAudioEnabled ?? true }
+        set { storedAudioEnabled = newValue }
+    }
+    private var storedClipboardSync: Bool?
+    var clipboardSync: Bool {
+        get { storedClipboardSync ?? true }
+        set { storedClipboardSync = newValue }
+    }
     var manualMouseBarCenter: CGPoint?
     var collapsedMouseCenter: CGPoint?
     private var storedFixedMousePointer: Bool?
@@ -163,10 +188,13 @@ struct MobileSessionPreferences: Codable {
     private var storedAutoRotate: Bool?
     private var storedOrientation: SessionOrientation?
     var orientation: SessionOrientation {
-        if let storedOrientation { return storedOrientation }
-        // Only the original landscape switch explicitly requested landscape.
-        if let storedAutoRotate { return storedAutoRotate ? .automatic : .portrait }
-        return UserDefaults.standard.bool(forKey: "crossdesk.mobile.auto-landscape") ? .landscapeRight : .automatic
+        get {
+            if let storedOrientation { return storedOrientation }
+            // Only the original landscape switch explicitly requested landscape.
+            if let storedAutoRotate { return storedAutoRotate ? .automatic : .portrait }
+            return UserDefaults.standard.bool(forKey: "crossdesk.mobile.auto-landscape") ? .landscapeRight : .automatic
+        }
+        set { storedOrientation = newValue }
     }
     @MainActor var autoRotate: Bool {
         get { orientation == .automatic }
@@ -198,6 +226,22 @@ struct MobileSessionPreferences: Codable {
             storedSavedVideoMaxBitrateBps = (0...RemoteVideoSettings.maxBitrateLimitBps).contains(newValue) ? newValue : 0
         }
     }
+    private var storedFillScreen: Bool?
+    var fillScreen: Bool {
+        get { storedFillScreen ?? false }
+        set { storedFillScreen = newValue }
+    }
+    // 旧数据缺少字段时回落到 Android 对齐的默认弹道参数。
+    private var storedPointerSensitivity: Double?
+    var pointerSensitivity: Double {
+        get { PointerBallistics.clampSensitivity(storedPointerSensitivity ?? PointerBallistics.defaultSensitivity) }
+        set { storedPointerSensitivity = PointerBallistics.clampSensitivity(newValue) }
+    }
+    private var storedPointerAcceleration: Bool?
+    var pointerAcceleration: Bool {
+        get { storedPointerAcceleration ?? PointerBallistics.defaultAcceleration }
+        set { storedPointerAcceleration = newValue }
+    }
 
     static var global: Self {
         let defaults = UserDefaults.standard
@@ -224,6 +268,8 @@ struct MobileSessionPreferences: Codable {
                     storedVirtualMouseExpanded: defaults.object(forKey: "crossdesk.mobile.virtual-mouse-expanded") as? Bool,
                     storedGameMouseVisible: defaults.bool(forKey: "crossdesk.mobile.game-mouse-visible"),
                     statusOrbPlacement: orbPlacement,
+                    storedAudioEnabled: defaults.object(forKey: "crossdesk.mobile.audio-enabled") as? Bool,
+                    storedClipboardSync: defaults.object(forKey: "crossdesk.mobile.clipboard-sync") as? Bool,
                     manualMouseBarCenter: mouseBarCenter,
                     collapsedMouseCenter: collapsedMouseCenter,
                     storedFixedMousePointer: defaults.bool(forKey: "crossdesk.mobile.fixed-mouse-pointer"),
@@ -241,7 +287,10 @@ struct MobileSessionPreferences: Codable {
                     videoAdaptationPolicy: .saved,
                     savedVideoQuality: defaults.object(forKey: "crossdesk.mobile.video-quality") as? Int ?? -1,
                     savedVideoRate: RemoteVideoSettings.isValidFrameRate(rate) ? rate : 30,
-                    storedSavedVideoMaxBitrateBps: (0...RemoteVideoSettings.maxBitrateLimitBps).contains(maxBitrate) ? maxBitrate : 0)
+                    storedSavedVideoMaxBitrateBps: (0...RemoteVideoSettings.maxBitrateLimitBps).contains(maxBitrate) ? maxBitrate : 0,
+                    storedFillScreen: defaults.object(forKey: "crossdesk.mobile.fill-screen") as? Bool,
+                    storedPointerSensitivity: defaults.object(forKey: "crossdesk.mobile.pointer-sensitivity") as? Double,
+                    storedPointerAcceleration: defaults.object(forKey: "crossdesk.mobile.pointer-acceleration") as? Bool)
     }
 
     @discardableResult
@@ -280,6 +329,11 @@ struct MobileSessionPreferences: Codable {
         defaults.set(savedVideoQuality, forKey: "crossdesk.mobile.video-quality")
         defaults.set(savedVideoRate, forKey: "crossdesk.mobile.video-frame-rate")
         defaults.set(savedVideoMaxBitrateBps, forKey: "crossdesk.mobile.video-max-bitrate-bps")
+        defaults.set(audioEnabled, forKey: "crossdesk.mobile.audio-enabled")
+        defaults.set(clipboardSync, forKey: "crossdesk.mobile.clipboard-sync")
+        defaults.set(fillScreen, forKey: "crossdesk.mobile.fill-screen")
+        defaults.set(pointerSensitivity, forKey: "crossdesk.mobile.pointer-sensitivity")
+        defaults.set(pointerAcceleration, forKey: "crossdesk.mobile.pointer-acceleration")
     }
 }
 
@@ -723,6 +777,10 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
                 AppOrientation.setSessionOrientation(value.orientation)
             }
             preferences = value
+            if isConnected {
+                updateAudioPlayback()
+                updateClipboardSync()
+            }
         } else { objectWillChange.send() }
     }
 
@@ -774,9 +832,10 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
                 pendingKeymapFetchRequestId = nil
                 pendingKeymapFetchAnnounce = false
                 pendingKeymapUploadRequestId = nil
+                keymapSyncInFlight = false
                 floatingToastTask?.cancel()
                 floatingToastMessage = nil
-                setClipboardSync(false)
+                updateClipboardSync()
                 cancelWindowsUnlock()
                 stopMicrophone()
                 audioPlayer.setEnabled(false)
@@ -803,8 +862,8 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         didSet {
             bridge.viewOnly = viewOnly
             transfers.pauseSending(viewOnly || !isConnected)
+            updateClipboardSync()
             if viewOnly {
-                setClipboardSync(false)
                 remoteFiles.reset()
                 stopMicrophone()
                 cancelWindowsUnlock()
@@ -823,7 +882,6 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     @Published private(set) var microphoneSharing = false
     private var nextMicrophoneRequest: UInt32 = 0
     private var microphoneRestorePending = false
-    @Published var audioEnabled = true
     @Published private(set) var clipboardStatus = ""
     @Published private(set) var receivedClipboard = ""
     @Published private(set) var clipboardSyncEnabled = false
@@ -856,6 +914,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     private var pendingKeymapFetchRequestId: UInt32?
     private var pendingKeymapFetchAnnounce = false
     private var pendingKeymapUploadRequestId: UInt32?
+    @Published private(set) var keymapSyncInFlight = false
     private(set) var mappedTypingKeys = Set<Int>()
     private(set) var mappedShortcuts = Set<Int>()
 
@@ -894,10 +953,14 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
             return NSLocalizedString("电脑端存档读写失败，请检查被控端磁盘与权限", comment: "")
         case "frontend_unavailable":
             return NSLocalizedString("电脑端界面未就绪，请稍后重试", comment: "")
+        case "unsupported_op":
+            return NSLocalizedString("电脑端版本不支持按键方案同步，请升级被控端", comment: "")
         default:
             return NSLocalizedString(isUpload ? "上传按键方案失败，请重试" : "拉取按键方案失败，请重试", comment: "")
         }
     }
+
+    private static let keymapUploadByteLimit = 56000
 
     /// 方案 B：把本机按键方案上传到当前连接的电脑被控端存档中转。
     @MainActor func uploadKeymapToRemoteHost() {
@@ -907,6 +970,17 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         }
         guard !viewOnly else {
             showFloatingToast("仅观看模式下无法上传按键方案")
+            return
+        }
+        guard !keymapSyncInFlight else {
+            showFloatingToast(NSLocalizedString("正在同步按键方案，请稍候", comment: ""))
+            return
+        }
+        let localJSON = CrossDeskKeymapVault.localFloatingKeymapJSON()
+        let byteCount = localJSON.utf8.count
+        guard byteCount <= Self.keymapUploadByteLimit else {
+            showFloatingToast(String(format: NSLocalizedString("按键方案 %1$ld 字节，超过上限 %2$ld 字节，请精简后重试", comment: ""),
+                                     byteCount, Self.keymapUploadByteLimit))
             return
         }
         // Only the active platform can be cleared by an empty profile.
@@ -919,10 +993,12 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
             return
         }
         pendingKeymapUploadRequestId = requestId
+        keymapSyncInFlight = true
         bridge.sendKeymapVaultMessage(json) { [weak self, requestId] sent in
             guard let self, self.pendingKeymapUploadRequestId == requestId else { return }
             if !sent {
                 self.pendingKeymapUploadRequestId = nil
+                self.keymapSyncInFlight = false
                 self.showFloatingToast(NSLocalizedString("发送失败，请重试", comment: ""))
                 return
             }
@@ -931,6 +1007,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
                 try? await Task.sleep(nanoseconds: 6_000_000_000)
                 if let self, self.pendingKeymapUploadRequestId == requestId {
                     self.pendingKeymapUploadRequestId = nil
+                    self.keymapSyncInFlight = false
                     self.showFloatingToast(NSLocalizedString("电脑端未确认上传，请确认被控端已升级到 1.8.1", comment: ""))
                 }
             }
@@ -943,6 +1020,10 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
             if notifyIfEmpty { showFloatingToast(NSLocalizedString("请先连接到电脑再拉取按键方案", comment: "")) }
             return
         }
+        guard !keymapSyncInFlight else {
+            if notifyIfEmpty { showFloatingToast(NSLocalizedString("正在同步按键方案，请稍候", comment: "")) }
+            return
+        }
         var requestId: UInt32 = 0
         let vault = CrossDeskKeymapVault()
         guard let json = vault.buildGetRequest(requestId: &requestId) else {
@@ -951,11 +1032,13 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         }
         pendingKeymapFetchRequestId = requestId
         pendingKeymapFetchAnnounce = notifyIfEmpty
+        keymapSyncInFlight = true
         bridge.sendKeymapVaultMessage(json) { [weak self, requestId] sent in
             guard let self, self.pendingKeymapFetchRequestId == requestId else { return }
             if !sent {
                 self.pendingKeymapFetchRequestId = nil
                 self.pendingKeymapFetchAnnounce = false
+                self.keymapSyncInFlight = false
                 if notifyIfEmpty {
                     self.showFloatingToast(NSLocalizedString("拉取请求发送失败，请重试", comment: ""))
                 }
@@ -968,6 +1051,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
                 try? await Task.sleep(nanoseconds: 5_000_000_000)
                 if let self, self.pendingKeymapFetchRequestId == requestId {
                     self.pendingKeymapFetchRequestId = nil
+                    self.keymapSyncInFlight = false
                     let shouldAnnounce = self.pendingKeymapFetchAnnounce
                     self.pendingKeymapFetchAnnounce = false
                     if shouldAnnounce, self.isConnected {
@@ -988,6 +1072,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         // 上传回执：只处理本机刚发出的 PUT request_id，只提示结果，绝不覆盖本地设置（修 F1/F7）。
         if let pendingUpload = pendingKeymapUploadRequestId, requestId == pendingUpload {
             pendingKeymapUploadRequestId = nil
+            keymapSyncInFlight = false
             if ok {
                 showFloatingToast(NSLocalizedString("已上传到电脑中转存档", comment: ""))
             } else {
@@ -1001,6 +1086,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         let notifyIfEmpty = pendingKeymapFetchAnnounce
         pendingKeymapFetchRequestId = nil
         pendingKeymapFetchAnnounce = false
+        keymapSyncInFlight = false
         guard ok else {
             showFloatingToast(Self.vaultErrorMessage(error, isUpload: false))
             return
@@ -1019,7 +1105,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
                 showFloatingToast("无法保存拉取的悬浮按键方案")
                 return
             }
-            floatingKeymap.reloadFromDefaults()
+            floatingKeymap.reloadFromRemoteHost()
         }
 
         // 键盘映射按平台字段分别处理（修 F5/F6）：显式空串表示清空该平台全局映射并移除当前设备覆盖使其继承全局。
@@ -1156,7 +1242,10 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         pictureInPicture.playbackChanged = { [weak self] playing in
             self?.updateAudioPlayback(playing: playing)
         }
+        // PiP may finish closing after the foreground notification.
+        pictureInPicture.didStop = { [weak self] in self?.resumeClipboardSync() }
         pictureInPicture.failed = { [weak self] in
+            self?.resumeClipboardSync()
             self?.controlStatus = NSLocalizedString("画中画未能开启，请保持应用在前台后重试。", comment: "")
         }
         announcements.send = { [weak bridge] data, requestID in
@@ -1193,7 +1282,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         refreshRecentConnectionPresenceAfterForeground()
         refreshAnnouncements()
         resumeVideoAfterForeground()
-        syncLocalClipboard()
+        resumeClipboardSync()
     }
 
     func applicationDidEnterBackground() {
@@ -2282,7 +2371,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
 
     private func updateAudioPlayback(playing: Bool? = nil) {
         let playing = playing ?? !pictureInPicture.isPaused
-        let listening = hasNetworkConsent && isConnected && audioEnabled && playing
+        let listening = hasNetworkConsent && isConnected && preferences.audioEnabled && playing
         audioPlayer.setEnabled(listening)
         if hasNetworkConsent && isConnected { bridge.setAudioEnabled(listening) }
     }
@@ -2351,21 +2440,34 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     }
 
     func toggleAudio() {
-        audioEnabled.toggle()
+        editSessionPreferences { $0.audioEnabled.toggle() }
         updateAudioPlayback()
     }
 
     private var canSyncClipboard: Bool {
         appIsActive && UIApplication.shared.applicationState == .active &&
+            !pictureInPicture.isRendering && !pictureInPicture.isPaused &&
             hasNetworkConsent && isConnected && sessionVisible && !viewOnly
     }
 
     func setClipboardSync(_ enabled: Bool) {
+        guard isConnected, !viewOnly, !enabled || canSyncClipboard else { return }
+        editSessionPreferences { $0.clipboardSync = enabled }
+        updateClipboardSync()
+    }
+
+    private func resumeClipboardSync() {
+        if clipboardSyncEnabled { syncLocalClipboard() }
+        else { updateClipboardSync() }
+    }
+
+    private func updateClipboardSync() {
+        let enabled = isConnected && sessionVisible && !viewOnly && hasNetworkConsent && preferences.clipboardSync
         guard enabled != clipboardSyncEnabled, !enabled || canSyncClipboard else { return }
         clipboardSyncEnabled = enabled
         clipboardStatus = ""
         if enabled {
-            // Establish a baseline without reading anything copied before opt-in.
+            // Start with the next copy, including when leaving view-only mode.
             clipboardChange = UIPasteboard.general.changeCount
             NotificationCenter.default.addObserver(self, selector: #selector(clipboardDidChange(_:)),
                                                    name: UIPasteboard.changedNotification, object: UIPasteboard.general)
@@ -2429,24 +2531,34 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         clipboardStatus = NSLocalizedString("已复制远端文本", comment: "")
     }
 
-    func sendClipboard(_ text: String) {
-        guard hasNetworkConsent, isConnected, !viewOnly else { return }
+    func sendClipboard(_ text: String, completion: ((Bool) -> Void)? = nil) {
+        guard hasNetworkConsent, isConnected, !viewOnly else {
+            completion?(false)
+            return
+        }
         guard !text.isEmpty else {
             clipboardStatus = NSLocalizedString("剪贴板中没有文本", comment: "")
+            completion?(false)
             return
         }
         guard text.utf8.count <= 128 * 1024 else {
             clipboardStatus = NSLocalizedString("剪贴板文本超过 128 KiB", comment: "")
+            completion?(false)
             return
         }
         guard !text.utf8.contains(0) else {
             clipboardStatus = NSLocalizedString("指令发送失败，请重试", comment: "")
+            completion?(false)
             return
         }
         bridge.sendClipboardText(text) { [weak self] success in
-            guard let self, self.isConnected, !self.viewOnly else { return }
+            guard let self, self.isConnected, !self.viewOnly else {
+                completion?(false)
+                return
+            }
             self.clipboardStatus = success ? NSLocalizedString("已发送，请在远端粘贴", comment: "") :
                 NSLocalizedString("指令发送失败，请重试", comment: "")
+            completion?(success)
         }
     }
 
@@ -2500,6 +2612,24 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         }
         bridge.sendSecureAttentionSequence()
         controlStatus = NSLocalizedString("正在发送 Ctrl+Alt+Del…", comment: "")
+    }
+
+    /// 锁定远端桌面：Windows Win+L，macOS Ctrl+Cmd+Q，Linux Super+L。
+    func lockRemoteScreen() {
+        guard hasNetworkConsent, isConnected, !viewOnly, !privacyScreen.unlockNotice else { return }
+        switch remotePlatform {
+        case .windows:
+            sendKeyChord(76, modifiers: [91])
+            controlStatus = NSLocalizedString("已发送锁屏快捷键", comment: "")
+        case .macos:
+            sendKeyChord(81, modifiers: [17, 91])
+            controlStatus = NSLocalizedString("已发送锁屏快捷键", comment: "")
+        case .linux:
+            sendKeyChord(76, modifiers: [91])
+            controlStatus = NSLocalizedString("已发送锁屏快捷键", comment: "")
+        case .unknown:
+            controlStatus = NSLocalizedString("尚未识别远端系统，无法发送锁屏快捷键", comment: "")
+        }
     }
 
     /// Validate the full edit before deleting anything at the remote caret.
@@ -2659,6 +2789,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
             sessionVisible = true
             if !hasVideoFrame { scheduleVideoRecovery() }
             pictureInPicture.beginSession()
+            updateClipboardSync()
             if videoSettings.requestID == 0 { updateVideoSettings() }
             checkRemoteVersionIfNeeded()
             recordSuccessfulConnectionIfNeeded()
