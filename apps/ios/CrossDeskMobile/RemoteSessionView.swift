@@ -2080,7 +2080,7 @@ private struct FloatingSessionMenu: View {
         // Prefer the full natural-height panel. Only use a scrolling body when
         // the available safe-area height cannot contain all of its content.
         ViewThatFits(in: .vertical) {
-            if page != .browser && page != .clipboard && (page != .files || session.transfers.isEmpty) {
+            if page != .browser && page != .clipboard && (page != .files || session.transfers.items.isEmpty) {
                 panel(scrolls: false).fixedSize(horizontal: false, vertical: true)
             }
             panel(scrolls: true)
