@@ -651,7 +651,10 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         FrameLayout.LayoutParams updatePosition=new FrameLayout.LayoutParams(dp(10),dp(10),Gravity.TOP|Gravity.END);updatePosition.topMargin=-dp(1);updatePosition.setMarginEnd(-dp(1));settingsButton.addView(settingsUpdateDot,updatePosition);
         toolbar.addView(settingsButton,ui.size(44,44));renderAppUpdates();
         HomeLayout layout=new HomeLayout(ui);root.addView(layout,new LinearLayout.LayoutParams(-1,0,1));LinearLayout content=layout.panels;
-        LinearLayout connection=column();connection.setPadding(dp(16),dp(16),dp(16),dp(16));content.addView(ui.shadowCard(connection,MobileUi.SETTINGS_CARD_RADIUS));
+        LinearLayout leftColumn = column();
+        leftColumn.setClipChildren(false);
+        leftColumn.setClipToPadding(false);
+        LinearLayout connection=column();connection.setPadding(dp(16),dp(16),dp(16),dp(16));leftColumn.addView(ui.shadowCard(connection,MobileUi.SETTINGS_CARD_RADIUS),new LinearLayout.LayoutParams(-1,-2));
         LinearLayout connectionHeader = row();
         connectionHeader.addView(text(L10n.tr("远程桌面"), 19, true), new LinearLayout.LayoutParams(0, -2, 1));
         Switch viewOnly = new Switch(this);
@@ -681,7 +684,8 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         ui.card(lanSection, MobileUi.SETTINGS_CARD_RADIUS);
         LinearLayout.LayoutParams lanParams = new LinearLayout.LayoutParams(-1, -2);
         lanParams.topMargin = dp(12);
-        content.addView(lanSection, lanParams);
+        leftColumn.addView(lanSection, lanParams);
+        content.addView(leftColumn, new LinearLayout.LayoutParams(-1, -2));
         renderLanDevices();
         int panelInset = dp(16);
         int scrollGutter = dp(6);
