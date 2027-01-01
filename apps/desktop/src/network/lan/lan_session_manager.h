@@ -19,6 +19,7 @@
 #include <set>
 
 #include "lan_auth_limiter.h"
+#include "lan_discovery.h"
 #include "lan_password.h"
 #include "temporary_password.h"
 #include "lan_transport.h"
@@ -126,6 +127,9 @@ class SessionManager {
   void Tick();
   void Stop();
   void SetAccepting(bool accepting);
+  void SetDeviceIdHash(std::string hex16);
+  void SetFallbackPasswordVerifier(
+      std::function<bool(const std::string&)> verifier);
   bool HasIncomingSession() const;
   bool Quiescent() const;
   std::string PendingWork() const;
@@ -145,10 +149,15 @@ class SessionManager {
   void RetireListener(uint64_t id);
   void SetListenerError(const std::string& address, unsigned port,
                         const std::string& error);
+  void UpdateDiscovery();
   MiniRtcPeerPtr* controller_peer_ = nullptr;
   Identity identity_;
   Hooks hooks_;
   Transport transport_;
+  LanDiscoveryResponder discovery_;
+  mutable std::mutex fallback_mutex_;
+  std::string device_id_hash_;
+  std::function<bool(const std::string&)> fallback_password_verifier_;
   std::vector<Interface> interfaces_;
   std::map<uint64_t, SessionPtr> sessions_;
   struct AuthJob {

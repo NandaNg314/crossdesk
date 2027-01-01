@@ -304,7 +304,8 @@ NetworkTimeStatus Roughtime::Poll(bool enabled) {
     std::lock_guard lock(clock_mutex);
     sample.reset();
     MiniRtcSetVerificationClock(enabled ? ReadTime : nullptr);
-    lan::SetCertificateClock(enabled ? ReadTime : nullptr);
+    // 尚无有效 Roughtime 样本时先回退系统时间，避免断外网阻塞局域网直连监听启动。
+    lan::SetCertificateClock(nullptr);
   }
   if (!enabled) return NetworkTimeStatus::System;
   const auto now = BootMillis();
@@ -320,6 +321,7 @@ NetworkTimeStatus Roughtime::Poll(bool enabled) {
         std::lock_guard lock(clock_mutex);
         next_ = sample->measured + 30 * 60 * 1000;
         retry_seconds_ = 5;
+        lan::SetCertificateClock(ReadTime);
       } else {
         retry();
       }

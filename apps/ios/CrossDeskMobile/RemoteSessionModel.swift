@@ -784,6 +784,14 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     @Published private(set) var customServer = SignalServerConfiguration.loadCustom()
     @Published private(set) var preferences = MobileSessionPreferences.global
     private var activeProfileKey: String?
+    private var lanPreferredActive = false
+    private var lanFallbackUsed = false
+    private var lanFallbackTarget = ""
+    private var lanFallbackPassword = ""
+    private var lanFallbackRemember = false
+    private var lanFallbackSaved = false
+    private var lanFallbackViewOnly = false
+    private var lanUserCancelled = false
 
     func profileKey(for remote: String) -> String? {
         remote.isEmpty ? nil : "crossdesk.mobile.session-profile." + history.account(for: remote)
@@ -1473,6 +1481,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     }
 
     func connect(password: String, rememberPassword: Bool, viewOnly: Bool, saved: Bool = false, replacement: String? = nil) {
+        clearLanFallback()
         guard canStartConnection else { return }
         guard let target = connectionTarget(remoteID.trimmingCharacters(in: .whitespacesAndNewlines)) else { return }
         expectedHostKey = replacement ?? recentConnections.first(where: { $0.id == target })?.boundFingerprint ?? ""
@@ -1484,6 +1493,74 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         pendingRememberPassword = rememberPassword
         self.viewOnly = viewOnly
         connect()
+    }
+
+    func connectPreferringLan(target: String, lanEndpoint: String, expectedLanKey: String,
+                              password: String, rememberPassword: Bool, viewOnly: Bool, saved: Bool) {
+        clearLanFallback()
+        guard canStartConnection else { return }
+        lanPreferredActive = true
+        lanFallbackUsed = false
+        lanFallbackTarget = target
+        lanFallbackPassword = password
+        lanFallbackRemember = rememberPassword
+        lanFallbackSaved = saved
+        lanFallbackViewOnly = viewOnly
+        remoteID = lanEndpoint
+        expectedHostKey = expectedLanKey
+        usingSavedCredential = saved
+        verifiedHostKey = ""
+        hostKeyChange = nil
+        rejectedPasswordPrompt = nil
+        self.password = password
+        pendingRememberPassword = rememberPassword
+        self.viewOnly = viewOnly
+        connect()
+    }
+
+    private func clearLanFallback() {
+        lanPreferredActive = false
+        lanFallbackUsed = false
+        lanFallbackTarget = ""
+        lanFallbackPassword = ""
+        lanFallbackRemember = false
+        lanFallbackSaved = false
+        lanFallbackViewOnly = false
+        lanUserCancelled = false
+    }
+
+    private func tryLanFallback(reason: String) -> Bool {
+        guard lanPreferredActive, !lanFallbackUsed, !lanUserCancelled,
+              !lanFallbackTarget.isEmpty, !isConnected else { return false }
+        let fallbackTarget = lanFallbackTarget
+        let fallbackPassword = lanFallbackPassword
+        let fallbackRemember = lanFallbackRemember
+        let fallbackSaved = lanFallbackSaved
+        let fallbackViewOnly = lanFallbackViewOnly
+        lanPreferredActive = false
+        lanFallbackUsed = true
+        lanFallbackTarget = ""
+        lanFallbackPassword = ""
+        lanFallbackRemember = false
+        lanFallbackSaved = false
+        lanFallbackViewOnly = false
+        isConnecting = false
+        isConnected = false
+        sessionVisible = false
+        activeRemoteID = ""
+        bridge.disconnect()
+        remoteID = fallbackTarget
+        expectedHostKey = recentConnections.first(where: { $0.id == fallbackTarget })?.boundFingerprint ?? ""
+        usingSavedCredential = fallbackSaved
+        verifiedHostKey = ""
+        hostKeyChange = nil
+        rejectedPasswordPrompt = nil
+        password = fallbackPassword
+        pendingRememberPassword = fallbackRemember
+        viewOnly = fallbackViewOnly
+        showFloatingToast(NSLocalizedString("局域网直连未就绪，已切换远程通道", comment: ""))
+        connect()
+        return true
     }
 
     private func connect() {
@@ -1642,10 +1719,18 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     }
 
     func disconnect() {
+        clearLanFallback()
+        lanUserCancelled = true
         resetConnection()
     }
 
     private func resetConnection() {
+        lanPreferredActive = false
+        lanFallbackTarget = ""
+        lanFallbackPassword = ""
+        lanFallbackRemember = false
+        lanFallbackSaved = false
+        lanFallbackViewOnly = false
         cancelWindowsUnlock()
         windowsUnlockNotice = nil
         pictureInPicture.endSession()
@@ -2816,10 +2901,20 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         switch state.rawValue {
         case 0: connectionStatus = NSLocalizedString("正在建立远程连接", comment: "")
         case 1:
+            let usedPreferredLan = lanPreferredActive
+            let savedOrigin = lanFallbackTarget
+            clearLanFallback()
             verifiedHostKey = detail
             connectionStatus = NSLocalizedString("已连接", comment: "")
             startPrivacyMonitoring()
             sessionVisible = true
+            if usedPreferredLan {
+                showFloatingToast(NSLocalizedString("已优选局域网直连", comment: ""))
+                if !savedOrigin.isEmpty {
+                    // 不抹除或重复覆盖原 9 位 ID 历史条目。
+                    connectionRecorded = true
+                }
+            }
             if !hasVideoFrame { scheduleVideoRecovery() }
             pictureInPicture.beginSession()
             updateClipboardSync()
@@ -2831,15 +2926,20 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
             updateAudioPlayback()
             AppOrientation.setSessionOrientation(preferences.orientation)
         case 2: connectionStatus = NSLocalizedString("正在收集 ICE 候选", comment: "")
-        case 3: finishConnection(withError: NSLocalizedString("网络连接已中断，请重新连接。", comment: ""))
+        case 3:
+            if tryLanFallback(reason: "disconnected") { return }
+            finishConnection(withError: NSLocalizedString("网络连接已中断，请重新连接。", comment: ""))
         case 4:
             if detail.hasPrefix("HostKeyChanged:") {
+                let originTarget = lanPreferredActive && !lanFallbackTarget.isEmpty ? lanFallbackTarget : activeRemoteID
+                clearLanFallback()
                 let key = String(detail.dropFirst(15))
-                let change = HostKeyChange(target: activeRemoteID, expected: expectedHostKey, observed: key)
+                let change = HostKeyChange(target: originTarget, expected: expectedHostKey, observed: key)
                 finishConnection(withError: NSLocalizedString("设备身份已变化。核对以下公钥指纹后，重新输入密码。", comment: "") + "\n" + expectedHostKey + "\n↓\n" + key)
                 hostKeyChange = change
                 return
             }
+            if tryLanFallback(reason: detail) { return }
             if !detail.isEmpty {
                 let lines = detail.components(separatedBy: "\n").map { NSLocalizedString($0, comment: "") }
                 finishConnection(withError: lines.joined(separator: "\n"))
@@ -2849,11 +2949,15 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
                 NSLocalizedString("P2P/TURN 建链失败，请检查网络后重试。", comment: "")
             finishConnection(withError: message)
         case 9:
+            if tryLanFallback(reason: "proxy") { return }
             finishConnection(withError: NSLocalizedString("无法通过代理取得中继地址", comment: ""))
         case 5:
+            if tryLanFallback(reason: "closed") { return }
             finishConnection(withError: NSLocalizedString("远程连接已结束。", comment: ""))
         case 6:
-            let target = activeRemoteID
+            let originTarget = lanPreferredActive && !lanFallbackTarget.isEmpty ? lanFallbackTarget : activeRemoteID
+            clearLanFallback()
+            let target = originTarget
             let retry = ConnectionPasswordPrompt(target: target, expectedKey: expectedHostKey)
             if usingSavedCredential, activeHistory == history,
                let index = recentConnections.firstIndex(where: { $0.id == target }) {
@@ -3143,5 +3247,394 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
 
     var videoStatus: String {
         return isConnected ? NSLocalizedString("正在取回远程画面…", comment: "") : NSLocalizedString("等待连接", comment: "")
+    }
+}
+
+// MARK: - 局域网 Bonjour 自动发现（_crossdesk._tcp）
+
+struct LanDiscoveredDevice: Identifiable, Equatable {
+    let id: String
+    let hostName: String
+    let platform: RemoteHostPlatform
+    let fingerprint: String
+    let deviceIdHash: String
+    let version: String
+    let host: String
+    let port: UInt16
+
+    var isIPv4: Bool { !host.contains(":") }
+
+    var endpoint: String {
+        if host.contains(":") && !host.hasPrefix("[") {
+            return "[\(host)]:\(port)"
+        }
+        return "\(host):\(port)"
+    }
+}
+
+@MainActor
+final class LanDeviceDiscovery: ObservableObject {
+    @Published private(set) var devices: [LanDiscoveredDevice] = []
+    @Published private(set) var isScanning = false
+
+    private static let serviceType = "_crossdesk._tcp"
+    private static let resolveTimeoutNanoseconds: UInt64 = 3_000_000_000
+
+    private let queue = DispatchQueue(label: "com.crossdesk.lan-discovery", qos: .utility)
+    private var browser: NWBrowser?
+    private var generation: UInt64 = 0
+    private var serviceRecords: [String: ServiceMeta] = [:]
+    private var resolvedByService: [String: LanDiscoveredDevice] = [:]
+    private var pendingConnections: [String: NWConnection] = [:]
+    private var resolveTokens: [String: UUID] = [:]
+    private var timeoutTasks: [String: Task<Void, Never>] = [:]
+
+    private struct ServiceMeta: Equatable {
+        let fallbackName: String
+        let hostName: String
+        let platform: RemoteHostPlatform
+        let fingerprint: String
+        let deviceIdHash: String
+        let version: String
+    }
+
+    static func sha256Prefix16(_ text: String) -> String {
+        guard !text.isEmpty else { return "" }
+        let digest = SHA256.hash(data: Data(text.utf8))
+        return digest.prefix(8).map { String(format: "%02x", $0) }.joined()
+    }
+
+    func match(deviceID: String) -> LanDiscoveredDevice? {
+        guard deviceID.range(of: "^[0-9]{9}$", options: .regularExpression) != nil else { return nil }
+        let hash = Self.sha256Prefix16(deviceID)
+        guard !hash.isEmpty else { return nil }
+        return devices.first { $0.deviceIdHash.lowercased() == hash }
+    }
+
+    func match(recent: RecentConnection) -> LanDiscoveredDevice? {
+        if recent.remoteID.range(of: "^[0-9]{9}$", options: .regularExpression) != nil {
+            return match(deviceID: recent.remoteID)
+        }
+        if recent.remoteID.contains(":") {
+            if let fp = recent.boundFingerprint, fp.count >= 16 {
+                let prefix = String(fp.prefix(16)).lowercased()
+                if let found = devices.first(where: { $0.fingerprint.lowercased() == prefix }) {
+                    return found
+                }
+            }
+            return devices.first { $0.endpoint.caseInsensitiveCompare(recent.remoteID) == .orderedSame }
+        }
+        return nil
+    }
+
+    func start() {
+        guard browser == nil else { return }
+        generation &+= 1
+        let currentGen = generation
+        isScanning = true
+
+        let parameters = NWParameters.tcp
+        parameters.includePeerToPeer = true
+        let descriptor = NWBrowser.Descriptor.bonjourWithTXTRecord(type: Self.serviceType, domain: nil)
+        let newBrowser = NWBrowser(for: descriptor, using: parameters)
+
+        newBrowser.stateUpdateHandler = { [weak self] state in
+            Task { @MainActor [weak self] in
+                guard let self, self.generation == currentGen else { return }
+                switch state {
+                case .ready:
+                    self.isScanning = true
+                case .failed, .cancelled:
+                    self.isScanning = false
+                    if case .failed = state {
+                        self.stop()
+                    }
+                default:
+                    break
+                }
+            }
+        }
+
+        newBrowser.browseResultsChangedHandler = { [weak self] results, _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.generation == currentGen else { return }
+                self.handleResults(results, generation: currentGen)
+            }
+        }
+
+        browser = newBrowser
+        newBrowser.start(queue: queue)
+    }
+
+    deinit {
+        browser?.stateUpdateHandler = nil
+        browser?.browseResultsChangedHandler = nil
+        browser?.cancel()
+        for task in timeoutTasks.values { task.cancel() }
+        for connection in pendingConnections.values {
+            connection.stateUpdateHandler = nil
+            connection.cancel()
+        }
+    }
+
+    func stop() {
+        generation &+= 1
+        if let activeBrowser = browser {
+            activeBrowser.stateUpdateHandler = nil
+            activeBrowser.browseResultsChangedHandler = nil
+            activeBrowser.cancel()
+            browser = nil
+        }
+        for task in timeoutTasks.values { task.cancel() }
+        timeoutTasks.removeAll()
+        for connection in pendingConnections.values {
+            connection.stateUpdateHandler = nil
+            connection.cancel()
+        }
+        pendingConnections.removeAll()
+        resolveTokens.removeAll()
+        serviceRecords.removeAll()
+        resolvedByService.removeAll()
+        isScanning = false
+    }
+
+    func refresh() {
+        stop()
+        devices = []
+        start()
+    }
+
+    private func handleResults(_ results: Set<NWBrowser.Result>, generation currentGen: UInt64) {
+        var liveKeys: Set<String> = []
+
+        for result in results {
+            guard case .service(let name, _, _, _) = result.endpoint else { continue }
+            let key = serviceKey(for: result.endpoint)
+            liveKeys.insert(key)
+
+            let meta = parseMetadata(result.metadata, fallbackName: name)
+            let previousMeta = serviceRecords[key]
+            serviceRecords[key] = meta
+
+            if resolvedByService[key] != nil, previousMeta == meta {
+                continue
+            }
+
+            if let existing = resolvedByService[key], previousMeta != meta {
+                resolvedByService[key] = LanDiscoveredDevice(
+                    id: meta.fingerprint.isEmpty ? existing.endpoint : meta.fingerprint.lowercased(),
+                    hostName: meta.hostName,
+                    platform: meta.platform,
+                    fingerprint: meta.fingerprint,
+                    deviceIdHash: meta.deviceIdHash,
+                    version: meta.version,
+                    host: existing.host,
+                    port: existing.port
+                )
+                rebuildDeviceList()
+                continue
+            }
+
+            if pendingConnections[key] == nil {
+                resolve(endpoint: result.endpoint, key: key, meta: meta, generation: currentGen)
+            }
+        }
+
+        // 清理已离线的服务与悬挂解析连接。
+        let staleKeys = Set(serviceRecords.keys).union(resolvedByService.keys).union(pendingConnections.keys)
+            .subtracting(liveKeys)
+        for stale in staleKeys {
+            timeoutTasks.removeValue(forKey: stale)?.cancel()
+            if let old = pendingConnections.removeValue(forKey: stale) {
+                old.stateUpdateHandler = nil
+                old.cancel()
+            }
+            resolveTokens.removeValue(forKey: stale)
+            serviceRecords.removeValue(forKey: stale)
+            resolvedByService.removeValue(forKey: stale)
+        }
+        rebuildDeviceList()
+    }
+
+    private func resolve(endpoint: NWEndpoint, key: String, meta: ServiceMeta, generation currentGen: UInt64) {
+        let parameters = NWParameters.tcp
+        parameters.includePeerToPeer = true
+        parameters.prohibitedInterfaceTypes = [.cellular]
+
+        let token = UUID()
+        let connection = NWConnection(to: endpoint, using: parameters)
+        resolveTokens[key] = token
+        pendingConnections[key] = connection
+
+        // 3s 超时兜底，防止防火墙拦截或响应缓慢导致连接挂起。
+        timeoutTasks[key]?.cancel()
+        timeoutTasks[key] = Task { @MainActor [weak self] in
+            do {
+                try await Task.sleep(nanoseconds: Self.resolveTimeoutNanoseconds)
+            } catch {
+                return
+            }
+            guard let self, self.generation == currentGen, self.resolveTokens[key] == token else { return }
+            self.finishPending(key: key)
+        }
+
+        connection.stateUpdateHandler = { [weak self, weak connection] state in
+            let remoteEndpoint = connection?.currentPath?.remoteEndpoint
+            Task { @MainActor [weak self] in
+                guard let self, self.generation == currentGen, self.resolveTokens[key] == token else {
+                    return
+                }
+
+                switch state {
+                case .preparing, .ready:
+                    if let remote = remoteEndpoint,
+                       let resolved = Self.extractHostPort(from: remote) {
+                        // 优先采用 IPv4；若仅拿到 IPv6 则等到 .ready 再落定。
+                        if resolved.isIPv4 || state == .ready {
+                            self.recordResolved(key: key, meta: meta, host: resolved.host, port: resolved.port)
+                            self.finishPending(key: key)
+                        }
+                    } else if state == .ready {
+                        self.finishPending(key: key)
+                    }
+                case .failed, .cancelled:
+                    self.finishPending(key: key)
+                default:
+                    break
+                }
+            }
+        }
+
+        connection.start(queue: queue)
+    }
+
+    private func finishPending(key: String) {
+        timeoutTasks.removeValue(forKey: key)?.cancel()
+        resolveTokens.removeValue(forKey: key)
+        if let old = pendingConnections.removeValue(forKey: key) {
+            old.stateUpdateHandler = nil
+            old.cancel()
+        }
+    }
+
+    private func recordResolved(key: String, meta: ServiceMeta, host: String, port: UInt16) {
+        let latestMeta = serviceRecords[key] ?? meta
+        let stableId = latestMeta.fingerprint.isEmpty
+            ? (host.contains(":") ? "[\(host)]:\(port)" : "\(host):\(port)")
+            : latestMeta.fingerprint.lowercased()
+        let device = LanDiscoveredDevice(
+            id: stableId,
+            hostName: latestMeta.hostName,
+            platform: latestMeta.platform,
+            fingerprint: latestMeta.fingerprint,
+            deviceIdHash: latestMeta.deviceIdHash,
+            version: latestMeta.version,
+            host: host,
+            port: port
+        )
+        resolvedByService[key] = device
+        rebuildDeviceList()
+    }
+
+    private func rebuildDeviceList() {
+        var deduped: [String: LanDiscoveredDevice] = [:]
+        for item in resolvedByService.values {
+            let dedupeKey = item.fingerprint.isEmpty ? item.endpoint : item.fingerprint.lowercased()
+            if let existing = deduped[dedupeKey] {
+                if !existing.isIPv4 && item.isIPv4 {
+                    deduped[dedupeKey] = item
+                }
+            } else {
+                deduped[dedupeKey] = item
+            }
+        }
+        devices = deduped.values.sorted { lhs, rhs in
+            let order = lhs.hostName.localizedCaseInsensitiveCompare(rhs.hostName)
+            if order != .orderedSame { return order == .orderedAscending }
+            return lhs.endpoint < rhs.endpoint
+        }
+    }
+
+    private func serviceKey(for endpoint: NWEndpoint) -> String {
+        if case .service(let name, let type, let domain, let interface) = endpoint {
+            return "\(name)|\(type)|\(domain)|\(interface?.name ?? "")"
+        }
+        return endpoint.debugDescription
+    }
+
+    private func parseMetadata(_ metadata: NWBrowser.Result.Metadata, fallbackName: String) -> ServiceMeta {
+        var host = ""
+        var plat = ""
+        var fp = ""
+        var didh = ""
+        var version = ""
+
+        if case .bonjour(let txt) = metadata {
+            host = Self.txtString(txt, key: "host")
+            plat = Self.txtString(txt, key: "plat")
+            fp = Self.txtString(txt, key: "fp")
+            didh = Self.txtString(txt, key: "didh")
+            version = Self.txtString(txt, key: "v")
+        }
+
+        let displayName = host.isEmpty ? fallbackName : host
+        return ServiceMeta(
+            fallbackName: fallbackName,
+            hostName: displayName.isEmpty ? NSLocalizedString("局域网主机", comment: "") : displayName,
+            platform: Self.parsePlatform(plat),
+            fingerprint: fp,
+            deviceIdHash: didh,
+            version: version
+        )
+    }
+
+    private static func txtString(_ record: NWTXTRecord, key: String) -> String {
+        guard let entry = record.getEntry(for: key) else { return "" }
+        switch entry {
+        case .string(let value):
+            return value.trimmingCharacters(in: .whitespacesAndNewlines)
+        case .data(let data):
+            return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        default:
+            return ""
+        }
+    }
+
+    private static func parsePlatform(_ raw: String) -> RemoteHostPlatform {
+        switch raw.lowercased() {
+        case "win", "windows": return .windows
+        case "mac", "macos", "osx", "darwin": return .macos
+        case "linux": return .linux
+        case "ios", "ipad", "iphone", "ipados": return .ios
+        case "android": return .android
+        case "harmony", "harmonyos": return .harmonyos
+        default: return .unknown
+        }
+    }
+
+    private static func extractHostPort(from endpoint: NWEndpoint) -> (host: String, port: UInt16, isIPv4: Bool)? {
+        guard case .hostPort(let host, let port) = endpoint else { return nil }
+        let portValue = port.rawValue
+        guard portValue > 0 else { return nil }
+        switch host {
+        case .ipv4(let address):
+            let raw = String(describing: address)
+            let stripped = raw.split(separator: "%", maxSplits: 1).first.map(String.init) ?? raw
+            guard !stripped.isEmpty, stripped != "0.0.0.0" else { return nil }
+            return (stripped, portValue, true)
+        case .ipv6(let address):
+            let raw = String(describing: address)
+            let stripped = raw.split(separator: "%", maxSplits: 1).first.map(String.init) ?? raw
+            guard !stripped.isEmpty, stripped != "::", !stripped.lowercased().hasPrefix("fe80:") else {
+                return nil
+            }
+            return (stripped, portValue, false)
+        case .name(let name, _):
+            let clean = name.trimmingCharacters(in: CharacterSet(charactersIn: " ."))
+            guard !clean.isEmpty else { return nil }
+            return (clean, portValue, false)
+        @unknown default:
+            return nil
+        }
     }
 }

@@ -76,6 +76,7 @@ final class SideControlDrawer extends LinearLayout {
 
     private final LinearLayout headerRow;
     private final ScrollView scroll;
+    private final View topScrollFade, bottomScrollFade;
     private final LinearLayout body;
     private final View footerDivider;
     private final LinearLayout footerRow;
@@ -107,7 +108,7 @@ final class SideControlDrawer extends LinearLayout {
         setOrientation(VERTICAL);
         setBackground(SessionControls.glassShape(ui, SURFACE_BG, Color.TRANSPARENT, 18));
         setForeground(SessionControls.glassShape(ui, Color.TRANSPARENT, CARD_BORDER, 18));
-        setClipToOutline(true);
+        MobileUi.clipRounded(this, ui.dp(18));
         setClickable(true);
         setElevation(ui.dp(18));
 
@@ -119,15 +120,44 @@ final class SideControlDrawer extends LinearLayout {
         headerDivider.setBackgroundColor(CARD_BORDER);
         addView(headerDivider, new LayoutParams(LayoutParams.MATCH_PARENT, Math.max(1, ui.dp(0.5f))));
 
+        FrameLayout scrollWrap = new FrameLayout(context);
         scroll = new ScrollView(context);
         scroll.setFillViewport(true);
         scroll.setVerticalScrollBarEnabled(false);
-        scroll.setVerticalFadingEdgeEnabled(true);
-        scroll.setFadingEdgeLength(ui.dp(14));
+        scroll.setVerticalFadingEdgeEnabled(false);
+        scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        scroll.setClipChildren(true);
+        scroll.setClipToPadding(true);
         body = ui.column();
         body.setPadding(ui.dp(16), ui.dp(10), ui.dp(16), ui.dp(12));
         scroll.addView(body, new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
-        addView(scroll, new LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f));
+        scrollWrap.addView(scroll, new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+
+        int fadeClear = SURFACE_BG & 0x00FFFFFF;
+        topScrollFade = new View(context);
+        topScrollFade.setBackground(new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM, new int[]{SURFACE_BG, fadeClear}));
+        topScrollFade.setClickable(false);
+        topScrollFade.setFocusable(false);
+        topScrollFade.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        topScrollFade.setVisibility(GONE);
+        scrollWrap.addView(topScrollFade, new FrameLayout.LayoutParams(
+                LayoutParams.MATCH_PARENT, ui.dp(10), Gravity.TOP));
+
+        bottomScrollFade = new View(context);
+        bottomScrollFade.setBackground(new GradientDrawable(
+                GradientDrawable.Orientation.BOTTOM_TOP, new int[]{SURFACE_BG, fadeClear}));
+        bottomScrollFade.setClickable(false);
+        bottomScrollFade.setFocusable(false);
+        bottomScrollFade.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        bottomScrollFade.setVisibility(GONE);
+        scrollWrap.addView(bottomScrollFade, new FrameLayout.LayoutParams(
+                LayoutParams.MATCH_PARENT, ui.dp(10), Gravity.BOTTOM));
+
+        scroll.setOnScrollChangeListener((v, scrollX, scrollY, oldScrollX, oldScrollY) -> updateScrollFades());
+        scroll.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> scroll.post(this::updateScrollFades));
+        body.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> scroll.post(this::updateScrollFades));
+        addView(scrollWrap, new LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f));
 
         footerDivider = new View(context);
         footerDivider.setBackgroundColor(CARD_BORDER);
@@ -288,6 +318,7 @@ final class SideControlDrawer extends LinearLayout {
         int footerVis = "main".equals(page) ? VISIBLE : GONE;
         footerDivider.setVisibility(footerVis);
         footerRow.setVisibility(footerVis);
+        body.setPadding(ui.dp(16), ui.dp(10), ui.dp(16), ui.dp("main".equals(page) ? 12 : 18));
 
         if ("main".equals(page)) {
             buildMainPage();
@@ -296,6 +327,12 @@ final class SideControlDrawer extends LinearLayout {
         } else {
             buildNetworkPage();
         }
+        scroll.post(this::updateScrollFades);
+    }
+
+    private void updateScrollFades() {
+        topScrollFade.setVisibility(scroll.canScrollVertically(-1) ? VISIBLE : GONE);
+        bottomScrollFade.setVisibility(scroll.canScrollVertically(1) ? VISIBLE : GONE);
     }
 
     private void buildMainPage() {
@@ -687,6 +724,10 @@ final class SideControlDrawer extends LinearLayout {
             LinearLayout row = ui.row();
             boolean longVal = i >= LOCAL_ENDPOINT && i != ENCRYPTION;
             TextView title = darkText(titles[i], 12, false, TEXT_SECONDARY);
+            if (i <= CONNECTION_MODE) {
+                title.setSingleLine(true);
+                title.setEllipsize(TextUtils.TruncateAt.END);
+            }
             row.addView(title, longVal ? new LayoutParams(-2, -2) : new LayoutParams(0, -2, 1f));
             if (i == ENCRYPTION) {
                 encryptionLock = ui.icon("lock", SessionControls.GLASS_GREEN);
@@ -1035,8 +1076,9 @@ final class SideControlDrawer extends LinearLayout {
 
     private LinearLayout cardBox() {
         LinearLayout card = ui.column();
-        card.setBackground(SessionControls.glassShape(ui, CARD_BG, CARD_BORDER, 14));
-        card.setClipToOutline(true);
+        card.setBackground(SessionControls.glassShape(ui, CARD_BG, Color.TRANSPARENT, 14));
+        card.setForeground(SessionControls.glassShape(ui, Color.TRANSPARENT, CARD_BORDER, 14));
+        MobileUi.clipRounded(card, ui.dp(14));
         return card;
     }
 
@@ -1116,7 +1158,9 @@ final class SideControlDrawer extends LinearLayout {
         LinearLayout bar = ui.row();
         bar.setPadding(ui.dp(3), ui.dp(3), ui.dp(3), ui.dp(3));
         if (!scrollable) {
-            bar.setBackground(SessionControls.glassShape(ui, SessionControls.GLASS_GROOVE, CARD_BORDER, 12));
+            bar.setBackground(SessionControls.glassShape(ui, SessionControls.GLASS_GROOVE, Color.TRANSPARENT, 12));
+            bar.setForeground(SessionControls.glassShape(ui, Color.TRANSPARENT, CARD_BORDER, 12));
+            MobileUi.clipRounded(bar, ui.dp(12));
         }
         TextView[] items = new TextView[titles.length];
         java.util.function.IntConsumer applyStyle = sel -> {
@@ -1161,8 +1205,11 @@ final class SideControlDrawer extends LinearLayout {
         if (!scrollable) return bar;
         HorizontalScrollView scrollBar = new HorizontalScrollView(getContext());
         scrollBar.setHorizontalScrollBarEnabled(false);
+        scrollBar.setOverScrollMode(View.OVER_SCROLL_NEVER);
         scrollBar.setFillViewport(true);
-        scrollBar.setBackground(SessionControls.glassShape(ui, SessionControls.GLASS_GROOVE, CARD_BORDER, 12));
+        scrollBar.setBackground(SessionControls.glassShape(ui, SessionControls.GLASS_GROOVE, Color.TRANSPARENT, 12));
+        scrollBar.setForeground(SessionControls.glassShape(ui, Color.TRANSPARENT, CARD_BORDER, 12));
+        MobileUi.clipRounded(scrollBar, ui.dp(12));
         scrollBar.addView(bar, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT));
         if (current[0] >= 0) {

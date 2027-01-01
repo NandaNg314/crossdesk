@@ -551,7 +551,10 @@ int SettingsManager::Load() {
     if (!loaded_v1) {
       lock.unlock();
 
-      std::memset(owner_.password_saved_, 0, sizeof(owner_.password_saved_));
+      {
+        std::lock_guard<std::mutex> lock(owner_.password_saved_mutex_);
+        std::memset(owner_.password_saved_, 0, sizeof(owner_.password_saved_));
+      }
       std::memset(owner_.aes128_key_, 0, sizeof(owner_.aes128_key_));
       std::memset(owner_.aes128_iv_, 0, sizeof(owner_.aes128_iv_));
       std::memset(owner_.self_hosted_id_, 0, sizeof(owner_.self_hosted_id_));
@@ -635,6 +638,7 @@ bool SettingsManager::LoadCachedSelfHostedIdentity() {
 
 bool SettingsManager::ActivateCachedPublicIdentity() {
   if (owner_.client_id_with_password_[0] == '\0') {
+    std::lock_guard<std::mutex> lock(owner_.password_saved_mutex_);
     std::memset(owner_.client_id_, 0, sizeof(owner_.client_id_));
     std::memset(owner_.password_saved_, 0, sizeof(owner_.password_saved_));
     return false;
@@ -642,11 +646,13 @@ bool SettingsManager::ActivateCachedPublicIdentity() {
 
   const char *at_pos = std::strchr(owner_.client_id_with_password_, '@');
   if (at_pos == nullptr) {
+    std::lock_guard<std::mutex> lock(owner_.password_saved_mutex_);
     CopyString(owner_.client_id_, owner_.client_id_with_password_);
     std::memset(owner_.password_saved_, 0, sizeof(owner_.password_saved_));
   } else {
     const std::string id(owner_.client_id_with_password_,
                          at_pos - owner_.client_id_with_password_);
+    std::lock_guard<std::mutex> lock(owner_.password_saved_mutex_);
     CopyString(owner_.client_id_, id.c_str());
     CopyString(owner_.password_saved_, at_pos + 1);
   }
@@ -667,12 +673,14 @@ void SettingsManager::ActivateIdentity(const char *identity,
 
   const char *at_pos = std::strchr(identity, '@');
   if (at_pos == nullptr) {
+    std::lock_guard<std::mutex> lock(owner_.password_saved_mutex_);
     CopyString(owner_.client_id_, identity);
     std::memset(owner_.password_saved_, 0, sizeof(owner_.password_saved_));
     return;
   }
 
   const std::string id(identity, at_pos - identity);
+  std::lock_guard<std::mutex> lock(owner_.password_saved_mutex_);
   CopyString(owner_.client_id_, id.c_str());
   CopyString(owner_.password_saved_, at_pos + 1);
 }

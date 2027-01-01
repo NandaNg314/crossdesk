@@ -62,6 +62,17 @@ final class MobileUi {
         TypedValue value=new TypedValue();
         return context.getTheme().resolveAttribute(R.attr.appDarkTheme,value,true)&&value.data!=0;
     }
+    static void clipRounded(View view, float radiusPx) {
+        view.setOutlineProvider(new ViewOutlineProvider() {
+            @Override public void getOutline(View v, Outline outline) {
+                int w = v.getWidth(), h = v.getHeight();
+                if (w > 0 && h > 0) {
+                    outline.setRoundRect(0, 0, w, h, radiusPx);
+                }
+            }
+        });
+        view.setClipToOutline(true);
+    }
     static PathInterpolator easeOut() { return new PathInterpolator(0.22f, 1f, 0.36f, 1f); }
     int dp(float value) { return Math.round(value*context.getResources().getDisplayMetrics().density); }
     int hairlinePx() { return Math.max(1, Math.round(0.65f * context.getResources().getDisplayMetrics().density)); }
@@ -135,9 +146,10 @@ final class MobileUi {
             super(ui.context);
             this.ui=ui;
             ui.hideScrollbars(this);
-            setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
-            setVerticalFadingEdgeEnabled(true);
-            setFadingEdgeLength(ui.dp(12));
+            setOverScrollMode(View.OVER_SCROLL_NEVER);
+            setVerticalFadingEdgeEnabled(false);
+            setClipChildren(true);
+            setClipToPadding(true);
         }
         void attachHost(ViewGroup sheet, View footerBox) {
             this.sheet=sheet;
@@ -205,7 +217,7 @@ final class MobileUi {
                     SessionControls.GLASS_SURFACE_92,Color.TRANSPARENT,16));
             sheet.setForeground(SessionControls.glassShape(MobileUi.this,
                     Color.TRANSPARENT,SessionControls.GLASS_HAIRLINE,16));
-            sheet.setClipToOutline(true);
+            clipRounded(sheet,dp(16));
             if(title!=null&&!title.isEmpty()){
                 TextView heading=text(title,17,true);
                 heading.setTextColor(SessionControls.GLASS_TEXT_PRIMARY);
@@ -764,6 +776,11 @@ final class MobileUi {
                     break;
                 case "folder":path(c,paint,2,19,2,5,9,5,12,8,22,8,22,19,2,19);break;
                 case "chart":path(c,paint,3,3,3,21,22,21);path(c,paint,7,17,7,13);path(c,paint,12,17,12,8);path(c,paint,18,17,18,4);break;
+                case "globe":
+                    c.drawCircle(12,12,9,paint);
+                    c.drawLine(3,12,21,12,paint);
+                    c.drawOval(8,3,16,21,paint);
+                    break;
                 case "lock":c.drawRoundRect(5,10,19,22,2,2,paint);c.drawArc(8,2,16,15,180,180,false,paint);c.drawPoint(12,16,paint);break;
                 case "key":
                     c.drawCircle(8,8.5f,4.5f,paint);

@@ -58,6 +58,318 @@ enum FloatingKeymapLayoutMetrics {
     }
 }
 
+/// 悬浮按键自动整理算法（与安卓端 FloatingKeymapLayoutOrganizer 100% 同构）。
+/// 包含两阶段行列聚类对齐、邻近等间距微调、同族大小统一以及安全边界/碰撞防重叠。
+enum FloatingKeymapLayoutOrganizer {
+    enum SizeGroup {
+        case standardButton
+        case scrollWheel
+    }
+
+    private struct LayoutItem {
+        let index: Int
+        var cx: CGFloat
+        var cy: CGFloat
+        var width: CGFloat
+        var height: CGFloat
+        let group: SizeGroup
+    }
+
+    private static let safeMargin: CGFloat = 6
+    private static let minOverlapGap: CGFloat = 4
+    private static let maxOverlapRounds = 12
+    private static let minSpacingGap: CGFloat = 6
+    private static let gridSnapStep: CGFloat = 8
+
+    static func sizeGroup(for widget: FloatingKeymapWidget) -> SizeGroup {
+        widget.widgetType == .SCROLL_WHEEL ? .scrollWheel : .standardButton
+    }
+
+    private static func makeItems(from widgets: [FloatingKeymapWidget],
+                                  canvasSize: CGSize,
+                                  globalScale: Double) -> [LayoutItem] {
+        let scale = FloatingKeymapLayoutMetrics.fitScale(
+            widgets: widgets, in: canvasSize, globalScale: globalScale)
+        var items: [LayoutItem] = []
+        items.reserveCapacity(widgets.count)
+        for (idx, w) in widgets.enumerated() {
+            let sz = FloatingKeymapLayoutMetrics.size(for: w, scale: scale, height: canvasSize.height)
+            let cx = CGFloat(w.normX) * canvasSize.width
+            let cy = CGFloat(w.normY) * canvasSize.height
+            items.append(LayoutItem(
+                index: idx,
+                cx: cx,
+                cy: cy,
+                width: sz.width,
+                height: sz.height,
+                group: sizeGroup(for: w)
+            ))
+        }
+        clampToSafeBounds(&items, canvasSize: canvasSize)
+        return items
+    }
+
+    private static func clampToSafeBounds(_ items: inout [LayoutItem], canvasSize: CGSize) {
+        guard canvasSize.width > 0, canvasSize.height > 0 else { return }
+        for i in items.indices {
+            let minX = safeMargin + items[i].width / 2
+            let maxX = canvasSize.width - safeMargin - items[i].width / 2
+            if minX <= maxX {
+                items[i].cx = min(max(items[i].cx, minX), maxX)
+            } else {
+                items[i].cx = canvasSize.width / 2
+            }
+            let minY = safeMargin + items[i].height / 2
+            let maxY = canvasSize.height - safeMargin - items[i].height / 2
+            if minY <= maxY {
+                items[i].cy = min(max(items[i].cy, minY), maxY)
+            } else {
+                items[i].cy = canvasSize.height / 2
+            }
+        }
+    }
+
+    private static func resolveOverlaps(_ items: inout [LayoutItem], canvasSize: CGSize) {
+        guard items.count >= 2, canvasSize.width > 0, canvasSize.height > 0 else { return }
+        for _ in 0..<maxOverlapRounds {
+            var moved = false
+            for i in 0..<items.count {
+                for j in (i + 1)..<items.count {
+                    let dx = items[j].cx - items[i].cx
+                    let dy = items[j].cy - items[i].cy
+                    let needX = (items[i].width + items[j].width) / 2 + minOverlapGap
+                    let needY = (items[i].height + items[j].height) / 2 + minOverlapGap
+                    let overlapX = needX - abs(dx)
+                    let overlapY = needY - abs(dy)
+                    guard overlapX > 0.01, overlapY > 0.01 else { continue }
+                    moved = true
+                    if overlapX <= overlapY {
+                        let sign: CGFloat = dx < 0 ? -1 : 1
+                        let push = overlapX / 2
+                        items[i].cx -= sign * push
+                        items[j].cx += sign * push
+                    } else {
+                        let sign: CGFloat = dy < 0 ? -1 : 1
+                        let push = overlapY / 2
+                        items[i].cy -= sign * push
+                        items[j].cy += sign * push
+                    }
+                }
+            }
+            clampToSafeBounds(&items, canvasSize: canvasSize)
+            if !moved { break }
+        }
+    }
+
+    private static func median(_ values: [CGFloat]) -> CGFloat {
+        let sorted = values.sorted()
+        let mid = sorted.count / 2
+        if sorted.count.isMultiple(of: 2) {
+            return (sorted[mid - 1] + sorted[mid]) / 2
+        }
+        return sorted[mid]
+    }
+
+    /// 相对于画布中线 center 按 8pt 吸附，保证中线两侧对称整齐。
+    private static func snapRelativeToCenter(_ value: CGFloat, center: CGFloat) -> CGFloat {
+        center + (((value - center) / gridSnapStep).rounded() * gridSnapStep)
+    }
+
+    private static func roundNorm(_ value: CGFloat, range: ClosedRange<Double>) -> Double {
+        let rounded = (Double(value) * 10_000).rounded() / 10_000
+        return min(max(rounded, range.lowerBound), range.upperBound)
+    }
+
+    private static func applyPositions(_ items: [LayoutItem],
+                                       to widgets: inout [FloatingKeymapWidget],
+                                       canvasSize: CGSize) -> Int {
+        guard canvasSize.width > 0, canvasSize.height > 0 else { return 0 }
+        var changed = 0
+        for item in items {
+            let nextX = roundNorm(item.cx / canvasSize.width, range: 0.04...0.96)
+            let nextY = roundNorm(item.cy / canvasSize.height, range: 0.06...0.94)
+            let old = widgets[item.index]
+            if abs(nextX - old.normX) > 0.00005 || abs(nextY - old.normY) > 0.00005 {
+                widgets[item.index].normX = nextX
+                widgets[item.index].normY = nextY
+                changed += 1
+            }
+        }
+        return changed
+    }
+
+    /// 一维聚类对齐（isRow == true 为按 Y 聚合行并微调 X 间距，反之对称处理列）。
+    private static func alignAxis(_ items: inout [LayoutItem], canvasSize: CGSize, isRow: Bool) {
+        let sortedIndices = items.indices.sorted {
+            let lhs = isRow ? items[$0].cy : items[$0].cx
+            let rhs = isRow ? items[$1].cy : items[$1].cx
+            return lhs < rhs
+        }
+        var clusters: [[Int]] = []
+        for itemIdx in sortedIndices {
+            let item = items[itemIdx]
+            let pos = isRow ? item.cy : item.cx
+            let size = isRow ? item.height : item.width
+            if var last = clusters.last {
+                let clusterPositions = last.map { isRow ? items[$0].cy : items[$0].cx }
+                let clusterSizes = last.map { isRow ? items[$0].height : items[$0].width }
+                let minSpan = min(clusterSizes.min() ?? size, size)
+                let tol = max(14, 0.55 * minSpan)
+                let anchor = clusterPositions.reduce(0, +) / CGFloat(clusterPositions.count)
+                let hasScrollWheel = item.group == .scrollWheel || last.contains { items[$0].group == .scrollWheel }
+                let allowedDelta = hasScrollWheel ? 0.35 * minSpan : tol
+                let nextMin = min(clusterPositions.min() ?? pos, pos)
+                let nextMax = max(clusterPositions.max() ?? pos, pos)
+                if abs(pos - anchor) <= allowedDelta && (nextMax - nextMin) <= 1.35 * tol {
+                    last.append(itemIdx)
+                    clusters[clusters.count - 1] = last
+                    continue
+                }
+            }
+            clusters.append([itemIdx])
+        }
+
+        let halfCenter = (isRow ? canvasSize.height : canvasSize.width) / 2
+        for cluster in clusters where cluster.count >= 2 {
+            let positions = cluster.map { isRow ? items[$0].cy : items[$0].cx }
+            let aligned = snapRelativeToCenter(median(positions), center: halfCenter)
+            for idx in cluster {
+                if isRow { items[idx].cy = aligned } else { items[idx].cx = aligned }
+            }
+
+            // 邻近 >= 3 连续子组首尾锚定等间距微调（净距 >= 6pt）。
+            let ordered = cluster.sorted {
+                let lhs = isRow ? items[$0].cx : items[$0].cy
+                let rhs = isRow ? items[$1].cx : items[$1].cy
+                return lhs < rhs
+            }
+            var subRun: [Int] = []
+            var runs: [[Int]] = []
+            for idx in ordered {
+                if let prevIdx = subRun.last {
+                    let prev = items[prevIdx]
+                    let cur = items[idx]
+                    let prevSize = isRow ? prev.width : prev.height
+                    let curSize = isRow ? cur.width : cur.height
+                    let prevEnd = (isRow ? prev.cx : prev.cy) + prevSize / 2
+                    let curStart = (isRow ? cur.cx : cur.cy) - curSize / 2
+                    let avgSize = (prevSize + curSize) / 2
+                    let maxRunGap = max(28, 0.9 * avgSize)
+                    if curStart - prevEnd <= maxRunGap {
+                        subRun.append(idx)
+                    } else {
+                        runs.append(subRun)
+                        subRun = [idx]
+                    }
+                } else {
+                    subRun = [idx]
+                }
+            }
+            if !subRun.isEmpty { runs.append(subRun) }
+
+            for run in runs where run.count >= 3 {
+                let first = items[run[0]]
+                let last = items[run[run.count - 1]]
+                let firstEnd = (isRow ? first.cx : first.cy) + (isRow ? first.width : first.height) / 2
+                let lastStart = (isRow ? last.cx : last.cy) - (isRow ? last.width : last.height) / 2
+                let innerWidth = run.dropFirst().dropLast().reduce(CGFloat(0)) {
+                    $0 + (isRow ? items[$1].width : items[$1].height)
+                }
+                let gap = (lastStart - firstEnd - innerWidth) / CGFloat(run.count - 1)
+                guard gap >= minSpacingGap else { continue }
+                var cursor = firstEnd + gap
+                for idx in run.dropFirst().dropLast() {
+                    let span = isRow ? items[idx].width : items[idx].height
+                    let center = cursor + span / 2
+                    if isRow { items[idx].cx = center } else { items[idx].cy = center }
+                    cursor += span + gap
+                }
+            }
+        }
+    }
+
+    static func autoAlign(_ widgets: inout [FloatingKeymapWidget],
+                          canvasSize: CGSize,
+                          globalScale: CGFloat) -> Int {
+        guard widgets.count >= 2, canvasSize.width > 0, canvasSize.height > 0 else { return 0 }
+        var items = makeItems(from: widgets, canvasSize: canvasSize, globalScale: Double(globalScale))
+        alignAxis(&items, canvasSize: canvasSize, isRow: true)
+        alignAxis(&items, canvasSize: canvasSize, isRow: false)
+        clampToSafeBounds(&items, canvasSize: canvasSize)
+        resolveOverlaps(&items, canvasSize: canvasSize)
+        return applyPositions(items, to: &widgets, canvasSize: canvasSize)
+    }
+
+    /// 众数优先，出现次数并列时取中位数，并按偶数圆整钳制到 [36, 88]。
+    private static func targetGroupSize(_ sizes: [Int]) -> Int {
+        guard !sizes.isEmpty else { return 48 }
+        var freq: [Int: Int] = [:]
+        for s in sizes { freq[s, default: 0] += 1 }
+        let maxCount = freq.values.max() ?? 1
+        let modes = freq.filter { $0.value == maxCount }.map(\.key)
+        let raw: Double
+        if modes.count == 1, maxCount >= 2 {
+            raw = Double(modes[0])
+        } else {
+            let sorted = sizes.sorted()
+            let mid = sorted.count / 2
+            raw = sorted.count.isMultiple(of: 2)
+                ? Double(sorted[mid - 1] + sorted[mid]) / 2.0
+                : Double(sorted[mid])
+        }
+        let even = Int((raw / 2.0).rounded()) * 2
+        return min(max(even, 36), 88)
+    }
+
+    static func unifySizes(_ widgets: inout [FloatingKeymapWidget],
+                           selectedId: String?,
+                           canvasSize: CGSize,
+                           globalScale: CGFloat) -> Int {
+        guard widgets.count >= 2 else { return 0 }
+        var changed = 0
+
+        if let selectedId, let sel = widgets.first(where: { $0.id == selectedId }) {
+            let selGroup = sizeGroup(for: sel)
+            let sameIndices = widgets.indices.filter { sizeGroup(for: widgets[$0]) == selGroup }
+            if sameIndices.count >= 2 {
+                let target = min(max(sel.sizeDp, 36), 88)
+                for idx in sameIndices where widgets[idx].sizeDp != target {
+                    widgets[idx].sizeDp = target
+                    changed += 1
+                }
+            } else {
+                // 单控件族回退为统一标准按钮族（>= 2 个时）。
+                let stdIndices = widgets.indices.filter { sizeGroup(for: widgets[$0]) == .standardButton }
+                if stdIndices.count >= 2 {
+                    let target = targetGroupSize(stdIndices.map { widgets[$0].sizeDp })
+                    for idx in stdIndices where widgets[idx].sizeDp != target {
+                        widgets[idx].sizeDp = target
+                        changed += 1
+                    }
+                }
+            }
+        } else {
+            for group in [SizeGroup.standardButton, .scrollWheel] {
+                let indices = widgets.indices.filter { sizeGroup(for: widgets[$0]) == group }
+                guard indices.count >= 2 else { continue }
+                let target = targetGroupSize(indices.map { widgets[$0].sizeDp })
+                for idx in indices where widgets[idx].sizeDp != target {
+                    widgets[idx].sizeDp = target
+                    changed += 1
+                }
+            }
+        }
+
+        if changed > 0, canvasSize.width > 0, canvasSize.height > 0 {
+            var items = makeItems(from: widgets, canvasSize: canvasSize, globalScale: Double(globalScale))
+            clampToSafeBounds(&items, canvasSize: canvasSize)
+            resolveOverlaps(&items, canvasSize: canvasSize)
+            _ = applyPositions(items, to: &widgets, canvasSize: canvasSize)
+        }
+        return changed
+    }
+}
+
 private struct KeymapPropertyCardBodyHeightKey: PreferenceKey {
     static let defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
@@ -104,9 +416,12 @@ private enum FloatingKeymapJSONMode: String, Identifiable {
     @State private var loaded = false
     @State private var isDirty = false
     @State private var lastRemoteRevision: UInt64 = 0
+    @State private var undoStack: [[FloatingKeymapWidget]] = []
+    @State private var canvasSize: CGSize = .zero
 
     private static let uploadByteLimit = 56000
     private static let guideTolerance = 0.015
+    private static let maxUndoSnapshots = 10
 
     private func editorTopPadding(proxySafeTop: CGFloat) -> CGFloat {
         guard UIDevice.current.userInterfaceIdiom == .pad else { return 8 }
@@ -241,6 +556,8 @@ private enum FloatingKeymapJSONMode: String, Identifiable {
             }
         }
         .frame(width: size.width, height: size.height)
+        .onAppear { canvasSize = size }
+        .onValueChange(of: size) { canvasSize = $0 }
     }
 
     private func widgetNode(_ w: FloatingKeymapWidget, in size: CGSize, fitScale: CGFloat) -> some View {
@@ -327,6 +644,7 @@ private enum FloatingKeymapJSONMode: String, Identifiable {
         HStack(spacing: 6) {
             profileMenu
             addWidgetMenu
+            organizeMenu
             Spacer(minLength: 4)
             Button(action: finishEditing) {
                 Text(NSLocalizedString("完成", comment: ""))
@@ -337,6 +655,7 @@ private enum FloatingKeymapJSONMode: String, Identifiable {
                     .background(FloatingGlass.accent, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
             .buttonStyle(.plain)
+            .fixedSize(horizontal: true, vertical: false)
             .accessibilityLabel(NSLocalizedString("完成编辑", comment: ""))
         }
         .padding(.horizontal, 6)
@@ -419,7 +738,7 @@ private enum FloatingKeymapJSONMode: String, Identifiable {
                     .font(.system(size: 13, weight: .semibold))
                     .lineLimit(1)
                     .truncationMode(.tail)
-                    .frame(maxWidth: 132)
+                    .frame(maxWidth: 104)
                 Image(systemName: "chevron.down")
                     .font(.system(size: 10, weight: .semibold))
             }
@@ -430,6 +749,7 @@ private enum FloatingKeymapJSONMode: String, Identifiable {
             .overlay(Capsule().strokeBorder(FloatingGlass.controlBorder, lineWidth: 0.8))
         }
         .buttonStyle(.plain)
+        .layoutPriority(-1)
         .accessibilityLabel(NSLocalizedString("按键方案", comment: ""))
     }
 
@@ -454,7 +774,48 @@ private enum FloatingKeymapJSONMode: String, Identifiable {
         }
         .disabled(widgets.count >= 48)
         .buttonStyle(.plain)
+        .fixedSize(horizontal: true, vertical: false)
         .accessibilityLabel(NSLocalizedString("添加按键", comment: ""))
+    }
+
+    private var organizeMenu: some View {
+        Menu {
+            Button {
+                runAutoAlign()
+            } label: {
+                Label(NSLocalizedString("自动对齐", comment: ""), systemImage: "align.horizontal.center")
+            }
+            .disabled(widgets.count < 2)
+            Button {
+                runUnifySizes()
+            } label: {
+                Label(NSLocalizedString("统一按钮大小", comment: ""), systemImage: "square.resize")
+            }
+            .disabled(widgets.count < 2)
+            Divider()
+            Button {
+                undoOrganize()
+            } label: {
+                Label(NSLocalizedString("撤销上次整理", comment: ""), systemImage: "arrow.uturn.backward")
+            }
+            .disabled(undoStack.isEmpty)
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "square.grid.2x2")
+                    .font(.system(size: 11, weight: .semibold))
+                Text(NSLocalizedString("整理", comment: ""))
+                    .font(.system(size: 13, weight: .semibold))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(FloatingGlass.textPrimary)
+            .padding(.horizontal, 10)
+            .frame(height: 34)
+            .background(FloatingGlass.controlFill, in: Capsule())
+            .overlay(Capsule().strokeBorder(FloatingGlass.controlBorder, lineWidth: 0.8))
+        }
+        .buttonStyle(.plain)
+        .fixedSize(horizontal: true, vertical: false)
+        .accessibilityLabel(NSLocalizedString("整理按键布局", comment: ""))
     }
 
     // MARK: - 属性卡
@@ -739,6 +1100,64 @@ private enum FloatingKeymapJSONMode: String, Identifiable {
         return best
     }
 
+    // MARK: - 自动整理与撤销
+
+    private func pushUndoSnapshot(_ snapshot: [FloatingKeymapWidget]) {
+        if undoStack.last == snapshot { return }
+        undoStack.append(snapshot)
+        if undoStack.count > Self.maxUndoSnapshots {
+            undoStack.removeFirst(undoStack.count - Self.maxUndoSnapshots)
+        }
+    }
+
+    private func runAutoAlign() {
+        guard canvasSize.width > 0, canvasSize.height > 0 else {
+            session.showFloatingToast(NSLocalizedString("画布未就绪，请稍后重试", comment: ""))
+            return
+        }
+        var next = widgets
+        let changed = FloatingKeymapLayoutOrganizer.autoAlign(
+            &next, canvasSize: canvasSize, globalScale: CGFloat(store.state.globalScale))
+        guard changed > 0 else {
+            session.showFloatingToast(NSLocalizedString("当前布局已整齐，无需调整", comment: ""))
+            return
+        }
+        pushUndoSnapshot(widgets)
+        widgets = next
+        isDirty = true
+        session.showFloatingToast(String(
+            format: NSLocalizedString("已对齐 %1$@ 个按键", comment: ""), String(changed)))
+    }
+
+    private func runUnifySizes() {
+        guard canvasSize.width > 0, canvasSize.height > 0 else {
+            session.showFloatingToast(NSLocalizedString("画布未就绪，请稍后重试", comment: ""))
+            return
+        }
+        var next = widgets
+        let changed = FloatingKeymapLayoutOrganizer.unifySizes(
+            &next, selectedId: selectedId, canvasSize: canvasSize, globalScale: CGFloat(store.state.globalScale))
+        guard changed > 0 else {
+            session.showFloatingToast(NSLocalizedString("按键大小已一致，无需调整", comment: ""))
+            return
+        }
+        pushUndoSnapshot(widgets)
+        widgets = next
+        isDirty = true
+        session.showFloatingToast(String(
+            format: NSLocalizedString("已统一 %1$@ 个按键大小", comment: ""), String(changed)))
+    }
+
+    private func undoOrganize() {
+        guard let previous = undoStack.popLast() else { return }
+        widgets = previous
+        if let selectedId, !widgets.contains(where: { $0.id == selectedId }) {
+            self.selectedId = nil
+        }
+        isDirty = true
+        session.showFloatingToast(NSLocalizedString("已撤销上次整理", comment: ""))
+    }
+
     // MARK: - 方案与同步
 
     private func loadProfile() {
@@ -752,6 +1171,7 @@ private enum FloatingKeymapJSONMode: String, Identifiable {
         guideX = false
         guideY = false
         isDirty = false
+        undoStack.removeAll()
         lastRemoteRevision = store.remoteRevision
     }
 

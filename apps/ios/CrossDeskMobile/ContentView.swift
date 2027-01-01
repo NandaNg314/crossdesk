@@ -236,8 +236,10 @@ private struct HomeScrollBounds: UIViewRepresentable {
 }
 
 private struct ConnectionHomeView: View {
+    @Environment(\.scenePhase) private var scenePhase
     @EnvironmentObject private var appUpdates: AppUpdateChecker
     @ObservedObject var session: RemoteSessionModel
+    @StateObject private var lanDiscovery = LanDeviceDiscovery()
     @FocusState private var remoteIDFocused: Bool
     @State private var passwordPromptVisible = false
     @State private var promptRemoteID = ""
@@ -326,8 +328,11 @@ private struct ConnectionHomeView: View {
 
                 ScrollView(.vertical) {
                     layout {
-                        remoteConnectionPanel
-                            .frame(width: isWide ? 360 : nil)
+                        VStack(spacing: 16) {
+                            remoteConnectionPanel
+                            lanDevicesPanel
+                        }
+                        .frame(width: isWide ? 360 : nil)
                         recentConnectionsPanel(windowWidth: proxy.size.width, isWide: isWide)
                             .id(session.history.key)
                             .alert(NSLocalizedString("删除分组", comment: ""),
@@ -383,7 +388,10 @@ private struct ConnectionHomeView: View {
                 guard passwordPromptVisible, session.canStartConnection else { return }
                 passwordPromptVisible = false
                 session.remoteID = promptRemoteID
-                session.connect(password: promptPassword,
+                let submittedPassword = promptRemoteID.contains(":")
+                    ? PasswordPromptView.normalizedDirectPassword(promptPassword)
+                    : promptPassword
+                session.connect(password: submittedPassword,
                                 rememberPassword: promptRememberPassword, viewOnly: promptViewOnly,
                                 replacement: replacementKey)
             }
@@ -444,7 +452,30 @@ private struct ConnectionHomeView: View {
                 session.dismissDeviceOfflineAlert()
             }
         }
-        .onDisappear { remoteIDFocused = false }
+        .onAppear {
+            updateLanDiscoveryState()
+        }
+        .onValueChange(of: scenePhase) { _ in
+            updateLanDiscoveryState()
+        }
+        .onValueChange(of: session.hasNetworkConsent) { _ in
+            updateLanDiscoveryState()
+        }
+        .onValueChange(of: session.sessionVisible) { _ in
+            updateLanDiscoveryState()
+        }
+        .onDisappear {
+            remoteIDFocused = false
+            lanDiscovery.stop()
+        }
+    }
+
+    private func updateLanDiscoveryState() {
+        if session.hasNetworkConsent && scenePhase == .active && !session.sessionVisible {
+            lanDiscovery.start()
+        } else {
+            lanDiscovery.stop()
+        }
     }
 
     @ToolbarContentBuilder
@@ -602,6 +633,126 @@ private struct ConnectionHomeView: View {
         .shadow(color: colorScheme == .dark ? .clear : .black.opacity(0.04), radius: 12, y: 4)
     }
 
+    private func lanPlatformSymbol(_ platform: RemoteHostPlatform) -> String {
+        switch platform {
+        case .windows: return "display"
+        case .macos: return "laptopcomputer"
+        case .linux: return "terminal"
+        case .ios: return "iphone"
+        case .unknown, .android, .harmonyos: return "desktopcomputer"
+        }
+    }
+
+    private var lanDevicesPanel: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Image(systemName: "wifi")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(!signalIsConnected && !lanDiscovery.devices.isEmpty
+                                     ? MobileTheme.success : MobileTheme.secondary)
+                    .accessibilityHidden(true)
+                Text(NSLocalizedString("局域网设备", comment: ""))
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(MobileTheme.ink)
+                if !signalIsConnected && !lanDiscovery.devices.isEmpty {
+                    Text(NSLocalizedString("局域网直连可用", comment: ""))
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(MobileTheme.success)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 4)
+                if lanDiscovery.isScanning && lanDiscovery.devices.isEmpty {
+                    ProgressView()
+                        .controlSize(.mini)
+                }
+                Button {
+                    if session.hasNetworkConsent {
+                        lanDiscovery.refresh()
+                    } else {
+                        session.showPrivacyNotice()
+                    }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(MobileTheme.secondary)
+                        .frame(width: 28, height: 28)
+                        .background(MobileTheme.badge, in: Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(NSLocalizedString("刷新局域网设备", comment: ""))
+            }
+
+            if lanDiscovery.devices.isEmpty {
+                Text(session.hasNetworkConsent
+                     ? (lanDiscovery.isScanning
+                        ? NSLocalizedString("正在搜索同一局域网内的电脑…", comment: "")
+                        : NSLocalizedString("未发现局域网设备", comment: ""))
+                     : NSLocalizedString("授权网络权限后可自动发现局域网设备", comment: ""))
+                    .font(.caption)
+                    .foregroundStyle(MobileTheme.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, 2)
+            } else {
+                VStack(spacing: 0) {
+                    ForEach(Array(lanDiscovery.devices.enumerated()), id: \.element.id) { index, device in
+                        let hasSaved = session.savedCredential(for: device.endpoint) != nil
+                            || session.remembersPassword(for: device.endpoint)
+                        Button {
+                            connectOrPromptForPassword(for: device.endpoint, viewOnly: session.connectViewOnly)
+                        } label: {
+                            HStack(spacing: 10) {
+                                Image(systemName: lanPlatformSymbol(device.platform))
+                                    .font(.system(size: 16, weight: .medium))
+                                    .foregroundStyle(MobileTheme.secondary)
+                                    .frame(width: 28, height: 28)
+                                    .background(MobileTheme.placeholderSurface,
+                                                in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                    .accessibilityHidden(true)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(device.hostName)
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(MobileTheme.ink)
+                                        .lineLimit(1)
+                                    Text(device.endpoint)
+                                        .font(.caption.monospacedDigit())
+                                        .foregroundStyle(MobileTheme.secondary)
+                                        .lineLimit(1)
+                                }
+                                Spacer(minLength: 4)
+                                if hasSaved {
+                                    Image(systemName: "key.fill")
+                                        .font(.system(size: 11, weight: .semibold))
+                                        .foregroundStyle(MobileTheme.secondary)
+                                        .accessibilityLabel(NSLocalizedString("已保存密码", comment: ""))
+                                }
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(MobileTheme.secondary.opacity(0.7))
+                                    .accessibilityHidden(true)
+                            }
+                            .padding(.vertical, 8)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(session.isConnecting)
+                        if index < lanDiscovery.devices.count - 1 {
+                            Divider()
+                        }
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+        .background(MobileTheme.surface,
+                    in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(MobileTheme.hairline, lineWidth: 1)
+        }
+        .shadow(color: colorScheme == .dark ? .clear : .black.opacity(0.04), radius: 12, y: 4)
+    }
+
     private var recentGroupPicker: some View {
         let all = NSLocalizedString("全部设备", comment: "")
         let ungrouped = NSLocalizedString("未分组", comment: "")
@@ -651,6 +802,7 @@ private struct ConnectionHomeView: View {
                     connection: connection,
                     thumbnail: session.thumbnailImage(for: connection),
                     online: session.isRecentConnectionOnline(connection),
+                    lanMatched: lanDiscovery.match(recent: connection) != nil,
                     connect: { connectOrPromptForPassword(for: connection.remoteID, viewOnly: session.connectViewOnly) },
                     watch: { connectOrPromptForPassword(for: connection.remoteID, viewOnly: true) },
                     wake: {
@@ -802,6 +954,34 @@ private struct ConnectionHomeView: View {
         }
         remoteIDFocused = false
         guard let target = session.connectionTarget(trimmed) else { return }
+        if replacement == nil {
+            if target.range(of: "^[0-9]{9}$", options: .regularExpression) != nil,
+               let peer = lanDiscovery.match(deviceID: target) {
+                let lanSaved = session.savedCredential(for: peer.endpoint)
+                let idSaved = session.savedCredential(for: target)
+                if let saved = lanSaved ?? idSaved {
+                    let expectedLanKey = session.recentConnections.first(where: { $0.id == peer.endpoint })?.boundFingerprint ?? ""
+                    session.connectPreferringLan(
+                        target: target,
+                        lanEndpoint: peer.endpoint,
+                        expectedLanKey: expectedLanKey,
+                        password: saved,
+                        rememberPassword: true,
+                        viewOnly: viewOnly,
+                        saved: true
+                    )
+                    return
+                }
+            } else if target.contains(":"),
+                      let recent = session.recentConnections.first(where: { $0.id == target }),
+                      let peer = lanDiscovery.match(recent: recent),
+                      peer.endpoint.caseInsensitiveCompare(target) != .orderedSame,
+                      let saved = session.savedCredential(for: target) {
+                session.remoteID = peer.endpoint
+                session.connect(password: saved, rememberPassword: true, viewOnly: viewOnly, saved: true, replacement: recent.boundFingerprint)
+                return
+            }
+        }
         session.remoteID = target
         if replacement == nil, let saved = session.savedCredential(for: target) {
             session.connect(password: saved, rememberPassword: true, viewOnly: viewOnly, saved: true)
@@ -968,6 +1148,7 @@ private struct RecentConnectionCard: View {
     let connection: RecentConnection
     let thumbnail: UIImage?
     let online: Bool
+    var lanMatched: Bool = false
     let connect: () -> Void
     let watch: () -> Void
     let wake: () -> Void
@@ -1071,16 +1252,16 @@ private struct RecentConnectionCard: View {
                             .foregroundStyle(MobileTheme.secondary)
                             .accessibilityLabel(NSLocalizedString("已保存密码", comment: ""))
                     }
-                    if !connection.remoteID.contains(":") {
+                    if lanMatched || !connection.remoteID.contains(":") {
                         Circle()
-                            .fill(online ? MobileTheme.statusGreen : MobileTheme.secondary.opacity(0.45))
+                            .fill(lanMatched ? MobileTheme.accent : online ? MobileTheme.statusGreen : MobileTheme.secondary.opacity(0.45))
                             .frame(width: 6, height: 6)
                             .accessibilityHidden(true)
                     }
-                    Text(connection.remoteID.contains(":") ? "IP" : online ? NSLocalizedString("在线", comment: "") : NSLocalizedString("离线", comment: ""))
+                    Text(lanMatched ? NSLocalizedString("局域网", comment: "") : connection.remoteID.contains(":") ? "IP" : online ? NSLocalizedString("在线", comment: "") : NSLocalizedString("离线", comment: ""))
                         .font(.caption2.weight(.semibold))
-                        .foregroundStyle(online ? MobileTheme.success : MobileTheme.secondary)
-                        .accessibilityLabel(connection.remoteID.contains(":") ? "IP" : online ? NSLocalizedString("在线", comment: "") : NSLocalizedString("离线", comment: ""))
+                        .foregroundStyle(lanMatched ? MobileTheme.accent : online ? MobileTheme.success : MobileTheme.secondary)
+                        .accessibilityLabel(lanMatched ? NSLocalizedString("局域网", comment: "") : connection.remoteID.contains(":") ? "IP" : online ? NSLocalizedString("在线", comment: "") : NSLocalizedString("离线", comment: ""))
                 }
             }
             .padding(10)
@@ -1278,7 +1459,7 @@ private struct PasswordPromptView: View {
 
             HStack(spacing: 10) {
                 Group {
-                    let placeholder = NSLocalizedString(remoteID.contains(":") ? "IP 直连密码" : "访问密码", comment: "")
+                    let placeholder = NSLocalizedString(remoteID.contains(":") ? "6 位密码或 8 位邀请码" : "访问密码", comment: "")
                     let prompt = Text(placeholder).foregroundColor(MobileTheme.placeholder)
                     if passwordVisible {
                         TextField(placeholder, text: $password, prompt: prompt)
@@ -1320,13 +1501,18 @@ private struct PasswordPromptView: View {
                 }
             }
 
-            Button(action: connect) {
+            Button {
+                if remoteID.contains(":") {
+                    password = Self.normalizedDirectPassword(password)
+                }
+                connect()
+            } label: {
                 Text(NSLocalizedString("连接", comment: ""))
                     .font(.headline)
                     .frame(maxWidth: .infinity)
                     .frame(height: 48)
             }
-            .disabled(remoteID.contains(":") && password.range(of: "^[A-Za-z0-9]{6}$", options: .regularExpression) == nil)
+            .disabled(remoteID.contains(":") && !Self.isValidDirectPassword(password))
             .buttonStyle(.borderedProminent)
             .tint(Color(uiColor: MobileTheme.primaryFill))
             .buttonBorderShape(.roundedRectangle(radius: 10))
@@ -1343,6 +1529,19 @@ private struct PasswordPromptView: View {
                 passwordFocused = true
             }
         }
+    }
+
+    /// 清洗直连密码或 4-4 邀请码中的连字符与空白字符。
+    fileprivate static func normalizedDirectPassword(_ raw: String) -> String {
+        raw.replacingOccurrences(of: "-", with: "")
+            .replacingOccurrences(of: " ", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// 兼容 6 位固定密码或 8 位临时邀请码（含 4-4 连字符格式）。
+    private static func isValidDirectPassword(_ raw: String) -> Bool {
+        let cleaned = normalizedDirectPassword(raw)
+        return cleaned.range(of: "^[A-Za-z0-9]{6}$|^[A-Za-z0-9]{8}$", options: .regularExpression) != nil
     }
 }
 

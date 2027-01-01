@@ -68,18 +68,23 @@ bool TestHorizontalTiltDirectionMatchesWin32() {
   bool ok = true;
 
   // Win32 WM_MOUSEHWHEEL: +120 = tilt right, -120 = tilt left.
-  // Windows SendInput(MOUSEEVENTF_HWHEEL) expects +120 = right, -120 = left,
-  // so Consume() must emit +1 for right tilt and -1 for left tilt.
+  // winit negates WM_MOUSEHWHEEL so right tilt arrives as -60 px.
+  // gui_runtime.cpp negates horizontal delta once for Windows hosts
+  // (invert = platform == HostPlatform::Windows) and passes it unchanged
+  // for macOS/Linux hosts. ScrollAccumulator must not negate a second time.
   const float right_tilt_dx = Win32WheelDeltaToSlintPixels(false, 120);
   const float left_tilt_dx = Win32WheelDeltaToSlintPixels(false, -120);
   ok &= Expect(right_tilt_dx == -60.0f && left_tilt_dx == 60.0f,
                "Slint/winit horizontal delta test fixture mismatch");
-  ok &= Expect(scroll.Consume(false, right_tilt_dx, 100, t0) == 1,
-               "tilting wheel right (+120 WM_MOUSEHWHEEL) should emit +1");
+  ok &= Expect(scroll.Consume(false, -right_tilt_dx, 100, t0) == 1,
+               "inverted right tilt (Windows host) should emit +1");
   ok &= Expect(
-      scroll.Consume(false, left_tilt_dx, 100,
+      scroll.Consume(false, -left_tilt_dx, 100,
                      t0 + std::chrono::milliseconds(250)) == -1,
-      "tilting wheel left (-120 WM_MOUSEHWHEEL) should emit -1");
+      "inverted left tilt (Windows host) should emit -1");
+  ok &= Expect(scroll.Consume(false, right_tilt_dx, 100,
+                              t0 + std::chrono::milliseconds(500)) == -1,
+               "uninverted right tilt (macOS/Linux host) should emit -1");
 
   // Vertical wheel direction remains +1 = up, -1 = down.
   const float wheel_up_dy = Win32WheelDeltaToSlintPixels(true, 120);
@@ -95,14 +100,15 @@ bool TestHorizontalTiltDirectionMatchesWin32() {
 
 bool TestHighResolutionAndSensitivityBehavior() {
   using Clock = crossdesk::ScrollAccumulator::Clock;
+  using Mode = crossdesk::ScrollAccumulator::Mode;
   const Clock::time_point t0{};
   bool ok = true;
 
 #if defined(_WIN32)
   {
-    // High-resolution right tilt (four +30 WM_MOUSEHWHEEL quarters -> -15 px).
+    // High-resolution right tilt (four +30 WM_MOUSEHWHEEL quarters -> inverted +15 px).
     crossdesk::ScrollAccumulator scroll;
-    const float quarter_right_dx = Win32WheelDeltaToSlintPixels(false, 30);
+    const float quarter_right_dx = -Win32WheelDeltaToSlintPixels(false, 30);
     ok &= Expect(scroll.Consume(false, quarter_right_dx, 100, t0) == 0,
                  "1/4 right tilt should accumulate");
     ok &= Expect(scroll.Consume(false, quarter_right_dx, 100,
@@ -115,17 +121,28 @@ bool TestHighResolutionAndSensitivityBehavior() {
                                 t0 + std::chrono::milliseconds(60)) == 1,
                  "4/4 right tilt should emit +1 step");
 
+    // Multi-notch wheel input preserves all notches on Windows.
+    ok &= Expect(scroll.Consume(true, 180.0f, 100,
+                                t0 + std::chrono::milliseconds(80)) == 3,
+                 "3-notch Windows wheel event should emit +3 steps");
+
+    // Precise mode returns exact wheel units (120 per notch).
+    ok &= Expect(
+        scroll.Consume(true, 15.0f, 100, t0 + std::chrono::milliseconds(100),
+                       Mode::Precise) == 30,
+        "1/4 notch in precise mode on Windows should emit 30 wheel units");
+
     // Reversing to left tilt mid-gesture must discard opposite remainder.
-    const float half_right_dx = Win32WheelDeltaToSlintPixels(false, 60);
-    const float half_left_dx = Win32WheelDeltaToSlintPixels(false, -60);
+    const float half_right_dx = -Win32WheelDeltaToSlintPixels(false, 60);
+    const float half_left_dx = -Win32WheelDeltaToSlintPixels(false, -60);
     ok &= Expect(scroll.Consume(false, half_right_dx, 100,
-                                t0 + std::chrono::milliseconds(80)) == 0,
+                                t0 + std::chrono::milliseconds(120)) == 0,
                  "half right tilt should stay buffered");
     ok &= Expect(scroll.Consume(false, half_left_dx, 100,
-                                t0 + std::chrono::milliseconds(100)) == 0,
+                                t0 + std::chrono::milliseconds(140)) == 0,
                  "first half left tilt after reversal should reset remainder");
     ok &= Expect(scroll.Consume(false, half_left_dx, 100,
-                                t0 + std::chrono::milliseconds(120)) == -1,
+                                t0 + std::chrono::milliseconds(160)) == -1,
                  "second half left tilt after reversal should emit -1 step");
   }
 #endif
@@ -133,7 +150,7 @@ bool TestHighResolutionAndSensitivityBehavior() {
   {
     // Low sensitivity (50%) carries whole notches across pauses.
     crossdesk::ScrollAccumulator scroll;
-    const float right_tilt_dx = Win32WheelDeltaToSlintPixels(false, 120);
+    const float right_tilt_dx = -Win32WheelDeltaToSlintPixels(false, 120);
     ok &= Expect(scroll.Consume(false, right_tilt_dx, 50, t0) == 0,
                  "first notch at 50% sensitivity should buffer half step");
     ok &= Expect(scroll.Consume(false, right_tilt_dx, 50,
@@ -158,6 +175,8 @@ bool TestHighResolutionAndSensitivityBehavior() {
 }
 
 bool TestHostHorizontalWheelContracts(const std::filesystem::path& repo_root) {
+  const std::string gui_runtime =
+      ReadFile(repo_root / "apps/desktop/src/gui/runtime/gui_runtime.cpp");
   const std::string win_mouse = ReadFile(
       repo_root /
       "apps/desktop/src/platform/windows/input/mouse/mouse_controller.cpp");
@@ -172,29 +191,18 @@ bool TestHostHorizontalWheelContracts(const std::filesystem::path& repo_root) {
       "apps/desktop/src/platform/linux/input/mouse/mouse_controller.cpp");
 
   bool ok = true;
+  ok &= ExpectContains("gui_runtime.cpp", gui_runtime,
+                       "if (!vertical) invert = platform == HostPlatform::Windows;");
   ok &= ExpectContains("windows/mouse_controller.cpp", win_mouse,
-                       "case MouseFlag::wheel_horizontal:\n"
-                       "      ip.mi.dwFlags = MOUSEEVENTF_HWHEEL;\n"
-                       "      ip.mi.mouseData = remote_action.m.s * 120;");
+                       "ip.mi.dwFlags = flag == MouseFlag::wheel_vertical ? MOUSEEVENTF_WHEEL : MOUSEEVENTF_HWHEEL;");
   ok &= ExpectContains("windows/session_helper_main.cpp", win_helper,
                        "action_input.mi.dwFlags = MOUSEEVENTF_HWHEEL;\n"
-                       "      action_input.mi.mouseData = request.wheel * 120;");
-  ok &= ExpectContains(
-      "macos/mouse_controller.cpp", mac_mouse,
-      "case MouseFlag::wheel_horizontal:\n"
-      "      // CoreGraphics wheel2 uses positive values for scrolling left.\n"
-      "      mouse_event = CGEventCreateScrollWheelEvent(\n"
-      "          NULL, kCGScrollEventUnitLine, 2, 0,\n"
-      "          -std::clamp(remote_action.m.s, -1200, 1200));");
-  ok &= ExpectContains(
-      "linux/mouse_controller.cpp", linux_mouse,
-      "case MouseFlag::wheel_horizontal: {\n"
-      "          // X11 maps button 6 to scroll left and button 7 to scroll right.\n"
-      "          if (remote_action.m.s > 0) {\n"
-      "            SimulateMouseWheel(7, (std::min)(remote_action.m.s, 1200));\n"
-      "          } else if (remote_action.m.s < 0) {\n"
-      "            SimulateMouseWheel(6, -(std::max)(remote_action.m.s, -1200));\n"
-      "          }");
+                       "      action_input.mi.mouseData = static_cast<DWORD>(request.wheel) * WHEEL_DELTA;");
+  ok &= ExpectContains("macos/mouse_controller.cpp", mac_mouse,
+                       "vertical ? 0 : mouse.s");
+  ok &= ExpectContains("linux/mouse_controller.cpp", linux_mouse,
+                       "if (mouse.s > 0) SimulateMouseWheel(6, mouse.s);\n"
+                       "      if (mouse.s < 0) SimulateMouseWheel(7, -mouse.s);");
   return ok;
 }
 

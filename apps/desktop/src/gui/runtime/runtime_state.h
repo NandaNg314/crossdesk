@@ -153,6 +153,7 @@ struct UserSettingsState {
   char client_id_[10] = "";
   char client_id_with_password_[17] = "";
   char password_saved_[7] = "";
+  mutable std::mutex password_saved_mutex_;
   char self_hosted_id_[17] = "";
   char self_hosted_user_id_[17] = "";
   char connection_login_identity_[17] = "";

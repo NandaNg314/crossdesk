@@ -1,4 +1,6 @@
 #include <algorithm>
+#include <openssl/crypto.h>
+#include <openssl/sha.h>
 
 #include <display_stream_id.h>
 #include <system_audio_stream.h>
@@ -14,6 +16,21 @@
 #endif
 
 namespace crossdesk {
+namespace {
+std::string Sha256Prefix16(const char* text) {
+  if (!text || !text[0]) return {};
+  unsigned char hash[SHA256_DIGEST_LENGTH];
+  SHA256(reinterpret_cast<const unsigned char*>(text), std::strlen(text), hash);
+  static constexpr char kHex[] = "0123456789abcdef";
+  std::string out;
+  out.reserve(16);
+  for (int i = 0; i < 8; ++i) {
+    out.push_back(kHex[(hash[i] >> 4) & 0x0F]);
+    out.push_back(kHex[hash[i] & 0x0F]);
+  }
+  return out;
+}
+}  // namespace
 void GuiRuntime::RegisterStreams(MiniRtcPeerPtr* peer, size_t displays) {
   for (size_t i = 0; i < displays; ++i) {
     const auto id = MakeDisplayStreamId(i);
@@ -75,12 +92,9 @@ void GuiRuntime::InitializeLan() {
   if (HeadlessConsole::Instance().active()) return;
 #endif
   lan_error_.clear();
-  // In dual mode, wait for the same sample as ID registration before loading
-  // or creating a certificate. The unattended host retries on its own loop.
-  if (!UpdateNetworkTime()) {
-    lan_waiting_for_time_ = !unattended_host_;
-    return;
-  }
+  // 断外网时即使 enable_roughtime=true，也不要永久阻塞本地局域网直连监听启动；
+  // 仅当后续拿到更可信网络时间时继续正常服务。
+  (void)UpdateNetworkTime();
   lan::SessionManager::Hooks hooks;
   hooks.diagnostic = [](const std::string& line) {
     LOG_INFO("LAN dial {}", line);
@@ -201,6 +215,23 @@ void GuiRuntime::InitializeLan() {
   try {
     lan_ = std::make_unique<lan::SessionManager>(
         LanDirectory(), std::move(hooks));
+    lan_->SetDeviceIdHash(Sha256Prefix16(client_id_));
+    lan_->SetFallbackPasswordVerifier([this](const std::string& candidate) {
+      if (!lan::ValidPassword(candidate)) return false;
+      std::string expected;
+      struct WipeGuard {
+        std::string& value;
+        ~WipeGuard() {
+          if (!value.empty()) OPENSSL_cleanse(value.data(), value.size());
+        }
+      } wipe{expected};
+      {
+        std::lock_guard<std::mutex> lock(password_saved_mutex_);
+        expected = password_saved_;
+      }
+      if (expected.size() != 6 || candidate.size() != 6) return false;
+      return CRYPTO_memcmp(expected.data(), candidate.data(), 6) == 0;
+    });
   } catch (const std::exception& error) {
     lan_error_ = error.what();
     LOG_ERROR("LAN initialization failed: {}", error.what());
@@ -241,7 +272,10 @@ void GuiRuntime::TickLan() {
   if (lan_waiting_for_time_ && (network_time_ == NetworkTimeStatus::Ready ||
                                 network_time_ == NetworkTimeStatus::System))
     InitializeLan();
-  if (lan_) lan_->Tick();
+  if (lan_) {
+    lan_->SetDeviceIdHash(Sha256Prefix16(client_id_));
+    lan_->Tick();
+  }
   if (lan_ && lan_stopping_ && lan_->Quiescent()) {
     // Drain async authentication, media preparation and callbacks before
     // releasing the manager. A quick off/on waits here before rebinding.

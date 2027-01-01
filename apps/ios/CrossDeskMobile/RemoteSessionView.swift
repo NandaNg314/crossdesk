@@ -744,6 +744,8 @@ struct RemoteSessionView: View {
                 ViewThatFits(in: .vertical) {
                     disconnectOptions.fixedSize(horizontal: false, vertical: true)
                     ScrollView { disconnectOptions }
+                        .clipped()
+                        .scrollBounceBasedOnSizeIfAvailable()
                 }
                 .frame(width: min(320, proxy.size.width - 32))
                 .background(FloatingGlass.surface,
@@ -1985,6 +1987,17 @@ private struct FloatingGlassDivider: View {
     }
 }
 
+private extension View {
+    /// 仅在 iOS 16.4+ 启用基于内容高度的弹性滚动，保持 iOS 16.0 最低部署版本兼容。
+    @ViewBuilder func scrollBounceBasedOnSizeIfAvailable() -> some View {
+        if #available(iOS 16.4, *) {
+            scrollBounceBehavior(.basedOnSize)
+        } else {
+            self
+        }
+    }
+}
+
 struct FloatingGlassButtonStyle: ButtonStyle {
     var prominent = false
     @Environment(\.isEnabled) private var isEnabled
@@ -2100,17 +2113,15 @@ private struct FloatingSessionMenu: View {
         }
         .preferredColorScheme(.dark)
         .environment(\.colorScheme, .dark)
-        .padding(12)
+        .background(FloatingGlass.surface)
         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .background {
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(FloatingGlass.surface)
-                .shadow(color: .black.opacity(0.42), radius: 20, y: 8)
-        }
         .overlay {
             RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .strokeBorder(FloatingGlass.hairline, lineWidth: 1)
+                .allowsHitTesting(false)
         }
+        .compositingGroup()
+        .shadow(color: .black.opacity(0.42), radius: 20, y: 8)
         .onValueChange(of: page) { newPage in
             if newPage != .clipboard { clipboardFocused = false }
         }
@@ -2132,7 +2143,7 @@ private struct FloatingSessionMenu: View {
     }
 
     private func panel(scrolls: Bool) -> some View {
-        VStack(spacing: 9) {
+        VStack(spacing: 0) {
             menuHeader
             FloatingGlassDivider()
             if page == .browser {
@@ -2141,12 +2152,18 @@ private struct FloatingSessionMenu: View {
             } else if scrolls {
                 ScrollView {
                     menuContent
-                        .padding(.vertical, 6)
+                        .padding(.horizontal, 12)
+                        .padding(.top, 10)
+                        .padding(.bottom, page == .controls ? 10 : 14)
                 }
                 .clipped()
+                .scrollBounceBasedOnSizeIfAvailable()
                 .id(page)
             } else {
                 menuContent
+                    .padding(.horizontal, 12)
+                    .padding(.top, 10)
+                    .padding(.bottom, page == .controls ? 10 : 14)
             }
             if page == .controls { disconnectButton }
         }
@@ -2176,69 +2193,73 @@ private struct FloatingSessionMenu: View {
     }()
 
     @ViewBuilder private var menuHeader: some View {
-        HStack(spacing: 8) {
-            if page != .controls {
-                Button {
-                    page = page == .browser ? .files : .controls
-                } label: {
-                    Image(systemName: "chevron.left")
+        VStack(spacing: 6) {
+            HStack(spacing: 8) {
+                if page != .controls {
+                    Button {
+                        page = page == .browser ? .files : .controls
+                    } label: {
+                        Image(systemName: "chevron.left")
+                            .foregroundStyle(FloatingGlass.textPrimary)
+                            .frame(width: 28, height: 32)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(page == .browser ? NSLocalizedString("文件传输", comment: "") :
+                        NSLocalizedString("返回控制栏", comment: ""))
+                    Text(pageTitle)
+                        .font(page == .files || page == .browser ? .headline : .subheadline.weight(.semibold))
                         .foregroundStyle(FloatingGlass.textPrimary)
-                        .frame(width: 28, height: 32)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                } else {
+                    Circle()
+                        .fill(session.isConnected ? FloatingGlass.success : FloatingGlass.warning)
+                        .frame(width: 9, height: 9)
+                    Text(session.connectionStatus)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(FloatingGlass.textPrimary)
+                        .lineLimit(1)
+                        .layoutPriority(1)
+                }
+                Spacer(minLength: 4)
+                Text(Self.appVersionText)
+                    .font(.system(size: 11, weight: .medium).monospacedDigit())
+                    .foregroundStyle(FloatingGlass.textSecondary)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(FloatingGlass.badgeFill, in: Capsule())
+                    .overlay {
+                        Capsule().strokeBorder(FloatingGlass.controlBorder, lineWidth: 0.6)
+                    }
+                    .accessibilityLabel(NSLocalizedString("应用版本", comment: "") + " " + Self.appVersionText)
+                Button(action: close) {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.title3)
+                        .foregroundStyle(FloatingGlass.textSecondary)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(page == .browser ? NSLocalizedString("文件传输", comment: "") :
-                    NSLocalizedString("返回控制栏", comment: ""))
-                Text(pageTitle)
-                    .font(page == .files || page == .browser ? .headline : .subheadline.weight(.semibold))
-                    .foregroundStyle(FloatingGlass.textPrimary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-            } else {
-                Circle()
-                    .fill(session.isConnected ? FloatingGlass.success : FloatingGlass.warning)
-                    .frame(width: 9, height: 9)
-                Text(session.connectionStatus)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(FloatingGlass.textPrimary)
-                    .lineLimit(1)
-                    .layoutPriority(1)
+                .accessibilityLabel(NSLocalizedString("关闭控制栏", comment: ""))
             }
-            Spacer(minLength: 4)
-            Text(Self.appVersionText)
-                .font(.system(size: 11, weight: .medium).monospacedDigit())
-                .foregroundStyle(FloatingGlass.textSecondary)
-                .lineLimit(1)
-                .fixedSize()
-                .padding(.horizontal, 7)
-                .padding(.vertical, 3)
-                .background(FloatingGlass.badgeFill, in: Capsule())
-                .overlay {
-                    Capsule().strokeBorder(FloatingGlass.controlBorder, lineWidth: 0.6)
-                }
-                .accessibilityLabel(NSLocalizedString("应用版本", comment: "") + " " + Self.appVersionText)
-            Button(action: close) {
-                Image(systemName: "xmark.circle.fill")
-                    .font(.title3)
-                    .foregroundStyle(FloatingGlass.textSecondary)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(NSLocalizedString("关闭控制栏", comment: ""))
-        }
 
-        if page == .videoSettings, !session.videoSettingsFeedback.isEmpty {
-            Group {
-                if session.videoSettings.failed {
-                    Button(session.videoSettingsFeedback, action: session.retryVideoSettings)
-                        .buttonStyle(.plain)
-                        .foregroundStyle(FloatingGlass.accent)
-                } else {
-                    Text(session.videoSettingsFeedback)
+            if page == .videoSettings, !session.videoSettingsFeedback.isEmpty {
+                Group {
+                    if session.videoSettings.failed {
+                        Button(session.videoSettingsFeedback, action: session.retryVideoSettings)
+                            .buttonStyle(.plain)
+                            .foregroundStyle(FloatingGlass.accent)
+                    } else {
+                        Text(session.videoSettingsFeedback)
+                    }
                 }
-            }
                 .font(.caption)
                 .foregroundStyle(FloatingGlass.textSecondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
+            }
         }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
     }
 
     @ViewBuilder private var menuContent: some View {
@@ -2799,7 +2820,7 @@ private struct FloatingSessionMenu: View {
 
     private var disconnectButton: some View {
         VStack(spacing: 0) {
-            Rectangle().fill(FloatingGlass.hairline).frame(height: 0.5)
+            FloatingGlassDivider()
             Button(role: .destructive, action: disconnect) {
                 Text(NSLocalizedString("断开连接", comment: ""))
                     .font(.subheadline.weight(.semibold))
@@ -2810,7 +2831,9 @@ private struct FloatingSessionMenu: View {
                                 in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
             .buttonStyle(.plain)
-            .padding(.top, 8)
+            .padding(.horizontal, 12)
+            .padding(.top, 10)
+            .padding(.bottom, 12)
         }
     }
 }
@@ -2953,43 +2976,57 @@ private struct RemoteFileList: View {
     let showTransfers: () -> Void
 
     var body: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: 0) {
             if browser.state == "unsupported" {
                 Text(NSLocalizedString("远端不支持文件浏览，请从电脑发送文件。", comment: ""))
                     .font(.subheadline).foregroundStyle(FloatingGlass.textSecondary)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 14)
             } else {
-                HStack {
-                    Image(systemName: "desktopcomputer").foregroundStyle(FloatingGlass.textSecondary)
-                    Text(browser.path == "@roots" ? NSLocalizedString("磁盘", comment: "") : browser.path)
-                        .font(.footnote).lineLimit(1).truncationMode(.middle)
-                        .foregroundStyle(FloatingGlass.textPrimary)
-                }
-                .padding(.horizontal, 10)
-                .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
-                .background(FloatingGlass.inputFill, in: RoundedRectangle(cornerRadius: 10))
-                HStack(spacing: 4) {
-                    navigation(NSLocalizedString("主目录", comment: ""), icon: "house", path: "")
-                    navigation(NSLocalizedString("磁盘", comment: ""), icon: "externaldrive", path: "@roots")
-                    navigation(NSLocalizedString("上级目录", comment: ""), icon: "arrow.up", path: browser.parent)
-                    Button { browser.open(browser.path) } label: {
-                        Label(NSLocalizedString("刷新", comment: ""), systemImage: "arrow.clockwise")
-                            .labelStyle(.iconOnly).frame(width: 40, height: 40)
+                VStack(spacing: 8) {
+                    HStack {
+                        Image(systemName: "desktopcomputer").foregroundStyle(FloatingGlass.textSecondary)
+                        Text(browser.path == "@roots" ? NSLocalizedString("磁盘", comment: "") : browser.path)
+                            .font(.footnote).lineLimit(1).truncationMode(.middle)
                             .foregroundStyle(FloatingGlass.textPrimary)
                     }
-                    .buttonStyle(.plain)
+                    .padding(.horizontal, 10)
+                    .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+                    .background(FloatingGlass.inputFill, in: RoundedRectangle(cornerRadius: 10))
+                    HStack(spacing: 4) {
+                        navigation(NSLocalizedString("主目录", comment: ""), icon: "house", path: "")
+                        navigation(NSLocalizedString("磁盘", comment: ""), icon: "externaldrive", path: "@roots")
+                        navigation(NSLocalizedString("上级目录", comment: ""), icon: "arrow.up", path: browser.parent)
+                        Button { browser.open(browser.path) } label: {
+                            Label(NSLocalizedString("刷新", comment: ""), systemImage: "arrow.clockwise")
+                                .labelStyle(.iconOnly).frame(width: 40, height: 40)
+                                .foregroundStyle(FloatingGlass.textPrimary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .foregroundStyle(FloatingGlass.textPrimary)
                 }
-                .foregroundStyle(FloatingGlass.textPrimary)
+                .padding(.horizontal, 12)
+                .padding(.top, 10)
+                .padding(.bottom, 8)
                 FloatingGlassDivider()
                 if browser.state == "error" {
                     Button(NSLocalizedString("加载失败，点击重试", comment: ""), action: browser.reload)
                         .buttonStyle(.plain)
                         .foregroundStyle(FloatingGlass.accent)
+                        .padding(.horizontal, 12)
+                        .padding(.top, 8)
                 } else if browser.state == "failed" {
                     Text(NSLocalizedString("下载失败，请重试", comment: "")).foregroundStyle(FloatingGlass.error)
+                        .padding(.horizontal, 12)
+                        .padding(.top, 8)
                 } else if browser.state == "loading" {
                     ProgressView().tint(FloatingGlass.accent)
+                        .padding(.top, 8)
                 } else if browser.entries.isEmpty {
                     Text(NSLocalizedString("空文件夹", comment: "")).foregroundStyle(FloatingGlass.textSecondary)
+                        .padding(.horizontal, 12)
+                        .padding(.top, 8)
                 }
                 ScrollView {
                     LazyVStack(spacing: 0) {
@@ -2997,10 +3034,19 @@ private struct RemoteFileList: View {
                             row(item)
                         }
                     }
+                    .padding(.horizontal, 12)
+                    .padding(.top, 6)
+                    .padding(.bottom, browser.selected.isEmpty ? 14 : 8)
                 }
+                .clipped()
+                .scrollBounceBasedOnSizeIfAvailable()
                 .id(browser.path)
                 if !browser.selected.isEmpty {
+                    FloatingGlassDivider()
                     downloadBar
+                        .padding(.horizontal, 12)
+                        .padding(.top, 8)
+                        .padding(.bottom, 12)
                 }
             }
         }
@@ -3564,6 +3610,7 @@ private struct FloatingVideoSettings: View {
                     }
                 }
             }
+            .clipped()
         }
     }
 

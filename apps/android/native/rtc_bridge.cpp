@@ -1017,8 +1017,11 @@ extern "C" JNIEXPORT jboolean JNICALL JNI_METHOD(nConnect)(
     s->windows_unlock.Start(unlock, s->host, s->port, s->remote);
     auto params = Parameters(s.get(), true);
     if (force_relay && s->remote.find(':') == std::string::npos) params.turn_mode = MiniRtcTurnForceUdpTcp;
-    MiniRtcPeerPtr* new_peer = mobile_controller::CreateIdPeer(params, s->proxy, s->proxy_remote_session,
-                                                               s->cache_directory.c_str());
+    const bool is_direct = s->remote.find(':') != std::string::npos;
+    MiniRtcPeerPtr* new_peer = is_direct
+        ? MiniRtcCreatePeer(&params)
+        : mobile_controller::CreateIdPeer(params, s->proxy, s->proxy_remote_session,
+                                          s->cache_directory.c_str());
     if (!new_peer) return false;
     bool rejected = false;
     {

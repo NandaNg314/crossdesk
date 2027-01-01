@@ -121,6 +121,10 @@ final class SessionControls extends FrameLayout implements RemoteVideoView.Deskt
     static final long PRESS_DURATION_MS = 150L;
     static final float PRESS_SCALE = 0.98f;
 
+    static void clipRounded(View view, float radiusPx) {
+        MobileUi.clipRounded(view, radiusPx);
+    }
+
     static GradientDrawable glassShape(MobileUi ui, int fill, int stroke, int radiusDp) {
         GradientDrawable shape = ui.background(fill, radiusDp);
         if (stroke != Color.TRANSPARENT) {
@@ -586,7 +590,7 @@ final class SessionControls extends FrameLayout implements RemoteVideoView.Deskt
         drawerScrim.animate().setListener(null).cancel();
         // 关闭途中快速重开时保留当前位移与遮罩透明度，避免瞬移闪烁。
         if (!wasVisible) {
-            drawer.setTranslationX(dw + ui.dp(8));
+            drawer.setTranslationX(dw + ui.dp(8) + getPaddingRight());
             drawerScrim.setAlpha(0f);
         }
         drawerScrim.animate().alpha(1f).setDuration(200).start();
@@ -608,7 +612,7 @@ final class SessionControls extends FrameLayout implements RemoteVideoView.Deskt
         drawerScrim.animate().setListener(null).cancel();
         drawer.animate().setListener(null).cancel();
         drawerScrim.animate().alpha(0f).setDuration(160).start();
-        drawer.animate().translationX(dw + ui.dp(8)).setDuration(180)
+        drawer.animate().translationX(dw + ui.dp(8) + getPaddingRight()).setDuration(180)
                 .setInterpolator(new PathInterpolator(0.22f, 1f, 0.36f, 1f))
                 .setListener(new android.animation.AnimatorListenerAdapter() {
                     private boolean canceled;
@@ -720,7 +724,7 @@ final class SessionControls extends FrameLayout implements RemoteVideoView.Deskt
         filePanel.setPadding(glassUi.dp(14), glassUi.dp(12), glassUi.dp(14), glassUi.dp(12));
         filePanel.setBackground(glassShape(glassUi, GLASS_SURFACE_92, Color.TRANSPARENT, 16));
         filePanel.setForeground(glassShape(glassUi, Color.TRANSPARENT, GLASS_HAIRLINE, 16));
-        filePanel.setClipToOutline(true);
+        clipRounded(filePanel, glassUi.dp(16));
         filePanel.setElevation(glassUi.dp(12));
         filePanel.setClickable(true);
         filePanel.setOnGenericMotionListener(CONSUME_MOUSE_BUTTONS);

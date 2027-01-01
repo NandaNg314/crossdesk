@@ -35,7 +35,8 @@ rule("crossdesk.about_resources")
             tinyfiledialogs = {"tinyfiledialogs", "https://sourceforge.net/projects/tinyfiledialogs/"},
             openh264 = {"OpenH264", "https://github.com/cisco/openh264/tree/v"},
             miniaudio = {"miniaudio", "https://github.com/mackron/miniaudio/tree/"},
-            aom = {"libaom", "https://aomedia.googlesource.com/aom/+/v"}
+            aom = {"libaom", "https://aomedia.googlesource.com/aom/+/v"},
+            kvazaar = {"Kvazaar", "https://github.com/ultravideo/kvazaar/tree/v"}
         }
         local components = {{
             id = "crossdesk", name = "CrossDesk", version = config.get("CROSSDESK_VERSION") or "0.0.0",

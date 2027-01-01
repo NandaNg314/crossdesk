@@ -23,6 +23,9 @@ Unicode true
 !define UNLOCK_DLL "$SYSDIR\crossdesk_unlock.dll"
 !define PRODUCT_SERVICE_NAME "CrossDeskService"
 !define REPAIR_FILENAME "Repair-CrossDesk-Service.cmd"
+!define VDD_NAME "Virtual Display Driver"
+!define ERROR_AUTHENTICODE_TRUST_NOT_ESTABLISHED 0xE0000242
+!define LAN_FIREWALL_RULE "CrossDesk LAN"
 Var DriverName
 
 ; Installer icon path
@@ -273,6 +276,15 @@ files_installed:
     Call PrepareBundledDrivers
     Call RegisterInstalledService
 
+    ; Allow inbound LAN discovery and direct sessions on private/domain profiles.
+    ; Ignore netsh exit codes so firewall policy never blocks installation.
+    nsExec::ExecToLog '"$SYSDIR\netsh.exe" advfirewall firewall delete rule name="${LAN_FIREWALL_RULE}"'
+    Pop $0
+    nsExec::ExecToLog '"$SYSDIR\netsh.exe" advfirewall firewall add rule name="${LAN_FIREWALL_RULE}" dir=in action=allow program="$INSTDIR\CrossDesk.exe" protocol=TCP profile=private,domain enable=yes'
+    Pop $0
+    nsExec::ExecToLog '"$SYSDIR\netsh.exe" advfirewall firewall add rule name="${LAN_FIREWALL_RULE}" dir=in action=allow program="$INSTDIR\CrossDesk.exe" protocol=UDP profile=private,domain enable=yes'
+    Pop $0
+
     ; Import the previous user's startup preference after installing service
     ; binaries. The migration CLI also runs during a silent updater install.
     ClearErrors
@@ -373,6 +385,8 @@ uninstallApp:
     !endif
 
     Call un.UnregisterInstalledService
+    nsExec::ExecToLog '"$SYSDIR\netsh.exe" advfirewall firewall delete rule name="${LAN_FIREWALL_RULE}"'
+    Pop $0
     DetailPrint "$(RemoveDriver)"
     nsExec::ExecToLog '"$INSTDIR\CrossDesk.exe" --uninstall-display-driver'
     Pop $2
@@ -493,7 +507,12 @@ FunctionEnd
         ${EndIf}
         DetailPrint "$(DriverDeferred)"
     ${ElseIf} $0 != 0
-        StrCpy $DriverSetupResult 1603
+        ; VDD can be approved later from an interactive administrator session.
+        ; Compare numerically because ExecWait returns a signed decimal code.
+        ${If} $DriverName != "${VDD_NAME}"
+        ${OrIf} $0 <> ${ERROR_AUTHENTICODE_TRUST_NOT_ESTABLISHED}
+            StrCpy $DriverSetupResult 1603
+        ${EndIf}
         DetailPrint "$(DriverFailed)"
         MessageBox MB_ICONEXCLAMATION|MB_OK "$(DriverFailed)$\r$\n$(DriverRetry)" /SD IDOK
     ${Else}
@@ -505,7 +524,10 @@ Function PrepareBundledDrivers
     StrCpy $DriverSetupResult 0
     ; The upstream package has no native 32-bit Windows driver.
     ${If} ${RunningX64}
-        !insertmacro PrepareDriver "Virtual Display Driver" "--install-display-driver"
+        StrCpy $1 "--install-display-driver"
+        IfSilent 0 +2
+        StrCpy $1 "$1 --silent"
+        !insertmacro PrepareDriver "${VDD_NAME}" "$1"
     ${EndIf}
     !insertmacro PrepareDriver "VB-CABLE" "--install-audio-driver"
 FunctionEnd

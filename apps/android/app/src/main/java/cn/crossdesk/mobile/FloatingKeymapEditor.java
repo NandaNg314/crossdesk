@@ -23,6 +23,7 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.TextView;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -44,7 +45,9 @@ final class FloatingKeymapEditor extends FrameLayout {
     private String platform;
     private final Listener listener;
 
+    private static final int MAX_UNDO_STEPS = 10;
     private final List<FloatingKeymapStore.Widget> workingWidgets = new ArrayList<>();
+    private final ArrayDeque<List<FloatingKeymapStore.Widget>> undoStack = new ArrayDeque<>();
     private final FrameLayout stage;
     private final FrameLayout topShell;
     private final LinearLayout topBar;
@@ -113,7 +116,7 @@ final class FloatingKeymapEditor extends FrameLayout {
                 ui, SessionControls.GLASS_SURFACE_92, Color.TRANSPARENT, 14));
         topShell.setForeground(SessionControls.glassShape(
                 ui, Color.TRANSPARENT, SessionControls.GLASS_HAIRLINE, 14));
-        topShell.setClipToOutline(true);
+        MobileUi.clipRounded(topShell, ui.dp(14));
         topShell.setElevation(ui.dp(12));
         topShell.setPadding(ui.dp(6), ui.dp(6), ui.dp(6), ui.dp(6));
 
@@ -148,6 +151,8 @@ final class FloatingKeymapEditor extends FrameLayout {
                 SessionControls.GLASS_TEXT_PRIMARY, this::promptAddComboKey);
         addBarButton(topBar, "+ " + L10n.tr("鼠标/功能"), SessionControls.GLASS_CONTROL, SessionControls.GLASS_HAIRLINE,
                 SessionControls.GLASS_TEXT_PRIMARY, this::promptAddMouseOrAction);
+        addBarButton(topBar, L10n.tr("整理"), SessionControls.GLASS_CONTROL, SessionControls.GLASS_HAIRLINE,
+                SessionControls.GLASS_TEXT_PRIMARY, this::promptOrganizeMenu);
         addBarButton(topBar, L10n.tr("清空"), SessionControls.GLASS_RED_SOFT, SessionControls.GLASS_RED_STROKE,
                 SessionControls.GLASS_RED, this::confirmClearAll);
         addBarButton(topBar, L10n.tr("取消"), SessionControls.GLASS_CONTROL, SessionControls.GLASS_HAIRLINE,
@@ -578,7 +583,96 @@ final class FloatingKeymapEditor extends FrameLayout {
     private void deleteSelectedWidget() {
         if (selectedWidgetId == null) return;
         workingWidgets.removeIf(w -> w.id.equals(selectedWidgetId));
+        undoStack.clear();
         selectWidget(null);
+    }
+
+    private List<FloatingKeymapStore.Widget> snapshotWidgets() {
+        List<FloatingKeymapStore.Widget> copy = new ArrayList<>(workingWidgets.size());
+        for (FloatingKeymapStore.Widget w : workingWidgets) {
+            copy.add(w.copy(false));
+        }
+        return copy;
+    }
+
+    private void pushUndoSnapshot(List<FloatingKeymapStore.Widget> snapshot) {
+        while (undoStack.size() >= MAX_UNDO_STEPS) {
+            undoStack.removeFirst();
+        }
+        undoStack.addLast(snapshot);
+    }
+
+    private void promptOrganizeMenu() {
+        MobileUi.GlassDialog dialog = ui.glassDialog(L10n.tr("整理布局"));
+        dialog.iconOption("controls", L10n.tr("自动对齐"), false, false, this::runAutoAlign);
+        dialog.iconOption("sliders", L10n.tr("统一按钮大小"), false, false, this::runUnifySizes);
+        if (!undoStack.isEmpty()) {
+            dialog.iconOption("history", L10n.tr("撤销上次整理"), false, false, this::runUndoOrganize);
+        }
+        dialog.buttons(L10n.tr("取消"), null, false, null).show();
+    }
+
+    private void runAutoAlign() {
+        int sw = stage.getWidth();
+        int sh = stage.getHeight();
+        if (sw <= 0 || sh <= 0) {
+            HudToast.show(getContext(), L10n.tr("画布未就绪，请稍后重试"));
+            return;
+        }
+        float density = getResources().getDisplayMetrics().density;
+        float fitScale = FloatingKeymapOverlay.computeFitScale(
+                workingWidgets, sw, sh, density, store.globalScale(), ui.dp(6));
+        List<FloatingKeymapStore.Widget> before = snapshotWidgets();
+        int changed = FloatingKeymapLayoutOps.autoAlign(workingWidgets, sw, sh, fitScale, density);
+        if (changed > 0) {
+            pushUndoSnapshot(before);
+            renderStage();
+            FloatingKeymapStore.Widget sel = findSelected();
+            if (sel != null) updatePropertyBar(sel);
+            HudToast.show(getContext(), L10n.format("已对齐 {0} 个按键", changed));
+        } else {
+            HudToast.show(getContext(), L10n.tr("当前布局已整齐，无需调整"));
+        }
+    }
+
+    private void runUnifySizes() {
+        int sw = stage.getWidth();
+        int sh = stage.getHeight();
+        if (sw <= 0 || sh <= 0) {
+            HudToast.show(getContext(), L10n.tr("画布未就绪，请稍后重试"));
+            return;
+        }
+        float density = getResources().getDisplayMetrics().density;
+        float fitScale = FloatingKeymapOverlay.computeFitScale(
+                workingWidgets, sw, sh, density, store.globalScale(), ui.dp(6));
+        List<FloatingKeymapStore.Widget> before = snapshotWidgets();
+        int changed = FloatingKeymapLayoutOps.unifySizes(
+                workingWidgets, selectedWidgetId, sw, sh, fitScale, density);
+        if (changed > 0) {
+            pushUndoSnapshot(before);
+            renderStage();
+            FloatingKeymapStore.Widget sel = findSelected();
+            if (sel != null) updatePropertyBar(sel);
+            HudToast.show(getContext(), L10n.format("已统一 {0} 个按键大小", changed));
+        } else {
+            HudToast.show(getContext(), L10n.tr("按键大小已一致，无需调整"));
+        }
+    }
+
+    private void runUndoOrganize() {
+        if (undoStack.isEmpty()) return;
+        List<FloatingKeymapStore.Widget> restored = undoStack.removeLast();
+        workingWidgets.clear();
+        workingWidgets.addAll(restored);
+        FloatingKeymapStore.Widget sel = findSelected();
+        if (sel == null) {
+            selectedWidgetId = null;
+            propertyCard.setVisibility(GONE);
+        } else {
+            updatePropertyBar(sel);
+        }
+        renderStage();
+        HudToast.show(getContext(), L10n.tr("已撤销上次整理"));
     }
 
     private void confirmClearAll() {
@@ -587,6 +681,7 @@ final class FloatingKeymapEditor extends FrameLayout {
                 .message(L10n.tr("清空后点击“保存”才会覆盖当前方案，点击“取消”可放弃更改。"))
                 .buttons(L10n.tr("取消"), L10n.tr("清空"), true, () -> {
                     workingWidgets.clear();
+                    undoStack.clear();
                     selectWidget(null);
                 })
                 .show();

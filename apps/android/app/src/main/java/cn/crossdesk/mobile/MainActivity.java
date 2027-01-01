@@ -137,6 +137,22 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     private MobileUi.GlassDialog remoteUpdateDialog;
     private MobileUi.GlassDialog privacyUnlockDialog, windowsUnlockDialog;
     private RemoteVersionCheck remoteVersionCheck;
+    private LanDeviceDiscovery lanDiscovery;
+    private LinearLayout lanSection;
+    private boolean lanPreferredActive;
+    private boolean lanFallbackUsed;
+    private String lanOriginId = "";
+    private String lanFallbackId = "";
+    private String lanFallbackSecret = "";
+    private boolean lanFallbackSaved;
+    private boolean lanFallbackViewOnly;
+    private boolean lanFallbackRemember;
+    private final Runnable lanRecentRefreshRunnable = () -> {
+        if (foreground && "home".equals(page) && session == null) {
+            renderRecentConnections();
+            renderSignaling();
+        }
+    };
     private String host, connectedRemote="", hostPlatform="", remoteClipboard="", pendingPassword="", page="home";
     private int port,selectedDisplay;
     private JSONArray displays=new JSONArray();
@@ -249,6 +265,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         getSystemService(InputManager.class).registerInputDeviceListener(inputDevices, null);
         getSystemService(android.net.ConnectivityManager.class).registerDefaultNetworkCallback(signalingNetwork);
         ui=new MobileUi(this);history=new RecentConnections(this);keymapStore=new FloatingKeymapStore(this);remoteOrientation=new RemoteOrientation(this);
+        lanDiscovery=new LanDeviceDiscovery(this,this::onLanDiscoveryChanged);
         pageHost=new PageHost(ui);setContentView(pageHost);
         if (Build.VERSION.SDK_INT>=35) {
             // The decor reads the theme's contrast policy during setContentView.
@@ -612,6 +629,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     }
     private void home(String message){
         backAction=null;updateHomeOrientation();installRoot("home",false);
+        if(foreground&&hasNetworkConsent()&&lanDiscovery!=null&&session==null)lanDiscovery.start();
         LinearLayout toolbar=row();toolbar.setPadding(dp(16),0,dp(16),0);root.addView(toolbar,ui.size(-1,56));
         signalBadge=text("",12,true);signalBadge.setGravity(Gravity.CENTER_VERTICAL);signalBadge.setPadding(dp(12),0,dp(12),0);signalBadge.setSingleLine(true);signalBadge.setEllipsize(TextUtils.TruncateAt.END);
         signalBadge.setMaxWidth(dp(220));
@@ -658,6 +676,13 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         TextView connect=ui.primary(L10n.tr("连接"),()->promptConnection(id()));connect.setContentDescription(L10n.tr("连接"));LinearLayout.LayoutParams buttonParams=ui.size(92,50);buttonParams.setMarginStart(dp(10));entry.addView(connect,buttonParams);
         Runnable update=()->{connect.setEnabled(!id().isEmpty());connect.setAlpha(id().isEmpty()?.45f:1);};update.run();
         remote.addTextChangedListener(new TextWatcher(){boolean editing;public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){update.run();}public void afterTextChanged(Editable value){if(editing)return;String formatted=formatId(value.toString());if(!formatted.equals(value.toString())){editing=true;int cursor=remote.getSelectionStart(),digits=value.subSequence(0,Math.max(0,cursor)).toString().replaceAll("[^0-9]","").length();remote.setText(formatted);remote.setSelection(Math.min(formatted.length(),digits+Math.max(0,digits-1)/3));editing=false;}}});
+        lanSection = column();
+        lanSection.setPadding(dp(16), dp(12), dp(16), dp(12));
+        ui.card(lanSection, MobileUi.SETTINGS_CARD_RADIUS);
+        LinearLayout.LayoutParams lanParams = new LinearLayout.LayoutParams(-1, -2);
+        lanParams.topMargin = dp(12);
+        content.addView(lanSection, lanParams);
+        renderLanDevices();
         int panelInset = dp(16);
         int scrollGutter = dp(6);
         LinearLayout recent = column();
@@ -847,15 +872,16 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         details.addView(detail,new LinearLayout.LayoutParams(0,-2,1));
         boolean hasPassword=RecentConnections.canUseSavedPassword(item);
         if(hasPassword){View key=ui.icon("key",ui.mutedIcon);key.setContentDescription(L10n.tr("已保存密码"));LinearLayout.LayoutParams keySize=ui.size(12,12);keySize.setMarginStart(dp(4));details.addView(key,keySize);}
+        boolean lanMatched=lanDiscovery!=null&&lanDiscovery.matchRecent(item)!=null;
         boolean online=recentPresence.isOnline(id,android.os.SystemClock.elapsedRealtime());
-        String availability=id.contains(":")?"IP":online?L10n.tr("在线"):L10n.tr("离线");
-        int dotColor=id.contains(":")?ui.secondary:online?ui.statusGreen:ui.mutedIcon;
+        String availability=lanMatched?L10n.tr("局域网"):id.contains(":")?"IP":online?L10n.tr("在线"):L10n.tr("离线");
+        int dotColor=lanMatched?ui.blue:id.contains(":")?ui.secondary:online?ui.statusGreen:ui.mutedIcon;
         View dot=ui.statusDot(dotColor,6);
         LinearLayout.LayoutParams dotLp=ui.size(6,6);dotLp.setMarginStart(dp(6));
         details.addView(dot,dotLp);
         TextView presence=text(availability,11,false);
         presence.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
-        presence.setSingleLine();presence.setTextColor(online?ui.green:ui.secondary);
+        presence.setSingleLine();presence.setTextColor(lanMatched?ui.blue:online?ui.green:ui.secondary);
         LinearLayout.LayoutParams presenceSize=ui.size(-2,-2);presenceSize.setMarginStart(dp(4));
         details.addView(presence,presenceSize);
         caption.addView(details);card.addView(caption);
@@ -1105,21 +1131,185 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         if (!target.equals(id())) remote.setText(formatId(target));
         if(!preferences.getBoolean("networkConsent",false)){consent(()->connectOrPrompt(target, viewOnly));return;}connectOrPrompt(target, viewOnly);
     }
+    private void clearLanFallback(){
+        lanPreferredActive=false;
+        lanFallbackUsed=false;
+        lanOriginId="";
+        lanFallbackId="";
+        lanFallbackSecret="";
+        lanFallbackSaved=false;
+        lanFallbackViewOnly=false;
+        lanFallbackRemember=false;
+    }
+    private boolean tryLanFallback(String reason){
+        if(!lanPreferredActive||lanFallbackUsed||lanFallbackId.isEmpty()||session==null||ready)return false;
+        if(reason==null||reason.isEmpty())return false;
+        // 仅在网络/直连失败时回退至外网 ID 通道；单次连接严格只回退一次，避免循环。
+        String fallbackId=lanFallbackId;
+        String fallbackSecret=lanFallbackSecret;
+        boolean fallbackSaved=lanFallbackSaved;
+        boolean fallbackViewOnly=lanFallbackViewOnly;
+        boolean fallbackRemember=lanFallbackRemember;
+        lanPreferredActive=false;
+        lanFallbackUsed=true;
+        lanOriginId="";
+        lanFallbackId="";
+        lanFallbackSecret="";
+        lanFallbackSaved=false;
+        lanFallbackViewOnly=false;
+        lanFallbackRemember=false;
+        if(session!=null){session.close();session=null;}
+        if(progressDialog!=null){progressDialog.dismiss();progressDialog=null;}
+        rememberPassword=fallbackRemember;
+        expectedHostKey="";
+        toast(L10n.tr("局域网直连未就绪，已切换远程通道"));
+        begin(fallbackId,fallbackSecret,fallbackSaved,fallbackViewOnly);
+        return true;
+    }
+    private void onLanDiscoveryChanged(){
+        if(!foreground||!"home".equals(page)||session!=null)return;
+        renderLanDevices();
+        mainHandler.removeCallbacks(lanRecentRefreshRunnable);
+        mainHandler.postDelayed(lanRecentRefreshRunnable, 280);
+    }
+    private void renderLanDevices(){
+        if(lanSection==null)return;
+        lanSection.removeAllViews();
+        boolean consent=preferences.getBoolean("networkConsent",false);
+        boolean signalOnline=consent&&signalError.isEmpty()&&signalState==1;
+        List<LanDeviceDiscovery.LanPeer> peers=(!consent||lanDiscovery==null)?new ArrayList<>():lanDiscovery.peers();
+        LinearLayout header=row();
+        LinearLayout titleWrap=row();
+        titleWrap.setGravity(Gravity.CENTER_VERTICAL);
+        titleWrap.addView(ui.icon("globe",(!signalOnline&&!peers.isEmpty())?ui.blue:ui.secondary),ui.size(16,16));
+        View iconGap=new View(this);titleWrap.addView(iconGap,ui.size(8,1));
+        TextView title=text(L10n.tr("局域网设备"),15,true);titleWrap.addView(title);
+        if(!signalOnline&&!peers.isEmpty()){
+            TextView badge=text(L10n.tr("局域网直连可用"),11,false);
+            badge.setTextColor(ui.blue);
+            badge.setBackground(ui.pillBackground(ui.dark?0x260A84FF:0x1A0071E3,ui.line,999));
+            badge.setPadding(dp(8),dp(2),dp(8),dp(2));
+            LinearLayout.LayoutParams blp=ui.size(-2,-2);blp.setMarginStart(dp(8));
+            titleWrap.addView(badge,blp);
+        }
+        header.addView(titleWrap,new LinearLayout.LayoutParams(0,-2,1));
+        TextView refresh=ui.action(L10n.tr("刷新"),ui.blue,()->{
+            if(!hasNetworkConsent()){consent(this::renderLanDevices);return;}
+            if(lanDiscovery!=null)lanDiscovery.refresh();
+        });
+        refresh.setTextSize(13);
+        refresh.setPadding(dp(10),dp(6),dp(10),dp(6));
+        header.addView(refresh,ui.size(-2,36));
+        lanSection.addView(header);
+        if(peers.isEmpty()){
+            ui.gap(lanSection,4);
+            String msg=!consent?L10n.tr("授权网络权限后可自动发现局域网设备")
+                    :(lanDiscovery!=null&&lanDiscovery.isScanning())?L10n.tr("正在搜索同一局域网内的电脑…")
+                    :L10n.tr("未发现局域网设备");
+            TextView empty=text(msg,12,false);empty.setTextColor(ui.secondary);lanSection.addView(empty);
+            return;
+        }
+        ui.gap(lanSection,8);
+        String server=serverKey();
+        for(int i=0;i<peers.size();i++){
+            if(i>0)ui.divider(lanSection);
+            LanDeviceDiscovery.LanPeer peer=peers.get(i);
+            LinearLayout itemRow=row();
+            itemRow.setPadding(0,dp(10),0,dp(10));
+            itemRow.setGravity(Gravity.CENTER_VERTICAL);
+            itemRow.addView(ui.icon("desktop",ui.ink),ui.size(20,20));
+            LinearLayout meta=column();
+            LinearLayout.LayoutParams mlp=new LinearLayout.LayoutParams(0,-2,1);mlp.setMarginStart(dp(10));
+            TextView name=text(peer.hostName.isEmpty()?peer.endpoint:peer.hostName,14,true);
+            name.setSingleLine();name.setEllipsize(TextUtils.TruncateAt.END);
+            meta.addView(name);
+            String platLabel=peer.platform.equals("windows")?"Windows":peer.platform.equals("macos")?"macOS":peer.platform.equals("linux")?"Linux":L10n.tr("远程电脑");
+            TextView sub=text(platLabel+" · "+peer.endpoint,12,false);
+            sub.setTextColor(ui.secondary);ui.tabular(sub);sub.setSingleLine();sub.setEllipsize(TextUtils.TruncateAt.END);
+            meta.addView(sub);
+            itemRow.addView(meta,mlp);
+            String matchedId = findMatchingRecentIdForPeer(server, peer);
+            JSONObject savedEntry=history.find(server, matchedId.isEmpty() ? peer.endpoint : matchedId);
+            if(RecentConnections.canUseSavedPassword(savedEntry)){
+                View key=ui.icon("key",ui.blue);
+                key.setContentDescription(L10n.tr("已保存密码"));
+                LinearLayout.LayoutParams klp=ui.size(14,14);klp.setMarginEnd(dp(6));
+                itemRow.addView(key,klp);
+            }
+            itemRow.addView(ui.icon("chevron_right",ui.mutedIcon),ui.size(16,16));
+            itemRow.setClickable(true);itemRow.setFocusable(true);MobileUi.applyPressFeedback(itemRow);
+            itemRow.setOnClickListener(v->promptConnection(matchedId.isEmpty() ? peer.endpoint : matchedId));
+            lanSection.addView(itemRow);
+        }
+    }
+    private String findMatchingRecentIdForPeer(String server, LanDeviceDiscovery.LanPeer peer){
+        if(peer==null||peer.deviceIdHash.isEmpty())return "";
+        JSONArray list=history.list(server);
+        for(int i=0;i<list.length();i++){
+            JSONObject item=list.optJSONObject(i);
+            if(item==null)continue;
+            String id=item.optString("id");
+            if(id.matches("[0-9]{9}")&&peer.deviceIdHash.equals(LanDeviceDiscovery.sha256Prefix16(id))){
+                return id;
+            }
+        }
+        return "";
+    }
     private void connectOrPrompt(String id, boolean viewOnly){
         String server = serverKey();
+        clearLanFallback();
         JSONObject item = history.find(server, id);
+        if (hasNetworkConsent() && id.matches("[0-9]{9}") && lanDiscovery != null) {
+            LanDeviceDiscovery.LanPeer peer = lanDiscovery.matchByDeviceId(id);
+            if (peer != null) {
+                JSONObject lanItem = history.find(server, peer.endpoint);
+                String stored = "";
+                try { stored = history.password(server, lanItem); } catch (Exception ignored) {}
+                if (stored.isEmpty()) {
+                    try { stored = history.password(server, item); } catch (Exception ignored) {}
+                }
+                if (!stored.isEmpty()) {
+                    rememberPassword = true;
+                    expectedHostKey = RecentConnections.fingerprint(lanItem);
+                    lanPreferredActive = true;
+                    lanFallbackUsed = false;
+                    lanOriginId = id;
+                    lanFallbackId = id;
+                    lanFallbackSecret = stored;
+                    lanFallbackSaved = true;
+                    lanFallbackViewOnly = viewOnly;
+                    lanFallbackRemember = true;
+                    begin(peer.endpoint, stored, true, viewOnly);
+                    return;
+                }
+            }
+        }
+        String connectTarget = id;
+        if (hasNetworkConsent() && id.contains(":") && lanDiscovery != null) {
+            LanDeviceDiscovery.LanPeer peer = lanDiscovery.matchRecent(item);
+            if (peer != null && !peer.endpoint.equalsIgnoreCase(id)) {
+                connectTarget = peer.endpoint;
+            }
+        }
         expectedHostKey = RecentConnections.fingerprint(item);
         String stored;
-        try{stored=history.password(server,item);}catch(Exception error){passwordSheet(id,L10n.tr("已保存密码无法读取，请重新输入"),true,viewOnly);return;}
-        if(!stored.isEmpty()){rememberPassword=true;begin(id,stored,true,viewOnly);return;}
+        try{stored=history.password(server,item);}catch(Exception error){passwordSheet(connectTarget,L10n.tr("已保存密码无法读取，请重新输入"),true,viewOnly);return;}
+        if(!stored.isEmpty()){
+            rememberPassword=true;
+            if(!connectTarget.equals(id)){lanOriginId=id;lanFallbackId=id;lanFallbackSecret=stored;lanFallbackSaved=true;lanFallbackViewOnly=viewOnly;lanFallbackRemember=true;lanPreferredActive=true;lanFallbackUsed=false;}
+            begin(connectTarget,stored,true,viewOnly);return;
+        }
         boolean remember = item != null && item.optBoolean("remember");
         String error = RecentConnections.canUseSavedPassword(item) ? L10n.tr("已保存的密码未能保留，请重新输入一次") : "";
-        passwordSheet(id, error, remember, viewOnly);
+        passwordSheet(connectTarget, error, remember, viewOnly);
     }
     private void consent(Runnable accepted){
         if(privacyDialog!=null&&privacyDialog.isShowing())return;
         Dialog dialog=new PrivacyConsentDialog(this,ui,()->{
-            preferences.edit().putBoolean("networkConsent",true).apply();appUpdates.setEnabled(foreground);renderSignaling();ensureSignaling();accepted.run();
+            preferences.edit().putBoolean("networkConsent",true).apply();appUpdates.setEnabled(foreground);renderSignaling();ensureSignaling();
+            if(foreground&&"home".equals(page)&&session==null&&lanDiscovery!=null)lanDiscovery.start();
+            renderLanDevices();
+            accepted.run();
         });
         privacyDialog=dialog;dialog.setOnDismissListener(d->{if(privacyDialog==dialog)privacyDialog=null;});dialog.show();
     }
@@ -1136,8 +1326,14 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         remember.setChecked(rememberDefault);
         ui.gap(sheet,16);TextView connect=ui.primary(L10n.tr("连接"),()->{
             if (!dialog.isShowing() || session != null) return;
-            String secret=password.getText().toString();if(secret.isEmpty()||secret.length()>128||secret.contains("@")||(id.contains(":")&&!secret.matches("[a-zA-Z0-9]{6}"))){password.setError(L10n.tr("请输入有效访问密码"));return;}
-            rememberPassword=remember.isChecked();password.setText("");dialog.dismiss();begin(id,secret,false,viewOnly);
+            String secret=password.getText().toString();
+            String cleaned=secret.replace("-","").replace(" ","");
+            boolean isInvite=id.contains(":")&&cleaned.matches("[a-zA-Z0-9]{8}");
+            boolean validDirect=!id.contains(":")||secret.matches("[a-zA-Z0-9]{6}")||isInvite;
+            if(secret.isEmpty()||secret.length()>128||secret.contains("@")||!validDirect){password.setError(L10n.tr("请输入有效访问密码"));return;}
+            String finalSecret=isInvite?cleaned:secret;
+            rememberPassword=remember.isChecked()&&!isInvite;
+            password.setText("");dialog.dismiss();begin(id,finalSecret,false,viewOnly);
         });connect.setContentDescription(L10n.tr("确认连接"));sheet.addView(connect,ui.size(-1,48));
         ScrollView scroll=new ScrollView(this);ui.hideScrollbars(scroll);scroll.addView(sheet);
         // This floating dialog uses window-managed IME resizing on all supported APIs.
@@ -1158,11 +1354,13 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         pictureInPicture.disconnect();updatePictureInPicture();
         remoteServiceAvailable=false;
         resetRemoteVersionCheck();
-        sessionDefaults = defaultsForDevice(id);
+        String logicalId = lanOriginId.isEmpty() ? id : lanOriginId;
+        sessionDefaults = defaultsForDevice(logicalId);
         resetVideoSettings();
-        previewCapture=previews.begin(serverKey(),id);previewCopying=false;previewAttempts=0;
+        previewCapture=previews.begin(serverKey(),logicalId);previewCopying=false;previewAttempts=0;
         wakeOffer=null;
-        connectedRemote=id;pendingPassword=rememberPassword?secret:"";ready=false;selectedDisplay=0;hostPlatform="";keyboardProfile="";mappedKeys.clear();mappedShortcuts.clear();remoteClipboard="";displays=new JSONArray();preferences.edit().putString("lastRemote",id).apply();
+        connectedRemote=id;pendingPassword=rememberPassword?secret:"";ready=false;selectedDisplay=0;hostPlatform="";keyboardProfile="";mappedKeys.clear();mappedShortcuts.clear();remoteClipboard="";displays=new JSONArray();
+        if(lanOriginId.isEmpty())preferences.edit().putString("lastRemote",id).apply();
         if (!id.contains(":")) {
             ensureSignaling();
             if(signaling==null){pendingPassword="";toast(L10n.tr("请先完成联网授权"));return;}
@@ -1417,6 +1615,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         disconnectDialog.setCancelable(!pending);
     }
     private void end(String reason){
+        clearLanFallback();
         if (disconnectDialog != null) disconnectDialog.dismiss();
         releaseKeys();
         clearKeymapVaultRequests();
@@ -1444,6 +1643,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             return;
         }
         home(reason);
+        if(foreground&&hasNetworkConsent()&&lanDiscovery!=null)lanDiscovery.start();
         appUpdates.checkNow();
     }
     private SharedPreferences defaultsForDevice(String id) {
@@ -2562,9 +2762,23 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         // Transport readiness can be reported again after ICE changes its selected path.
         // The first success consumes pendingPassword; a duplicate must not save it again.
         if(session==null||ready)return;ready=true;if(progressDialog!=null){progressDialog.dismiss();progressDialog=null;}
-        try{history.save(serverKey(),connectedRemote,connectedRemote,hostPlatform,rememberPassword,pendingPassword,session.verifiedKey);}catch(Exception error){toast(L10n.tr("密码保存失败，本次连接仍可使用"));}pendingPassword="";
-        history.wakeProfile(serverKey(), connectedRemote, wakeOffer, true);
+        boolean usedPreferredLan=lanPreferredActive;
+        String savedOriginId = usedPreferredLan ? lanOriginId : connectedRemote;
+        clearLanFallback();
+        if(lanDiscovery!=null)lanDiscovery.stop();
+        if(!usedPreferredLan){
+            try{history.save(serverKey(),connectedRemote,connectedRemote,hostPlatform,rememberPassword,pendingPassword,session.verifiedKey);}catch(Exception error){toast(L10n.tr("密码保存失败，本次连接仍可使用"));}
+        } else if(!savedOriginId.isEmpty()) {
+            try{
+                JSONObject existing = history.find(serverKey(), savedOriginId);
+                String keepName = existing != null ? existing.optString("name", savedOriginId) : savedOriginId;
+                history.metadata(serverKey(), savedOriginId, keepName, hostPlatform);
+            }catch(Exception ignored){}
+        }
+        pendingPassword="";
+        history.wakeProfile(serverKey(), savedOriginId.isEmpty() ? connectedRemote : savedOriginId, wakeOffer, true);
         sessionScreen();
+        if(usedPreferredLan)toast(L10n.tr("已优选局域网直连"));
         windowsUnlockChanged();
         if (session.isViewOnly()) controls.showViewOnlyNotice();
         restoreMicrophoneIfReady();
@@ -2573,7 +2787,10 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         // 对齐 iOS 个人定制版策略：不在连接自建/定制被控端时按 version.json 误报“被控端版本过低”弹窗，也不发起多余版本请求。
     }
     @Override public void ended(String reason){
-        if(session!=null)end(reason);
+        if(session!=null){
+            if(tryLanFallback(reason))return;
+            end(reason);
+        }
     }
     void copyDiagnostics(boolean failure) {
         String directory = new java.io.File(getNoBackupFilesDir(), "diagnostics").getAbsolutePath();
@@ -2590,8 +2807,10 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     }
     @Override public void hostKeyChanged(String oldKey,String newKey){
         if(session==null)return;
+        String originId = lanOriginId.isEmpty() ? connectedRemote : lanOriginId;
+        clearLanFallback();
         boolean viewOnly=session.isViewOnly();
-        String id=connectedRemote;
+        String id=originId;
         end("");
         if(!foreground || !newKey.matches("[0-9a-f]{64}"))return;
         String keys=oldKey+"\n->\n"+newKey;
@@ -2602,7 +2821,9 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     }
     @Override public void passwordRejected(){
         if(session==null)return;
-        String id=connectedRemote;boolean remember=rememberPassword;
+        String originId = lanOriginId.isEmpty() ? connectedRemote : lanOriginId;
+        clearLanFallback();
+        String id=originId;boolean remember=rememberPassword;
         boolean viewOnly=session.isViewOnly();
         // 保存的密码被拒后写入标记，避免下次连接继续用旧密码重试。
         if (!ready && session.savedCredential && !history.rejectSavedPassword(serverKey(), id))
@@ -3200,8 +3421,8 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     @Override protected void onResume(){super.onResume();resumed=true;verifySignaling();privacyChanged();if(!isInPictureInPictureMode())enteredPictureInPicture=false;setPictureInPictureUi(isInPictureInPictureMode());updatePictureInPicture();if(ready&&!canUsePictureInPicture())prepareBackgroundSession(true);if(backgroundSession!=null)requestBackgroundNotifications();}
     // onStart marks a new visit; focus/resume callbacks must not reopen a refused notice.
     @Override protected void onPause(){resumed=false;if(session!=null)session.cancelTextFocus();updateClipboardFocus();dismissWindowsUnlock();if(session!=null)session.setUnlockForeground(false);syncKeyboardCapture();releaseKeys();if(controls!=null){controls.cancelMouseInput();controls.releaseTransientInputs();}if(video!=null)video.releaseMouse();super.onPause();}
-    @Override protected void onStart(){super.onStart();foreground=true;restoreBackgroundSession();appUpdates.setEnabled(hasNetworkConsent());if(!skipThemeConsent&&!hasNetworkConsent())consent(this::renderSignaling);skipThemeConsent=false;ensureSignaling();showConnectionMessage();}
-    @Override protected void onStop(){if(wakeDialog!=null)wakeDialog.dismiss();if(session!=null)session.stopMicrophone();dismissPrivacyUnlockDialog();if(controls!=null)controls.closeKeyboard();foreground=false;appUpdateInstaller.stop();appUpdates.setEnabled(false);if(privacyDialog!=null)privacyDialog.dismiss();pageHost.finish();
+    @Override protected void onStart(){super.onStart();foreground=true;restoreBackgroundSession();appUpdates.setEnabled(hasNetworkConsent());if(!skipThemeConsent&&!hasNetworkConsent())consent(this::renderSignaling);skipThemeConsent=false;ensureSignaling();if(hasNetworkConsent()&&lanDiscovery!=null&&"home".equals(page)&&session==null)lanDiscovery.start();showConnectionMessage();}
+    @Override protected void onStop(){mainHandler.removeCallbacks(lanRecentRefreshRunnable);if(lanDiscovery!=null)lanDiscovery.stop();if(wakeDialog!=null)wakeDialog.dismiss();if(session!=null)session.stopMicrophone();dismissPrivacyUnlockDialog();if(controls!=null)controls.closeKeyboard();foreground=false;appUpdateInstaller.stop();appUpdates.setEnabled(false);if(privacyDialog!=null)privacyDialog.dismiss();pageHost.finish();
         markSignalingBackgrounded();
         if(connectionDialog!=null)connectionDialog.dismiss();
         // Closing native PiP is an explicit end, not a request for invisible
@@ -3218,6 +3439,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         }else if(documentSession==null||documentSession!=session||isFinishing()){if(session!=null)end(isFinishing()?"":L10n.tr("远程窗口已关闭，或后台保活未能启动，会话已结束"));stopSignaling();}
         super.onStop();}
     @Override protected void onDestroy(){
+        if(lanDiscovery!=null)lanDiscovery.stop();
         appUpdateInstaller.close();
         if (clipboardDialog != null) clipboardDialog.dismiss();
         if (Build.VERSION.SDK_INT>=35) unregisterReceiver(systemAppearance);

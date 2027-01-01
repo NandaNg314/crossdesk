@@ -39,7 +39,8 @@ bool DirectConnection::IsDomain(const std::string& input) {
 }
 
 bool DirectConnection::ValidPassword(const std::string& password) {
-  return lan::ValidPassword(password);
+  return lan::ValidPassword(password) ||
+         !lan::TemporaryPassword::Normalize(password).empty();
 }
 
 bool DirectConnection::ValidFingerprint(const std::string& fingerprint) {
@@ -50,7 +51,7 @@ bool DirectConnection::Start(MiniRtcPeerPtr* peer, const std::string& endpoint,
                              const std::string& password,
                              const std::string& expected_key, bool saved,
                              Notify notify, Closed closed) {
-  if (!peer || impl_->worker.joinable() || !lan::ValidPassword(password)) return false;
+  if (!peer || impl_->worker.joinable() || !DirectConnection::ValidPassword(password)) return false;
   try {
     impl_->stopping = false;
     lan::SessionManager::Hooks hooks;

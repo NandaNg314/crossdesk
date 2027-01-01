@@ -336,6 +336,7 @@ void SessionManager::SetAccepting(bool accepting) {
     identity_ = std::move(latest);
     interface_check_ = {};
   } else {
+    discovery_.Stop();
     RevokeInvite();
     for (const auto& [_, listener] : listeners_) RetireListener(listener.id);
     listeners_.clear();
@@ -346,6 +347,48 @@ void SessionManager::SetAccepting(bool accepting) {
 #endif
   }
   accepting_ = accepting;
+}
+
+void SessionManager::SetDeviceIdHash(std::string hex16) {
+  bool changed = false;
+  {
+    std::lock_guard<std::mutex> lock(fallback_mutex_);
+    if (device_id_hash_ != hex16) {
+      device_id_hash_ = std::move(hex16);
+      changed = true;
+    }
+  }
+  if (changed && !controller_peer_) UpdateDiscovery();
+}
+
+void SessionManager::SetFallbackPasswordVerifier(
+    std::function<bool(const std::string&)> verifier) {
+  std::lock_guard<std::mutex> lock(fallback_mutex_);
+  fallback_password_verifier_ = std::move(verifier);
+}
+
+void SessionManager::UpdateDiscovery() {
+  if (controller_peer_ || stopping_ || !accepting_ || listeners_.empty()) {
+    discovery_.Stop();
+    return;
+  }
+  DiscoveryInfo info;
+  info.enabled = true;
+  if (identity_.listen_all()) {
+    auto it = listeners_.find(kAllInterfaces);
+    info.port = static_cast<uint16_t>(
+        it != listeners_.end() ? it->second.port : listeners_.begin()->second.port);
+  } else {
+    info.port = static_cast<uint16_t>(listeners_.begin()->second.port);
+  }
+  const auto& fp = identity_.fingerprint();
+  info.fingerprint_prefix = fp.size() >= 16 ? fp.substr(0, 16) : fp;
+  {
+    std::lock_guard<std::mutex> lock(fallback_mutex_);
+    info.device_id_hash = device_id_hash_;
+  }
+  info.interfaces = interfaces_;
+  discovery_.Update(info);
 }
 
 bool SessionManager::CanBindListeners() {
@@ -394,6 +437,7 @@ void SessionManager::RefreshListeners() {
       SetListenerError(network_interface.address, port, e.what());
     }
   }
+  UpdateDiscovery();
 }
 std::string SessionManager::TakeNewPassword() {
   return std::exchange(new_password_, {});
@@ -649,17 +693,24 @@ void SessionManager::Message(const SessionPtr& s, const std::string& text) {
     }
     if (temporary) s->invite_id = invite_.id;
     s->phase = Session::Authenticating;
+    std::function<bool(const std::string&)> fallback_verifier;
+    {
+      std::lock_guard<std::mutex> lock(fallback_mutex_);
+      fallback_verifier = fallback_password_verifier_;
+    }
     auth_jobs_.push_back(
         {s,
          std::async(std::launch::async,
                     [this, password = std::exchange(submitted, {}),
                      record = identity_.verifier(), temporary, verifier = invite_verifier_,
+                     fallback_verifier = std::move(fallback_verifier),
                      source = s->channel->remote_address,
                      target = identity_.id()]() mutable {
                       try {
                         auto result = auth_limiter_.Verify(source, target, [&] {
-                          return temporary ? DevicePassword::Verify(verifier, password)
-                                           : Identity::VerifyPassword(record, password);
+                          if (temporary) return DevicePassword::Verify(verifier, password);
+                          if (Identity::VerifyPassword(record, password)) return true;
+                          return fallback_verifier && fallback_verifier(password);
                         });
                         Wipe(password);
                         return result;
@@ -753,6 +804,7 @@ void SessionManager::Close(const SessionPtr& s, const std::string& error) {
 void SessionManager::Stop() {
   if (stopping_) return;
   stopping_ = true;
+  discovery_.Stop();
   RevokeInvite();
   for (const auto& [_, listener] : listeners_) transport_.StopAccept(listener.id);
   listeners_.clear();
