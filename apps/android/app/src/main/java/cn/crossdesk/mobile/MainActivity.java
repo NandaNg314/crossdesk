@@ -147,13 +147,13 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     private boolean lanFallbackSaved;
     private boolean lanFallbackViewOnly;
     private boolean lanFallbackRemember;
+    private String host, connectedRemote="", hostPlatform="", remoteClipboard="", pendingPassword="", page="home";
     private final Runnable lanRecentRefreshRunnable = () -> {
         if (foreground && "home".equals(page) && session == null) {
             renderRecentConnections();
             renderSignaling();
         }
     };
-    private String host, connectedRemote="", hostPlatform="", remoteClipboard="", pendingPassword="", page="home";
     private int port,selectedDisplay;
     private JSONArray displays=new JSONArray();
     private boolean ready,rememberPassword;
