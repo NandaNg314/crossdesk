@@ -565,4 +565,27 @@
     <string name="text_be900ccc5305eefc" formatted="false">"중계 불가. 권한과 서버 버전을 확인하세요."</string>
     <string name="text_3b998d095d2dcfc7" formatted="false">"시간 초과. 전원과 WoL 설정을 확인하세요."</string>
     <string name="text_583d7fd572a7b5b3" formatted="false">"MAC, IPv4 및 기기 ID를 확인하세요."</string>
+    <string name="text_ff0934736802c998" formatted="false">"정렬"</string>
+    <string name="text_7cd0acd88772374c" formatted="false">"레이아웃 정렬"</string>
+    <string name="text_2497a32ef04632c0" formatted="false">"버튼 레이아웃 정렬"</string>
+    <string name="text_e13b8d7255d1c3ff" formatted="false">"자동 정렬"</string>
+    <string name="text_a9026b7632bad16e" formatted="false">"버튼 크기 통일"</string>
+    <string name="text_dc4634818c61255d" formatted="false">"마지막 정렬 실행 취소"</string>
+    <string name="text_3f0934d4857c4bc9" formatted="false">"마지막 정렬을 취소했습니다"</string>
+    <string name="text_b5f8064cc00f8276" formatted="false">"캔버스가 준비되지 않았습니다. 잠시 후 다시 시도하세요"</string>
+    <string name="text_52eb50ccdd199ae0" formatted="false">"레이아웃이 이미 정렬되어 있습니다"</string>
+    <string name="text_4c36378cbafba667" formatted="false">"버튼 크기가 이미 동일합니다"</string>
+    <string name="text_b819b3dad4b949fe" formatted="false">"{0}개 버튼을 정렬했습니다"</string>
+    <string name="text_1bb36b9deb4dfac5" formatted="false">"{0}개 버튼 크기를 통일했습니다"</string>
+    <string name="text_17defbc16771caa5" formatted="false">"앱 버전"</string>
+    <string name="text_81527a20da5b08f2" formatted="false">"LAN"</string>
+    <string name="text_d365478b14b6518c" formatted="false">"LAN 호스트"</string>
+    <string name="text_d1ee4560294e8cfc" formatted="false">"LAN 기기"</string>
+    <string name="text_0bb67c624483e95c" formatted="false">"LAN 직접 연결 가능"</string>
+    <string name="text_90a18e629e637a0d" formatted="false">"LAN 기기 새로고침"</string>
+    <string name="text_be33dd1eee047bf3" formatted="false">"같은 LAN의 컴퓨터를 검색하는 중…"</string>
+    <string name="text_d7534f208f4747df" formatted="false">"발견된 LAN 기기가 없습니다"</string>
+    <string name="text_b337ceb1fea96298" formatted="false">"네트워크 권한을 허용하면 LAN 기기를 자동으로 검색합니다"</string>
+    <string name="text_adcf0d1c8a815be0" formatted="false">"LAN 직접 연결을 우선 사용했습니다"</string>
+    <string name="text_de899f1ae7c00c1d" formatted="false">"LAN 직접 연결을 사용할 수 없어 원격 경로로 전환합니다"</string>
 </resources>

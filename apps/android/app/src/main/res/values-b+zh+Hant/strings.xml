@@ -565,4 +565,27 @@
     <string name="text_be900ccc5305eefc" formatted="false">"代理無法使用，請檢查授權和伺服器版本。"</string>
     <string name="text_3b998d095d2dcfc7" formatted="false">"等候逾時，請檢查電源和網路喚醒設定。"</string>
     <string name="text_583d7fd572a7b5b3" formatted="false">"請檢查 MAC、IPv4 和裝置 ID。"</string>
+    <string name="text_ff0934736802c998" formatted="false">"整理"</string>
+    <string name="text_7cd0acd88772374c" formatted="false">"整理版面"</string>
+    <string name="text_2497a32ef04632c0" formatted="false">"整理按鍵版面"</string>
+    <string name="text_e13b8d7255d1c3ff" formatted="false">"自動對齊"</string>
+    <string name="text_a9026b7632bad16e" formatted="false">"統一按鈕大小"</string>
+    <string name="text_dc4634818c61255d" formatted="false">"復原上次整理"</string>
+    <string name="text_3f0934d4857c4bc9" formatted="false">"已復原上次整理"</string>
+    <string name="text_b5f8064cc00f8276" formatted="false">"畫布尚未就緒，請稍後重試"</string>
+    <string name="text_52eb50ccdd199ae0" formatted="false">"目前版面已整齊，無需調整"</string>
+    <string name="text_4c36378cbafba667" formatted="false">"按鍵大小已一致，無需調整"</string>
+    <string name="text_b819b3dad4b949fe" formatted="false">"已對齊 {0} 個按鍵"</string>
+    <string name="text_1bb36b9deb4dfac5" formatted="false">"已統一 {0} 個按鍵大小"</string>
+    <string name="text_17defbc16771caa5" formatted="false">"應用程式版本"</string>
+    <string name="text_81527a20da5b08f2" formatted="false">"區域網路"</string>
+    <string name="text_d365478b14b6518c" formatted="false">"區域網路主機"</string>
+    <string name="text_d1ee4560294e8cfc" formatted="false">"區域網路裝置"</string>
+    <string name="text_0bb67c624483e95c" formatted="false">"區域網路直連可用"</string>
+    <string name="text_90a18e629e637a0d" formatted="false">"重新整理區域網路裝置"</string>
+    <string name="text_be33dd1eee047bf3" formatted="false">"正在搜尋同一區域網路內的電腦…"</string>
+    <string name="text_d7534f208f4747df" formatted="false">"未發現區域網路裝置"</string>
+    <string name="text_b337ceb1fea96298" formatted="false">"授權網路權限後可自動發現區域網路裝置"</string>
+    <string name="text_adcf0d1c8a815be0" formatted="false">"已優先使用區域網路直連"</string>
+    <string name="text_de899f1ae7c00c1d" formatted="false">"區域網路直連未就緒，已切換遠端通道"</string>
 </resources>

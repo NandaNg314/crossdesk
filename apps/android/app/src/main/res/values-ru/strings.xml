@@ -565,4 +565,27 @@
     <string name="text_be900ccc5305eefc" formatted="false">"Посредник недоступен. Проверьте разрешения и версию сервера."</string>
     <string name="text_3b998d095d2dcfc7" formatted="false">"Время ожидания истекло. Проверьте питание и WoL."</string>
     <string name="text_583d7fd572a7b5b3" formatted="false">"Проверьте MAC, IPv4 и ID устройств."</string>
+    <string name="text_ff0934736802c998" formatted="false">"Упорядочить"</string>
+    <string name="text_7cd0acd88772374c" formatted="false">"Упорядочить раскладку"</string>
+    <string name="text_2497a32ef04632c0" formatted="false">"Упорядочить расположение кнопок"</string>
+    <string name="text_e13b8d7255d1c3ff" formatted="false">"Автовыравнивание"</string>
+    <string name="text_a9026b7632bad16e" formatted="false">"Выровнять размер кнопок"</string>
+    <string name="text_dc4634818c61255d" formatted="false">"Отменить последнее упорядочивание"</string>
+    <string name="text_3f0934d4857c4bc9" formatted="false">"Последнее упорядочивание отменено"</string>
+    <string name="text_b5f8064cc00f8276" formatted="false">"Холст не готов, повторите попытку"</string>
+    <string name="text_52eb50ccdd199ae0" formatted="false">"Раскладка уже выровнена"</string>
+    <string name="text_4c36378cbafba667" formatted="false">"Размеры кнопок уже совпадают"</string>
+    <string name="text_b819b3dad4b949fe" formatted="false">"Выровнено кнопок: {0}"</string>
+    <string name="text_1bb36b9deb4dfac5" formatted="false">"Изменён размер кнопок: {0}"</string>
+    <string name="text_17defbc16771caa5" formatted="false">"Версия приложения"</string>
+    <string name="text_81527a20da5b08f2" formatted="false">"LAN"</string>
+    <string name="text_d365478b14b6518c" formatted="false">"Хост LAN"</string>
+    <string name="text_d1ee4560294e8cfc" formatted="false">"Устройства LAN"</string>
+    <string name="text_0bb67c624483e95c" formatted="false">"Доступно прямое подключение по LAN"</string>
+    <string name="text_90a18e629e637a0d" formatted="false">"Обновить устройства LAN"</string>
+    <string name="text_be33dd1eee047bf3" formatted="false">"Поиск компьютеров в локальной сети…"</string>
+    <string name="text_d7534f208f4747df" formatted="false">"Устройства LAN не найдены"</string>
+    <string name="text_b337ceb1fea96298" formatted="false">"Разрешите доступ к сети для поиска устройств LAN"</string>
+    <string name="text_adcf0d1c8a815be0" formatted="false">"Выбрано прямое подключение по LAN"</string>
+    <string name="text_de899f1ae7c00c1d" formatted="false">"Прямое подключение по LAN недоступно, переключение на удалённый канал"</string>
 </resources>

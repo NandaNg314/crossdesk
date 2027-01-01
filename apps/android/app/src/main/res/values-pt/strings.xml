@@ -565,4 +565,27 @@
     <string name="text_be900ccc5305eefc" formatted="false">"Agente indisponível. Verifique permissões e versão do servidor."</string>
     <string name="text_3b998d095d2dcfc7" formatted="false">"Tempo esgotado. Verifique a energia e WoL."</string>
     <string name="text_583d7fd572a7b5b3" formatted="false">"Verifique MAC, IPv4 e IDs."</string>
+    <string name="text_ff0934736802c998" formatted="false">"Organizar"</string>
+    <string name="text_7cd0acd88772374c" formatted="false">"Organizar layout"</string>
+    <string name="text_2497a32ef04632c0" formatted="false">"Organizar botões"</string>
+    <string name="text_e13b8d7255d1c3ff" formatted="false">"Alinhar automaticamente"</string>
+    <string name="text_a9026b7632bad16e" formatted="false">"Uniformizar tamanho dos botões"</string>
+    <string name="text_dc4634818c61255d" formatted="false">"Desfazer última organização"</string>
+    <string name="text_3f0934d4857c4bc9" formatted="false">"Última organização desfeita"</string>
+    <string name="text_b5f8064cc00f8276" formatted="false">"A tela não está pronta, tente novamente"</string>
+    <string name="text_52eb50ccdd199ae0" formatted="false">"O layout já está alinhado"</string>
+    <string name="text_4c36378cbafba667" formatted="false">"Os tamanhos dos botões já são iguais"</string>
+    <string name="text_b819b3dad4b949fe" formatted="false">"{0} botões alinhados"</string>
+    <string name="text_1bb36b9deb4dfac5" formatted="false">"Tamanho de {0} botões uniformizado"</string>
+    <string name="text_17defbc16771caa5" formatted="false">"Versão do app"</string>
+    <string name="text_81527a20da5b08f2" formatted="false">"LAN"</string>
+    <string name="text_d365478b14b6518c" formatted="false">"Host LAN"</string>
+    <string name="text_d1ee4560294e8cfc" formatted="false">"Dispositivos LAN"</string>
+    <string name="text_0bb67c624483e95c" formatted="false">"Conexão direta LAN disponível"</string>
+    <string name="text_90a18e629e637a0d" formatted="false">"Atualizar dispositivos LAN"</string>
+    <string name="text_be33dd1eee047bf3" formatted="false">"Procurando computadores na mesma rede local…"</string>
+    <string name="text_d7534f208f4747df" formatted="false">"Nenhum dispositivo LAN encontrado"</string>
+    <string name="text_b337ceb1fea96298" formatted="false">"Conceda permissão de rede para detectar dispositivos LAN"</string>
+    <string name="text_adcf0d1c8a815be0" formatted="false">"Conexão direta LAN preferida"</string>
+    <string name="text_de899f1ae7c00c1d" formatted="false">"Conexão LAN indisponível, alternando para canal remoto"</string>
 </resources>

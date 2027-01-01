@@ -571,6 +571,29 @@ final class LocalizationKeys {
         IDS.put("代理不可用，请检查授权和服务端版本。", R.string.text_be900ccc5305eefc);
         IDS.put("等待超时，请检查电源和网络唤醒设置。", R.string.text_3b998d095d2dcfc7);
         IDS.put("请检查 MAC、IPv4 和设备 ID。", R.string.text_583d7fd572a7b5b3);
+        IDS.put("整理", R.string.text_ff0934736802c998);
+        IDS.put("整理布局", R.string.text_7cd0acd88772374c);
+        IDS.put("整理按键布局", R.string.text_2497a32ef04632c0);
+        IDS.put("自动对齐", R.string.text_e13b8d7255d1c3ff);
+        IDS.put("统一按钮大小", R.string.text_a9026b7632bad16e);
+        IDS.put("撤销上次整理", R.string.text_dc4634818c61255d);
+        IDS.put("已撤销上次整理", R.string.text_3f0934d4857c4bc9);
+        IDS.put("画布未就绪，请稍后重试", R.string.text_b5f8064cc00f8276);
+        IDS.put("当前布局已整齐，无需调整", R.string.text_52eb50ccdd199ae0);
+        IDS.put("按键大小已一致，无需调整", R.string.text_4c36378cbafba667);
+        IDS.put("已对齐 {0} 个按键", R.string.text_b819b3dad4b949fe);
+        IDS.put("已统一 {0} 个按键大小", R.string.text_1bb36b9deb4dfac5);
+        IDS.put("应用版本", R.string.text_17defbc16771caa5);
+        IDS.put("局域网", R.string.text_81527a20da5b08f2);
+        IDS.put("局域网主机", R.string.text_d365478b14b6518c);
+        IDS.put("局域网设备", R.string.text_d1ee4560294e8cfc);
+        IDS.put("局域网直连可用", R.string.text_0bb67c624483e95c);
+        IDS.put("刷新局域网设备", R.string.text_90a18e629e637a0d);
+        IDS.put("正在搜索同一局域网内的电脑…", R.string.text_be33dd1eee047bf3);
+        IDS.put("未发现局域网设备", R.string.text_d7534f208f4747df);
+        IDS.put("授权网络权限后可自动发现局域网设备", R.string.text_b337ceb1fea96298);
+        IDS.put("已优选局域网直连", R.string.text_adcf0d1c8a815be0);
+        IDS.put("局域网直连未就绪，已切换远程通道", R.string.text_de899f1ae7c00c1d);
     }
     private LocalizationKeys() {}
 }

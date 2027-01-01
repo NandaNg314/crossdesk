@@ -565,4 +565,27 @@
     <string name="text_be900ccc5305eefc" formatted="false">"Máy trung gian không khả dụng. Kiểm tra quyền và phiên bản máy chủ."</string>
     <string name="text_3b998d095d2dcfc7" formatted="false">"Hết thời gian. Kiểm tra nguồn và cài đặt WoL."</string>
     <string name="text_583d7fd572a7b5b3" formatted="false">"Kiểm tra MAC, IPv4 và ID thiết bị."</string>
+    <string name="text_ff0934736802c998" formatted="false">"Sắp xếp"</string>
+    <string name="text_7cd0acd88772374c" formatted="false">"Sắp xếp bố cục"</string>
+    <string name="text_2497a32ef04632c0" formatted="false">"Sắp xếp bố cục nút"</string>
+    <string name="text_e13b8d7255d1c3ff" formatted="false">"Tự động căn chỉnh"</string>
+    <string name="text_a9026b7632bad16e" formatted="false">"Đồng nhất kích thước nút"</string>
+    <string name="text_dc4634818c61255d" formatted="false">"Hoàn tác lần sắp xếp trước"</string>
+    <string name="text_3f0934d4857c4bc9" formatted="false">"Đã hoàn tác lần sắp xếp trước"</string>
+    <string name="text_b5f8064cc00f8276" formatted="false">"Khung vẽ chưa sẵn sàng, vui lòng thử lại"</string>
+    <string name="text_52eb50ccdd199ae0" formatted="false">"Bố cục đã được căn chỉnh"</string>
+    <string name="text_4c36378cbafba667" formatted="false">"Kích thước nút đã đồng nhất"</string>
+    <string name="text_b819b3dad4b949fe" formatted="false">"Đã căn chỉnh {0} nút"</string>
+    <string name="text_1bb36b9deb4dfac5" formatted="false">"Đã đồng nhất kích thước {0} nút"</string>
+    <string name="text_17defbc16771caa5" formatted="false">"Phiên bản ứng dụng"</string>
+    <string name="text_81527a20da5b08f2" formatted="false">"LAN"</string>
+    <string name="text_d365478b14b6518c" formatted="false">"Máy chủ LAN"</string>
+    <string name="text_d1ee4560294e8cfc" formatted="false">"Thiết bị LAN"</string>
+    <string name="text_0bb67c624483e95c" formatted="false">"Có thể kết nối trực tiếp qua LAN"</string>
+    <string name="text_90a18e629e637a0d" formatted="false">"Làm mới thiết bị LAN"</string>
+    <string name="text_be33dd1eee047bf3" formatted="false">"Đang tìm máy tính trong cùng mạng LAN…"</string>
+    <string name="text_d7534f208f4747df" formatted="false">"Không tìm thấy thiết bị LAN"</string>
+    <string name="text_b337ceb1fea96298" formatted="false">"Cấp quyền mạng để tự động tìm thiết bị LAN"</string>
+    <string name="text_adcf0d1c8a815be0" formatted="false">"Đã ưu tiên kết nối trực tiếp LAN"</string>
+    <string name="text_de899f1ae7c00c1d" formatted="false">"LAN trực tiếp chưa sẵn sàng, đang chuyển sang kênh từ xa"</string>
 </resources>

@@ -565,4 +565,27 @@
     <string name="text_be900ccc5305eefc" formatted="false">"Relay nicht verfügbar. Rechte und Serverversion prüfen."</string>
     <string name="text_3b998d095d2dcfc7" formatted="false">"Zeitüberschreitung. Strom und WoL prüfen."</string>
     <string name="text_583d7fd572a7b5b3" formatted="false">"MAC, IPv4 und Geräte-IDs prüfen."</string>
+    <string name="text_ff0934736802c998" formatted="false">"Anordnen"</string>
+    <string name="text_7cd0acd88772374c" formatted="false">"Layout anordnen"</string>
+    <string name="text_2497a32ef04632c0" formatted="false">"Tastenlayout anordnen"</string>
+    <string name="text_e13b8d7255d1c3ff" formatted="false">"Automatisch ausrichten"</string>
+    <string name="text_a9026b7632bad16e" formatted="false">"Tastengrößen angleichen"</string>
+    <string name="text_dc4634818c61255d" formatted="false">"Letztes Anordnen rückgängig"</string>
+    <string name="text_3f0934d4857c4bc9" formatted="false">"Letztes Anordnen rückgängig gemacht"</string>
+    <string name="text_b5f8064cc00f8276" formatted="false">"Leinwand nicht bereit, bitte erneut versuchen"</string>
+    <string name="text_52eb50ccdd199ae0" formatted="false">"Layout ist bereits ausgerichtet"</string>
+    <string name="text_4c36378cbafba667" formatted="false">"Tastengrößen stimmen bereits überein"</string>
+    <string name="text_b819b3dad4b949fe" formatted="false">"{0} Tasten ausgerichtet"</string>
+    <string name="text_1bb36b9deb4dfac5" formatted="false">"Größe von {0} Tasten angeglichen"</string>
+    <string name="text_17defbc16771caa5" formatted="false">"App-Version"</string>
+    <string name="text_81527a20da5b08f2" formatted="false">"LAN"</string>
+    <string name="text_d365478b14b6518c" formatted="false">"LAN-Host"</string>
+    <string name="text_d1ee4560294e8cfc" formatted="false">"LAN-Geräte"</string>
+    <string name="text_0bb67c624483e95c" formatted="false">"LAN-Direktverbindung verfügbar"</string>
+    <string name="text_90a18e629e637a0d" formatted="false">"LAN-Geräte aktualisieren"</string>
+    <string name="text_be33dd1eee047bf3" formatted="false">"Suche nach Computern im selben LAN…"</string>
+    <string name="text_d7534f208f4747df" formatted="false">"Keine LAN-Geräte gefunden"</string>
+    <string name="text_b337ceb1fea96298" formatted="false">"Netzwerkberechtigung erteilen, um LAN-Geräte zu finden"</string>
+    <string name="text_adcf0d1c8a815be0" formatted="false">"LAN-Direktverbindung bevorzugt"</string>
+    <string name="text_de899f1ae7c00c1d" formatted="false">"LAN-Direktverbindung nicht bereit, Wechsel auf Fernverbindung"</string>
 </resources>
