@@ -1558,7 +1558,9 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         password = fallbackPassword
         pendingRememberPassword = fallbackRemember
         viewOnly = fallbackViewOnly
-        showFloatingToast(NSLocalizedString("局域网直连未就绪，已切换远程通道", comment: ""))
+        Task { @MainActor [weak self] in
+            self?.showFloatingToast(NSLocalizedString("局域网直连未就绪，已切换远程通道", comment: ""))
+        }
         connect()
         return true
     }
@@ -2909,7 +2911,9 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
             startPrivacyMonitoring()
             sessionVisible = true
             if usedPreferredLan {
-                showFloatingToast(NSLocalizedString("已优选局域网直连", comment: ""))
+                Task { @MainActor [weak self] in
+                    self?.showFloatingToast(NSLocalizedString("已优选局域网直连", comment: ""))
+                }
                 if !savedOrigin.isEmpty {
                     // 不抹除或重复覆盖原 9 位 ID 历史条目。
                     connectionRecorded = true
