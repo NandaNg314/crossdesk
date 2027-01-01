@@ -1,6 +1,6 @@
 /*
  * CrossDesk 局域网免外网自动发现服务（mDNS _crossdesk._tcp.local. + UDP 52889 探测响应兜底）
- * 注意：libs/controller/mobile_direct.lua 会通配编译 apps/desktop/src/network/lan/*.cpp 进移动端，
+ * 注意：libs/controller/mobile_direct.lua 会通配编译 apps/desktop/src/network/lan/ 下全部 cpp 进移动端，
  * 因此 Android / iOS 端仅保留轻量空壳 stub，不依赖任何桌面端 socket 或系统库。
  */
 

@@ -40,7 +40,7 @@ bool DirectConnection::IsDomain(const std::string& input) {
 
 bool DirectConnection::ValidPassword(const std::string& password) {
   return lan::ValidPassword(password) ||
-         !lan::TemporaryPassword::Normalize(password).empty();
+         !TemporaryPassword::Normalize(password).empty();
 }
 
 bool DirectConnection::ValidFingerprint(const std::string& fingerprint) {
