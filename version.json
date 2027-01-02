@@ -1,14 +1,14 @@
 {
   "version": "1.8.5",
-  "releaseDate": "2027-01-01",
-  "patch": "1. 服务端升级 v1.1.61 与 Coturn 加固，同步 MiniRTC 6c6cd683（本地 679558f9）并修复 Windows 被控端稳定性问题\n2. 彻底根治 Android 与 iOS 侧边抽屉/弹窗中间滚动刺穿圆角、贴顶裁切与层级异常问题\n3. 悬浮按键编辑器新增自动对齐、统一大小与撤销操作，补齐 23 条新增词条的 14 语言资源映射\n4. 新增局域网免外网自动发现（_crossdesk._tcp）、同设备自动优选直连及未就绪自动回退远程通道，支持 8 位临时邀请码三端互通并完成红队闭环",
+  "releaseDate": "2027-01-02",
+  "patch": "1. 服务端升级 v1.1.61 与 Coturn 加固，同步 MiniRTC 2bc5be7a（Wi-Fi 局域网低延迟稳态、直连恢复探测与 16 Mbps 起步码率）\n2. Windows 采集端异步退休卡死 WGC/DXGI 避免主线程假死，粘贴路径支持 CRLF 规范化与自适应恢复延迟防截断\n3. 彻底根治 Android 与 iOS 侧边抽屉/弹窗滚动溢出、贴顶裁切与层级异常，修复多行粘贴拆行连发回车问题\n4. 移动端双向自动同步剪贴板默认改为关闭（保留手动开关），悬浮按键支持自动对齐/统一大小/撤销，局域网免外网自动发现与 8 位临时邀请码三端互通",
   "downloads": {
     "windows-x64": {
       "version": "1.8.5",
       "filename": "crossdesk-win-x64-v1.8.5.exe",
       "url": "https://github.com/NandaNg314/crossdesk/releases/download/v1.8.5/crossdesk-win-x64-v1.8.5.exe",
-      "size": 23814138,
-      "sha256": "7a45d454a89b37862d454f86d7c61fb3ac63fbe4093a193ecee88053416a6c4b"
+      "size": 23812857,
+      "sha256": "2279390288c5655da9b18c6c4b0ce976547c21f7927aeee2b22bc8643b93a914"
     },
     "windows-x64-portable": {
       "version": "1.8.5",
@@ -17,12 +17,12 @@
     },
     "android-arm64": {
       "version": "1.8.5",
-      "releaseDate": "2027-01-01",
-      "patch": "1. 彻底根治侧边抽屉与弹窗滚动溢出、贴顶裁切与层级问题，修复首页「远程桌面」卡片塌缩、MainActivity 前向引用与多语言映射\n2. 悬浮按键新增自动对齐、统一大小与撤销操作\n3. 新增局域网免外网自动发现与同设备优选直连 + 自动回退远程通道，支持 8 位临时邀请码互通\n4. 同步 MiniRTC 6c6cd683 并重编 libcrossdesk_android.so；versionCode 1080501，完成红队闭环",
+      "releaseDate": "2027-01-02",
+      "patch": "1. 修复多行粘贴拆行连发回车与截断问题（<=16 KiB 单流原子粘贴、>16 KiB 自适应延迟）\n2. 双向自动同步剪贴板默认改为关闭（可在设置或会话剪贴板面板手动开启）\n3. 同步 MiniRTC 2bc5be7a（Wi-Fi 局域网低延迟稳态、直连恢复探测与 16 Mbps 起步码率）；versionCode 1080502\n4. 保留首页布局热修、抽屉/弹窗滚动裁剪修复、悬浮按键整理与局域网自动发现能力",
       "filename": "CrossDesk-Android-v1.8.5-release-signed.apk",
       "url": "https://github.com/NandaNg314/crossdesk/releases/download/v1.8.5/CrossDesk-Android-v1.8.5-release-signed.apk",
       "size": 29471052,
-      "sha256": "88834b1746bb99ca77cb76b359f9bf9133dda0dd62f32e3a707fea8b1bdd2d24"
+      "sha256": "7a15c441a213a499f40bbe2cc07a4eaf8eae268e2ce105e4580d12ef3adc804f"
     },
     "ios-arm64": {
       "version": "1.8.5",
