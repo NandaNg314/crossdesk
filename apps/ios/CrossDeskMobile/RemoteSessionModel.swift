@@ -146,7 +146,7 @@ struct MobileSessionPreferences: Codable {
     }
     private var storedClipboardSync: Bool?
     var clipboardSync: Bool {
-        get { storedClipboardSync ?? true }
+        get { storedClipboardSync ?? false }
         set { storedClipboardSync = newValue }
     }
     // 持久化归一化 [0, 1] 坐标；兼容历史绝对像素坐标（x > 1 || y > 1）。

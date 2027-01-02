@@ -331,23 +331,17 @@ final class RemoteKeyboardInput extends EditText {
 
     private boolean commitDirectText(String text) {
         if (!accepting || text == null || text.isEmpty()) return false;
-        if (text.equals("\n") || text.equals("\r\n")) {
+        // 仅单个回车键才发 Enter；多行粘贴/长文本一律整段单次发送，
+        // 避免拆行发送多个 text_input + Enter 导致在聊天框/终端里连发多条消息或触发截断竞争。
+        if (text.equals("\n") || text.equals("\r\n") || text.equals("\r")) {
             sender.key(13);
             return true;
         }
-        if (text.length() > 16 * 1024
+        if (text.indexOf('\n') >= 0 || text.indexOf('\r') >= 0
+                || looksLikePaste(text)
+                || text.length() > 16 * 1024
                 || text.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 16 * 1024) {
             return sender.paste(text);
-        }
-        if (text.indexOf('\n') >= 0 || text.indexOf('\r') >= 0) {
-            String normalized = text.replace("\r\n", "\n").replace('\r', '\n');
-            String[] parts = normalized.split("\n", -1);
-            for (int i = 0; i < parts.length; i++) {
-                if (i > 0) sender.key(13);
-                String part = parts[i];
-                if (!part.isEmpty() && !sender.edit(0, part)) return false;
-            }
-            return true;
         }
         return sender.edit(0, text);
     }

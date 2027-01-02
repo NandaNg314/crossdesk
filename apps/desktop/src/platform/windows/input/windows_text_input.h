@@ -9,6 +9,7 @@
 
 #include <Windows.h>
 
+#include <algorithm>
 #include <cstring>
 #include <string>
 #include <string_view>
@@ -246,11 +247,30 @@ struct SavedClipboardFormat {
 };
 
 inline bool OpenClipboardWithRetry() {
-  for (int attempt = 0; attempt < 4; ++attempt) {
+  for (int attempt = 0; attempt < 10; ++attempt) {
     if (OpenClipboard(nullptr)) return true;
-    Sleep(5);
+    Sleep(10);
   }
   return false;
+}
+
+inline std::wstring NormalizeLineEndingsToCrlf(const std::wstring& src) {
+  std::wstring out;
+  out.reserve(src.size() + 16);
+  for (size_t i = 0; i < src.size(); ++i) {
+    const wchar_t ch = src[i];
+    if (ch == L'\r') {
+      if (i + 1 < src.size() && src[i + 1] == L'\n') ++i;
+      out.push_back(L'\r');
+      out.push_back(L'\n');
+    } else if (ch == L'\n') {
+      out.push_back(L'\r');
+      out.push_back(L'\n');
+    } else {
+      out.push_back(ch);
+    }
+  }
+  return out;
 }
 
 inline bool SetClipboardDwordFormat(UINT format, DWORD value) {
@@ -396,6 +416,12 @@ bool TryInjectWindowsTextViaClipboard(const std::string& text, Sender send) {
   const bool ctrl_shift_v_terminal = IsWindowsCtrlShiftVTerminalWindow();
   std::wstring characters;
   if (!DecodeUtf8ToWideText(text, characters)) return false;
+  // 非终端窗口将裸 LF/CR 规范化为 CRLF，避免部分 Windows Edit/聊天控件截断或丢换行；
+  // 终端窗口（Ctrl+Shift+V）保留原始行尾，防止 PTY/Vim 将 \r\n 误解析为双换行。
+  const std::wstring clipboard_text =
+      ctrl_shift_v_terminal
+          ? characters
+          : windows_text_detail::NormalizeLineEndingsToCrlf(characters);
 
   std::vector<windows_text_detail::SavedClipboardFormat> backup;
   bool had_any_format = false;
@@ -407,7 +433,7 @@ bool TryInjectWindowsTextViaClipboard(const std::string& text, Sender send) {
     return false;
   }
 
-  const size_t wide_bytes = (characters.size() + 1) * sizeof(wchar_t);
+  const size_t wide_bytes = (clipboard_text.size() + 1) * sizeof(wchar_t);
   HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, wide_bytes);
   if (!mem) {
     CloseClipboard();
@@ -419,7 +445,7 @@ bool TryInjectWindowsTextViaClipboard(const std::string& text, Sender send) {
     CloseClipboard();
     return false;
   }
-  std::memcpy(dst, characters.c_str(), wide_bytes);
+  std::memcpy(dst, clipboard_text.c_str(), wide_bytes);
   GlobalUnlock(mem);
 
   if (!EmptyClipboard() || !SetClipboardData(CF_UNICODETEXT, mem)) {
@@ -505,9 +531,11 @@ bool TryInjectWindowsTextViaClipboard(const std::string& text, Sender send) {
   }
 
   if (injected) {
-    // Give Electron/Chromium/WeChat/terminal time to consume CF_UNICODETEXT
-    // before restore.
-    Sleep(80);
+    // 按文本长度自适应等待 Electron/Chromium/WeChat/终端读完 CF_UNICODETEXT 再恢复，
+    // 防止高负载或大段文本未消费完毕即被覆写截断。
+    const DWORD wait_ms = static_cast<DWORD>(
+        (std::min)(size_t{250}, size_t{100} + clipboard_text.size() / 64));
+    Sleep(wait_ms);
   }
 
   // Check the sequence only after acquiring the clipboard lock so a concurrent

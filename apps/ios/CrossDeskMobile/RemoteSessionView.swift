@@ -1126,12 +1126,23 @@ struct RemoteSessionView: View {
             showHudToast(NSLocalizedString("剪贴板中没有文本", comment: ""))
             return
         }
-        if text.utf8.count <= 16 * 1024 {
+        if text.utf8.count <= 16 * 1024 && session.supportsTextInput {
             let ok = session.sendSystemTextEdit(deleting: 0, inserting: text)
             showHudToast(ok ? NSLocalizedString("已粘贴到远端", comment: "") : NSLocalizedString("粘贴失败，请重试", comment: ""))
         } else {
-            session.sendClipboard(text)
-            showHudToast(NSLocalizedString("已发送至远端剪贴板", comment: ""))
+            let waitSec = min(0.45, 0.08 + Double(text.utf8.count) / 512.0 / 1000.0)
+            let modifier: UInt = session.remotePlatform == .macos ? 0x5B : 0x11
+            session.sendClipboard(text) { success in
+                guard success, session.isConnected, !session.viewOnly else {
+                    showHudToast(NSLocalizedString("粘贴失败，请重试", comment: ""))
+                    return
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + waitSec) {
+                    guard session.isConnected, !session.viewOnly else { return }
+                    session.sendKeyChord(0x56, modifiers: [modifier])
+                }
+                showHudToast(NSLocalizedString("已粘贴到远端", comment: ""))
+            }
         }
     }
 
@@ -2719,7 +2730,7 @@ private struct FloatingSessionMenu: View {
                 .font(.subheadline)
                 .foregroundStyle(FloatingGlass.textPrimary)
                 .tint(FloatingGlass.accent)
-            Text(NSLocalizedString("默认开启。返回前台时会发送新复制的文本。远端复制的文本会覆盖本机剪贴板。", comment: ""))
+            Text(NSLocalizedString("默认关闭。开启后返回前台会发送新复制的文本，远端复制的文本会覆盖本机剪贴板。", comment: ""))
                 .font(.caption).foregroundStyle(FloatingGlass.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(alignment: .bottom, spacing: 6) {

@@ -1821,7 +1821,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         addModeSwitch(keyboardSection, L10n.tr("点击输入框自动弹出键盘"), defaults, SessionControls.AUTO_KEYBOARD, false);
         LinearLayout clipboardSection = section(content, L10n.tr("剪贴板"), MobileUi.SETTINGS_CARD_RADIUS);
         clipboardSection.setPadding(dp(12), dp(12), dp(12), dp(12));
-        Switch clipboardSync = clipboardSwitch(clipboardSection, defaults.getBoolean(CLIPBOARD_SYNC, true));
+        Switch clipboardSync = clipboardSwitch(clipboardSection, defaults.getBoolean(CLIPBOARD_SYNC, false));
         clipboardSync.setOnCheckedChangeListener((button, checked) -> defaults.edit().putBoolean(CLIPBOARD_SYNC, checked).apply());
         LinearLayout panning = section(content, L10n.tr("光标贴边时画面行为"), MobileUi.SETTINGS_CARD_RADIUS,
                 L10n.tr("放大后可用三指拖动画面。"));
@@ -2248,10 +2248,8 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             return false;
         }
         byte[] utf8 = text.getBytes(java.nio.charset.StandardCharsets.UTF_8);
-        if (utf8.length <= 16 * 1024) {
+        if (utf8.length <= 16 * 1024 && session.supportsTextInput()) {
             if (session.textEdit(0, text, hostPlatform)) return true;
-            toast(L10n.tr("当前远端不支持直接输入此文本，请使用支持文本输入的被控端版本，或通过剪贴板发送"));
-            return false;
         }
         return session.pasteClipboardText(text, hostPlatform);
     }
@@ -2575,7 +2573,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             clipboard();
             return;
         }
-        target.pasteClipboardText(text, hostPlatform);
+        pasteText(text);
     }
 
     private void updateClipboardFocus() {
@@ -2584,7 +2582,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         boolean focused = hasWindowFocus() || (decor != null && decor.hasWindowFocus());
         session.clipboardSync.setFocused(focused && foreground && resumed && ready && hasNetworkConsent() &&
                 "session".equals(page) && !pictureInPictureUi && !isInPictureInPictureMode() &&
-                !session.isClosed() && !session.isViewOnly(), sessionDefaults.getBoolean(CLIPBOARD_SYNC, true));
+                !session.isClosed() && !session.isViewOnly(), sessionDefaults.getBoolean(CLIPBOARD_SYNC, false));
     }
 
     private Switch clipboardSwitch(LinearLayout panel, boolean enabled) {
@@ -2595,7 +2593,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         sync.setSwitchPadding(dp(8));
         sync.setChecked(enabled);
         panel.addView(sync);
-        TextView hint = text(L10n.tr("默认开启。返回前台时会发送新复制的文本。远端复制的文本会覆盖本机剪贴板。"), 12, false);
+        TextView hint = text(L10n.tr("默认关闭。开启后返回前台会发送新复制的文本，远端复制的文本会覆盖本机剪贴板。"), 12, false);
         hint.setTextColor(SessionControls.GLASS_TEXT_SECONDARY);
         panel.addView(hint);
         return sync;

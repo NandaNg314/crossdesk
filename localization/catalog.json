@@ -23344,21 +23344,21 @@
       "vi": "Use camera cutout area",
       "ar": "Use camera cutout area"
     },
-    "默认开启。返回前台时会发送新复制的文本。远端复制的文本会覆盖本机剪贴板。": {
-      "zh-Hans": "默认开启。返回前台时会发送新复制的文本。远端复制的文本会覆盖本机剪贴板。",
-      "en": "On by default. When you return, newly copied text is sent to the remote computer. Text copied there replaces your local clipboard.",
-      "ru": "On by default. When you return, newly copied text is sent to the remote computer. Text copied there replaces your local clipboard.",
-      "zh-Hant": "On by default. When you return, newly copied text is sent to the remote computer. Text copied there replaces your local clipboard.",
-      "ja": "On by default. When you return, newly copied text is sent to the remote computer. Text copied there replaces your local clipboard.",
-      "ko": "On by default. When you return, newly copied text is sent to the remote computer. Text copied there replaces your local clipboard.",
-      "de": "On by default. When you return, newly copied text is sent to the remote computer. Text copied there replaces your local clipboard.",
-      "fr": "On by default. When you return, newly copied text is sent to the remote computer. Text copied there replaces your local clipboard.",
-      "es": "On by default. When you return, newly copied text is sent to the remote computer. Text copied there replaces your local clipboard.",
-      "pt-BR": "On by default. When you return, newly copied text is sent to the remote computer. Text copied there replaces your local clipboard.",
-      "tr": "On by default. When you return, newly copied text is sent to the remote computer. Text copied there replaces your local clipboard.",
-      "he": "On by default. When you return, newly copied text is sent to the remote computer. Text copied there replaces your local clipboard.",
-      "vi": "On by default. When you return, newly copied text is sent to the remote computer. Text copied there replaces your local clipboard.",
-      "ar": "On by default. When you return, newly copied text is sent to the remote computer. Text copied there replaces your local clipboard."
+    "默认关闭。开启后返回前台会发送新复制的文本，远端复制的文本会覆盖本机剪贴板。": {
+      "zh-Hans": "默认关闭。开启后返回前台会发送新复制的文本，远端复制的文本会覆盖本机剪贴板。",
+      "en": "Off by default. When enabled, newly copied text is sent when you return to the app, and text copied on the remote computer replaces your local clipboard.",
+      "ru": "Off by default. When enabled, newly copied text is sent when you return to the app, and text copied on the remote computer replaces your local clipboard.",
+      "zh-Hant": "Off by default. When enabled, newly copied text is sent when you return to the app, and text copied on the remote computer replaces your local clipboard.",
+      "ja": "Off by default. When enabled, newly copied text is sent when you return to the app, and text copied on the remote computer replaces your local clipboard.",
+      "ko": "Off by default. When enabled, newly copied text is sent when you return to the app, and text copied on the remote computer replaces your local clipboard.",
+      "de": "Off by default. When enabled, newly copied text is sent when you return to the app, and text copied on the remote computer replaces your local clipboard.",
+      "fr": "Off by default. When enabled, newly copied text is sent when you return to the app, and text copied on the remote computer replaces your local clipboard.",
+      "es": "Off by default. When enabled, newly copied text is sent when you return to the app, and text copied on the remote computer replaces your local clipboard.",
+      "pt-BR": "Off by default. When enabled, newly copied text is sent when you return to the app, and text copied on the remote computer replaces your local clipboard.",
+      "tr": "Off by default. When enabled, newly copied text is sent when you return to the app, and text copied on the remote computer replaces your local clipboard.",
+      "he": "Off by default. When enabled, newly copied text is sent when you return to the app, and text copied on the remote computer replaces your local clipboard.",
+      "vi": "Off by default. When enabled, newly copied text is sent when you return to the app, and text copied on the remote computer replaces your local clipboard.",
+      "ar": "Off by default. When enabled, newly copied text is sent when you return to the app, and text copied on the remote computer replaces your local clipboard."
     },
     "全屏时自动捕获外接鼠标": {
       "zh-Hans": "全屏时自动捕获外接鼠标",

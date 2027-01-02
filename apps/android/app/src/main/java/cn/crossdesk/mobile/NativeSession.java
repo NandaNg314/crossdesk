@@ -1094,8 +1094,10 @@ final class NativeSession implements AutoCloseable {
         execute(() -> {
             boolean sent = connected && handle != 0 && nClipboard(handle, bytes);
             if (sent && connected && handle != 0) {
-                // Separate SCTP streams carry clipboard and keyboard; let clipboard arrive before paste chord.
-                try { Thread.sleep(25); } catch (InterruptedException ignored) { Thread.currentThread().interrupt(); }
+                // Separate SCTP streams carry clipboard and keyboard; wait proportionally
+                // to payload size so large clips arrive completely before paste chord.
+                long waitMs = Math.min(450L, 80L + (bytes.length / 512L));
+                try { Thread.sleep(waitMs); } catch (InterruptedException ignored) { Thread.currentThread().interrupt(); }
                 if (!closed && connected && handle != 0) {
                     int mod = terminalShiftInsert ? KeyCatalog.VK_LSHIFT : (mac ? KeyCatalog.VK_LWIN : KeyCatalog.VK_LCONTROL);
                     int key = terminalShiftInsert ? KeyCatalog.VK_INSERT : 'V';

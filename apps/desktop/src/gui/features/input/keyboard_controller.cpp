@@ -5,6 +5,7 @@
 #include <SDL3/SDL.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <mutex>
 #include <nlohmann/json.hpp>
@@ -992,6 +993,8 @@ InputOutcome KeyboardController::InjectRemoteText(const std::string& text) {
   if (!BuildWindowsTextInputs(text, inputs)) return InputOutcome::failed;
   if (owner_.privacy_.Engaged() && !IsWindowsPrivacyDesktopAvailable())
     owner_.privacy_.SuspendForDesktop();
+  const auto started = std::chrono::steady_clock::now();
+  const char* inject_mode = "unicode";
   const bool injected = DispatchDesktopInput(
       [&] {
         return ShouldTryUserDesktopInput(owner_.windows_consent_ui_.load(),
@@ -1003,8 +1006,10 @@ InputOutcome KeyboardController::InjectRemoteText(const std::string& text) {
                 text, [](INPUT* batch, UINT count) {
                   return SendInputOnUserDesktop(batch, count);
                 })) {
+          inject_mode = "clipboard";
           return DesktopInputResult{true, false, false};
         }
+        inject_mode = "unicode";
         const UINT sent = SendWindowsTextInputs(
             inputs, [](INPUT* batch, UINT count) {
               return SendInputOnUserDesktop(batch, count);
@@ -1020,6 +1025,7 @@ InputOutcome KeyboardController::InjectRemoteText(const std::string& text) {
             sent == 0 && blocked};
       },
       [&]() -> DesktopInputResult {
+        inject_mode = "secure";
         const auto response = SendCrossDeskSecureDesktopTextInput(text, 1000);
         const auto json = nlohmann::json::parse(response, nullptr, false);
         if (json.is_object() && json.value("ok", false)) return {true, false};
@@ -1030,6 +1036,11 @@ InputOutcome KeyboardController::InjectRemoteText(const std::string& text) {
           LOG_WARN("Secure desktop text injection failed: error={}", error);
         return {false, IsDesktopInputSetupPending(error)};
       });
+  const auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+      std::chrono::steady_clock::now() - started).count();
+  // 脱敏诊断日志：仅记录字节数、注入模式与耗时，严禁记录文本内容。
+  LOG_INFO("Remote text injection: bytes={}, mode={}, ms={}, ok={}",
+           text.size(), inject_mode, elapsed_ms, injected);
   return injected ? InputOutcome::applied : InputOutcome::failed;
 #else
   if (!owner_.devices_.SendTextCommand(text)) {

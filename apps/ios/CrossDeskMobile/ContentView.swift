@@ -1754,7 +1754,7 @@ private struct ServerSettingsView: View {
         } header: {
             Text(NSLocalizedString("剪贴板", comment: ""))
         } footer: {
-            Text(NSLocalizedString("默认开启。返回前台时会发送新复制的文本。远端复制的文本会覆盖本机剪贴板。", comment: ""))
+            Text(NSLocalizedString("默认关闭。开启后返回前台会发送新复制的文本，远端复制的文本会覆盖本机剪贴板。", comment: ""))
         }
         .listRowBackground(MobileTheme.surface)
         Section(NSLocalizedString("鼠标控制", comment: "")) {
