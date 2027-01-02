@@ -16,19 +16,19 @@ namespace crossdesk {
 
 enum class CaptureStallAction { Wait, RefreshDxgi, SwitchBackend };
 
-// A healthy DXGI desktop offers an idle frame every second. Allow two
-// missed deliveries, then one refresh interval before changing backends.
-// Keep the longer startup allowance for the first frame and other backends.
+// A healthy DXGI desktop offers an idle frame every second. Allow high-refresh
+// HDR mode transitions / transient DWM stalls enough headroom before refreshing
+// topology or demoting hardware DXGI/WGC down to CPU GDI.
 inline constexpr CaptureStallAction CheckCaptureStall(
     uint64_t now, uint64_t progress, uint64_t last_retry, bool dxgi,
     bool delivered, bool reset_pending) {
   if (!progress || now < progress || now < last_retry)
     return CaptureStallAction::Wait;
   if (dxgi && last_retry && progress <= last_retry)
-    return now - last_retry >= 1000 ? CaptureStallAction::SwitchBackend
+    return now - last_retry >= 2000 ? CaptureStallAction::SwitchBackend
                                     : CaptureStallAction::Wait;
-  if (now - progress < (dxgi && delivered ? 2000u : 3000u) ||
-      (last_retry && now - last_retry < 3000))
+  if (now - progress < (dxgi && delivered ? 4000u : 5000u) ||
+      (last_retry && now - last_retry < 4000))
     return CaptureStallAction::Wait;
   return dxgi && !reset_pending ? CaptureStallAction::RefreshDxgi
                                  : CaptureStallAction::SwitchBackend;

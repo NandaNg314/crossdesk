@@ -10,6 +10,8 @@
 #include <Windows.h>
 
 #include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -97,9 +99,46 @@ class ScreenCapturerWin : public ScreenCapturer {
     std::mutex mutex;
     std::atomic<bool> committed{false};
   };
+  struct RetireSlot {
+    std::mutex mutex;
+    std::condition_variable cv;
+    bool finished = false;
+    bool abandoned = false;
+    std::unique_ptr<ScreenCapturer> stopped;
+  };
+  struct RetiringBackend {
+    std::shared_ptr<RetireSlot> slot;
+    bool Busy() {
+      if (!slot) return false;
+      std::lock_guard lock(slot->mutex);
+      if (!slot->finished) return true;
+      slot.reset();
+      return false;
+    }
+    std::unique_ptr<ScreenCapturer> WaitOrAbandon(std::chrono::milliseconds timeout) {
+      if (!slot) return nullptr;
+      std::unique_lock lock(slot->mutex);
+      if (!slot->cv.wait_for(lock, timeout, [&] { return slot->finished; })) {
+        // 放弃回收并保留 slot 作并发栅栏，后台线程 Stop 完成后自行释放旧后端，
+        // 防止 FreeLibrary / WinRT Close 析构落回 GUI 主线程。
+        slot->abandoned = true;
+        return nullptr;
+      }
+      auto out = std::move(slot->stopped);
+      slot.reset();
+      return out;
+    }
+  };
   std::shared_ptr<BackendDelivery> dxgi_delivery_;
-  std::future<std::unique_ptr<ScreenCapturer>> retiring_dxgi_;
+  RetiringBackend retiring_dxgi_;
   void RetireDxgi(std::unique_ptr<ScreenCapturer> backend, bool keep_stopped);
+  std::shared_ptr<BackendDelivery> wgc_delivery_;
+  RetiringBackend retiring_wgc_;
+  void RetireWgc(std::unique_ptr<ScreenCapturer> backend, bool keep_stopped);
+  void DrainDelivery(const std::shared_ptr<BackendDelivery>& delivery);
+  void RetireDetached(std::unique_ptr<ScreenCapturer> backend);
+  void RetireBackendAsync(std::unique_ptr<ScreenCapturer> backend,
+                          bool skip_dxgi, bool skip_wgc);
   // Serializes backend replacement (secure-desktop recovery runs on the
   // management thread) against the public entry points that dereference it.
   // Lock order: impl_mutex_ before alias_mutex_; never the reverse.

@@ -556,26 +556,48 @@ bool ScreenCapturerWin::DeferHeadlessCapture() {
   if (presence != DisplayPresence::headless && !unknown_empty) return false;
 
   // 跨拔插/重连保留已协商的流 ID；零尺寸可避免输入与采集落到过期显示器上，
-  // 直到后续有后端重新绑定。
+  // 直到后续有后端重新绑定。先排空在飞旧回调再交换 impl_，避免
+  // RebuildAliasesFromImpl 在回调线程中解引用已被移出/析构的旧后端。
   std::unique_ptr<ScreenCapturer> previous;
-  {
-    std::lock_guard impl_lock(impl_mutex_);
-    previous = std::move(impl_);
-    dxgi_delivery_.reset();
-    std::lock_guard alias_lock(alias_mutex_);
-    stream_id_alias_.clear();
-    handle_to_canonical_index_.clear();
-    backend_to_canonical_.clear();
-    replacement_display_name_.clear();
-    replacement_display_slot_ = -1;
-    if (canonical_displays_.empty()) {
-      canonical_displays_.emplace_back(nullptr, MakeDisplayStreamId(0), true, 0, 0, 0, 0);
-      monitor_index_.store(0);
-    } else {
-      for (auto& display : canonical_displays_)
-        display = DisplayInfo(nullptr, display.name, display.is_primary, 0, 0, 0, 0);
+  std::shared_ptr<BackendDelivery> drained_dxgi;
+  std::shared_ptr<BackendDelivery> drained_wgc;
+  for (;;) {
+    std::shared_ptr<BackendDelivery> cur_dxgi;
+    std::shared_ptr<BackendDelivery> cur_wgc;
+    {
+      std::lock_guard impl_lock(impl_mutex_);
+      if (dxgi_delivery_ == drained_dxgi && wgc_delivery_ == drained_wgc) {
+        previous = std::move(impl_);
+        dxgi_delivery_.reset();
+        wgc_delivery_.reset();
+        std::lock_guard alias_lock(alias_mutex_);
+        stream_id_alias_.clear();
+        handle_to_canonical_index_.clear();
+        backend_to_canonical_.clear();
+        replacement_display_name_.clear();
+        replacement_display_slot_ = -1;
+        if (canonical_displays_.empty()) {
+          canonical_displays_.emplace_back(nullptr, MakeDisplayStreamId(0), true, 0, 0, 0, 0);
+          monitor_index_.store(0);
+        } else {
+          for (auto& display : canonical_displays_)
+            display = DisplayInfo(nullptr, display.name, display.is_primary, 0, 0, 0, 0);
+        }
+        break;
+      }
+      cur_dxgi = dxgi_delivery_;
+      cur_wgc = wgc_delivery_;
+    }
+    if (cur_dxgi != drained_dxgi) {
+      DrainDelivery(cur_dxgi);
+      drained_dxgi = std::move(cur_dxgi);
+    }
+    if (cur_wgc != drained_wgc) {
+      DrainDelivery(cur_wgc);
+      drained_wgc = std::move(cur_wgc);
     }
   }
+  RetireBackendAsync(std::move(previous), false, false);
   ReleaseNativeCursor();
   last_capture_retry_tick_ = GetTickCount64();
   LOG_INFO("Windows capturer: waiting for a physical or virtual display");
@@ -911,13 +933,11 @@ bool ScreenCapturerWin::PrepareBackend(std::unique_ptr<ScreenCapturer> candidate
     return false;
   }
   const bool dxgi_candidate = dynamic_cast<ScreenCapturerDxgi*>(candidate.get()) != nullptr;
+  const bool wgc_candidate = dynamic_cast<WgcPluginCapturer*>(candidate.get()) != nullptr;
   // Never accumulate stalled workers or open a second duplication on the
   // same output while the previous driver call is still in flight.
-  if (dxgi_candidate && retiring_dxgi_.valid()) {
-    if (retiring_dxgi_.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
-      return false;
-    (void)retiring_dxgi_.get();
-  }
+  if (dxgi_candidate && retiring_dxgi_.Busy()) return false;
+  if (wgc_candidate && retiring_wgc_.Busy()) return false;
   // A Web viewer can join a native viewer on a static desktop. Older WGC
   // plugins only refresh on pointer motion when they burn it into the frame.
   if (auto* wgc = dynamic_cast<WgcPluginCapturer*>(candidate.get());
@@ -930,11 +950,12 @@ bool ScreenCapturerWin::PrepareBackend(std::unique_ptr<ScreenCapturer> candidate
   // A candidate may deliver immediately from Start(). Publish frames only
   // after its display selection and wire aliases have been committed.
   auto delivery = std::make_shared<BackendDelivery>();
-  int ret = candidate->Init(fps_, [this, delivery, dxgi_candidate](
+  const bool gated_candidate = dxgi_candidate || wgc_candidate;
+  int ret = candidate->Init(fps_, [this, delivery, gated_candidate](
       unsigned char* data, int size, int width, int height,
       const char* stream, const MiniRtcNativeVideoFrame* native) {
     std::unique_lock gate(delivery->mutex, std::defer_lock);
-    if (dxgi_candidate) gate.lock();
+    if (gated_candidate) gate.lock();
     if (delivery->committed.load(std::memory_order_acquire))
       cb_(data, size, width, height, stream, native);
   });
@@ -998,11 +1019,11 @@ bool ScreenCapturerWin::PrepareBackend(std::unique_ptr<ScreenCapturer> candidate
     return false;
   }
   if (start_capture) {
-    // Keep a working fallback until the replacement starts. Drain its
-    // callbacks before resetting progress and swapping the aliases.
+    // Keep a working fallback until the replacement starts. Stop GDI
+    // synchronously; stalled DXGI/WGC backends are drained and retired off-lock
+    // below so a hung DWM/WinRT Close never stalls the caller.
+    std::lock_guard<std::mutex> lock(impl_mutex_);
     if (auto* gdi = dynamic_cast<ScreenCapturerGdi*>(impl_.get())) gdi->Stop();
-    if (cursor_fallback_active_ && dynamic_cast<WgcPluginCapturer*>(impl_.get()))
-      impl_->Stop();
     cursor_fallback_active_ = false;
     cursor_safe_since_ = 0;
     display_return_recovery_.BackendChanged();
@@ -1012,10 +1033,40 @@ bool ScreenCapturerWin::PrepareBackend(std::unique_ptr<ScreenCapturer> candidate
     last_capture_retry_tick_ = 0;
   }
   // A failed replacement must leave the previous display mapping intact.
-  {
-    std::lock_guard<std::mutex> lock(impl_mutex_);
-    impl_ = std::move(candidate);
-    dxgi_delivery_ = dxgi_candidate ? delivery : nullptr;
+  // 先在不持有 impl_mutex_ 时排空旧回调（避免 RebuildAliasesFromImpl UAF 与
+  // 旧帧污染新后端进度戳），再原子交换 impl_，最后把旧 DXGI/WGC 移交后台卸载。
+  std::unique_ptr<ScreenCapturer> previous_impl;
+  std::shared_ptr<BackendDelivery> drained_dxgi;
+  std::shared_ptr<BackendDelivery> drained_wgc;
+  for (;;) {
+    std::shared_ptr<BackendDelivery> cur_dxgi;
+    std::shared_ptr<BackendDelivery> cur_wgc;
+    {
+      std::lock_guard<std::mutex> lock(impl_mutex_);
+      if (dxgi_delivery_ == drained_dxgi && wgc_delivery_ == drained_wgc) {
+        previous_impl = std::move(impl_);
+        impl_ = std::move(candidate);
+        dxgi_delivery_ = dxgi_candidate ? delivery : nullptr;
+        wgc_delivery_ = wgc_candidate ? delivery : nullptr;
+        break;
+      }
+      cur_dxgi = dxgi_delivery_;
+      cur_wgc = wgc_delivery_;
+    }
+    if (cur_dxgi != drained_dxgi) {
+      DrainDelivery(cur_dxgi);
+      drained_dxgi = std::move(cur_dxgi);
+    }
+    if (cur_wgc != drained_wgc) {
+      DrainDelivery(cur_wgc);
+      drained_wgc = std::move(cur_wgc);
+    }
+  }
+  RetireBackendAsync(std::move(previous_impl), dxgi_candidate, wgc_candidate);
+  if (start_capture) {
+    last_backend_delivery_tick_.store(0, std::memory_order_relaxed);
+    backend_reset_pending_.store(false, std::memory_order_relaxed);
+    last_capture_progress_tick_.store(GetTickCount64(), std::memory_order_relaxed);
   }
   if (start_capture) applied_show_cursor_ = capture_cursor;
   RestoreMonitor(monitor_index);
@@ -1166,20 +1217,113 @@ int ScreenCapturerWin::Stop() {
   return capture_task_.valid() ? capture_task_.get() : FinishStop();
 }
 
+void ScreenCapturerWin::DrainDelivery(
+    const std::shared_ptr<BackendDelivery>& delivery) {
+  if (!delivery) return;
+  std::lock_guard gate(delivery->mutex);
+  delivery->committed.store(false, std::memory_order_release);
+}
+
+void ScreenCapturerWin::RetireDetached(std::unique_ptr<ScreenCapturer> backend) {
+  if (!backend) return;
+  std::thread([old = std::move(backend), rate = capture_frame_rate_]() mutable {
+    ScopedWinRtApartment apartment;
+    old->Stop();
+    old.reset();
+  }).detach();
+}
+
+void ScreenCapturerWin::RetireBackendAsync(
+    std::unique_ptr<ScreenCapturer> backend, bool skip_dxgi, bool skip_wgc) {
+  if (!backend) return;
+  if (dynamic_cast<WgcPluginCapturer*>(backend.get())) {
+    if (!skip_wgc && !retiring_wgc_.Busy()) {
+      RetireWgc(std::move(backend), false);
+      return;
+    }
+    if (!skip_wgc) {
+      RetireDetached(std::move(backend));
+      return;
+    }
+  } else if (dynamic_cast<ScreenCapturerDxgi*>(backend.get())) {
+    if (!skip_dxgi && !retiring_dxgi_.Busy()) {
+      RetireDxgi(std::move(backend), false);
+      return;
+    }
+    if (!skip_dxgi) {
+      RetireDetached(std::move(backend));
+      return;
+    }
+  }
+  backend.reset();
+}
+
 void ScreenCapturerWin::RetireDxgi(std::unique_ptr<ScreenCapturer> backend,
                                     bool keep_stopped) {
-  // The callback has been revoked under its own gate. Keep the live FPS
-  // storage alive until Stop joins the worker, even across disconnect.
-  // Unlike an async future, dropping this completion handle never joins.
-  std::packaged_task<std::unique_ptr<ScreenCapturer>()> task(
-      [old = std::move(backend), rate = capture_frame_rate_, keep_stopped]() mutable {
-        ScopedWinRtApartment apartment;
-        old->Stop();
-        if (!keep_stopped) old.reset();
-        return std::move(old);
-      });
-  retiring_dxgi_ = task.get_future();
-  std::thread(std::move(task)).detach();
+  if (!backend) return;
+  if (retiring_dxgi_.Busy()) {
+    RetireDetached(std::move(backend));
+    return;
+  }
+  // 回调已在 delivery->mutex 门闸下撤回，按值捕获 capture_frame_rate_ 保证
+  // 跨断连期间 FPS 原子存储仍存活；若调用方超时放弃，后台线程自行 reset 析构。
+  auto slot = std::make_shared<RetireSlot>();
+  retiring_dxgi_.slot = slot;
+  std::thread([old = std::move(backend), rate = capture_frame_rate_,
+               slot, keep_stopped]() mutable {
+    ScopedWinRtApartment apartment;
+    old->Stop();
+    bool keep = false;
+    {
+      std::lock_guard lock(slot->mutex);
+      keep = keep_stopped && !slot->abandoned;
+      if (keep) {
+        slot->stopped = std::move(old);
+        slot->finished = true;
+        slot->cv.notify_all();
+        return;
+      }
+    }
+    old.reset();
+    {
+      std::lock_guard lock(slot->mutex);
+      slot->finished = true;
+      slot->cv.notify_all();
+    }
+  }).detach();
+}
+
+void ScreenCapturerWin::RetireWgc(std::unique_ptr<ScreenCapturer> backend,
+                                  bool keep_stopped) {
+  if (!backend) return;
+  if (retiring_wgc_.Busy()) {
+    RetireDetached(std::move(backend));
+    return;
+  }
+  auto slot = std::make_shared<RetireSlot>();
+  retiring_wgc_.slot = slot;
+  std::thread([old = std::move(backend), rate = capture_frame_rate_,
+               slot, keep_stopped]() mutable {
+    ScopedWinRtApartment apartment;
+    old->Stop();
+    bool keep = false;
+    {
+      std::lock_guard lock(slot->mutex);
+      keep = keep_stopped && !slot->abandoned;
+      if (keep) {
+        slot->stopped = std::move(old);
+        slot->finished = true;
+        slot->cv.notify_all();
+        return;
+      }
+    }
+    old.reset();
+    {
+      std::lock_guard lock(slot->mutex);
+      slot->finished = true;
+      slot->cv.notify_all();
+    }
+  }).detach();
 }
 
 int ScreenCapturerWin::FinishStop() {
@@ -1191,21 +1335,63 @@ int ScreenCapturerWin::FinishStop() {
   ResetPostSecureDesktopState();
   physical_display_since_ = 0;
   int ret = 0;
-  if (auto delivery = std::move(dxgi_delivery_); delivery && impl_) {
+  std::unique_ptr<ScreenCapturer> retire_target;
+  bool retire_is_dxgi = false;
+  bool retire_is_wgc = false;
+  std::shared_ptr<BackendDelivery> drained_dxgi;
+  std::shared_ptr<BackendDelivery> drained_wgc;
+  for (;;) {
+    std::shared_ptr<BackendDelivery> cur_dxgi;
+    std::shared_ptr<BackendDelivery> cur_wgc;
     {
-      std::lock_guard gate(delivery->mutex);
-      delivery->committed = false;
+      std::lock_guard lock(impl_mutex_);
+      if (dxgi_delivery_ == drained_dxgi && wgc_delivery_ == drained_wgc) {
+        if (drained_dxgi && impl_) {
+          dxgi_delivery_.reset();
+          retire_target = std::move(impl_);
+          retire_is_dxgi = true;
+        } else if (drained_wgc && impl_) {
+          wgc_delivery_.reset();
+          retire_target = std::move(impl_);
+          retire_is_wgc = true;
+        } else {
+          dxgi_delivery_.reset();
+          wgc_delivery_.reset();
+          if (impl_) ret = impl_->Stop();
+        }
+        break;
+      }
+      cur_dxgi = dxgi_delivery_;
+      cur_wgc = wgc_delivery_;
     }
-    std::lock_guard lock(impl_mutex_);
-    RetireDxgi(std::move(impl_), true);
+    if (cur_dxgi != drained_dxgi) {
+      DrainDelivery(cur_dxgi);
+      drained_dxgi = std::move(cur_dxgi);
+    }
+    if (cur_wgc != drained_wgc) {
+      DrainDelivery(cur_wgc);
+      drained_wgc = std::move(cur_wgc);
+    }
+  }
+  if (retire_is_dxgi && retire_target) {
+    RetireDxgi(std::move(retire_target), true);
     // Keep the usual idle display selection if shutdown completes promptly.
-    if (retiring_dxgi_.wait_for(std::chrono::milliseconds(200)) == std::future_status::ready)
-      impl_ = retiring_dxgi_.get();
-    else
+    if (auto recovered = retiring_dxgi_.WaitOrAbandon(std::chrono::milliseconds(200))) {
+      std::lock_guard lock(impl_mutex_);
+      if (!impl_) impl_ = std::move(recovered);
+      else RetireDetached(std::move(recovered));
+    } else {
       LOG_WARN("DXGI: cleanup still in progress at disconnect");
-  } else {
-    std::lock_guard lock(impl_mutex_);
-    if (impl_) ret = impl_->Stop();
+    }
+  } else if (retire_is_wgc && retire_target) {
+    RetireWgc(std::move(retire_target), true);
+    if (auto recovered = retiring_wgc_.WaitOrAbandon(std::chrono::milliseconds(300))) {
+      std::lock_guard lock(impl_mutex_);
+      if (!impl_) impl_ = std::move(recovered);
+      else RetireDetached(std::move(recovered));
+    } else {
+      LOG_WARN("WGC: cleanup still in progress at disconnect");
+    }
   }
   privacy_virtual_capture_.store(false);
   if (pre_privacy_monitor_ >= 0) RestorePrivacyStreamMapping();
@@ -1419,15 +1605,41 @@ bool ScreenCapturerWin::RefreshIdleDisplays(const std::function<bool(size_t)>& a
   if (displays.empty() || displays == GetDisplayInfoList() || !accept(displays.size()))
     return false;
 
-  std::lock_guard lock(impl_mutex_);
-  impl_ = std::move(desktop);
-  {
-    std::lock_guard alias_lock(alias_mutex_);
-    replacement_display_name_.clear();
-    replacement_display_slot_ = -1;
+  std::unique_ptr<ScreenCapturer> previous_idle;
+  std::shared_ptr<BackendDelivery> drained_dxgi;
+  std::shared_ptr<BackendDelivery> drained_wgc;
+  for (;;) {
+    std::shared_ptr<BackendDelivery> cur_dxgi;
+    std::shared_ptr<BackendDelivery> cur_wgc;
+    {
+      std::lock_guard lock(impl_mutex_);
+      if (dxgi_delivery_ == drained_dxgi && wgc_delivery_ == drained_wgc) {
+        previous_idle = std::move(impl_);
+        dxgi_delivery_.reset();
+        wgc_delivery_.reset();
+        impl_ = std::move(desktop);
+        {
+          std::lock_guard alias_lock(alias_mutex_);
+          replacement_display_name_.clear();
+          replacement_display_slot_ = -1;
+        }
+        BuildCanonicalFromImpl(std::move(displays));
+        monitor_index_.store(0);
+        break;
+      }
+      cur_dxgi = dxgi_delivery_;
+      cur_wgc = wgc_delivery_;
+    }
+    if (cur_dxgi != drained_dxgi) {
+      DrainDelivery(cur_dxgi);
+      drained_dxgi = std::move(cur_dxgi);
+    }
+    if (cur_wgc != drained_wgc) {
+      DrainDelivery(cur_wgc);
+      drained_wgc = std::move(cur_wgc);
+    }
   }
-  BuildCanonicalFromImpl(std::move(displays));
-  monitor_index_.store(0);
+  RetireBackendAsync(std::move(previous_idle), false, false);
   return true;
 }
 
@@ -1892,25 +2104,40 @@ void ScreenCapturerWin::CheckCaptureProgress(ULONGLONG now) {
     const auto failed = CaptureBackendMethod(impl_.get());
     const auto* name = CaptureBackendName(impl_.get());
     std::unique_ptr<ScreenCapturer> stalled;
+    bool stalled_is_wgc = false;
     bool cursor_fallback = false;
     int monitor;
     {
       // A live switch can change both the target and its required fallback.
       std::lock_guard lock(impl_mutex_);
-      if (fallback_requested && dxgi->RequestedFallback() != fallback) return;
-      cursor_fallback = fallback == ScreenCaptureMethod::Wgc && dxgi->RequestedCursorFallback();
+      auto* cur_dxgi = dynamic_cast<ScreenCapturerDxgi*>(impl_.get());
+      auto* cur_wgc = dynamic_cast<WgcPluginCapturer*>(impl_.get());
+      if (fallback_requested && (!cur_dxgi || cur_dxgi->RequestedFallback() != fallback)) return;
+      cursor_fallback = fallback == ScreenCaptureMethod::Wgc &&
+                        cur_dxgi && cur_dxgi->RequestedCursorFallback();
       ApplyDxgiFallback(fallback);
       monitor = monitor_index_.load(std::memory_order_relaxed);
-      if (dxgi && dxgi_delivery_) {
+      if (cur_dxgi && dxgi_delivery_) {
         // A frame or topology notification may have raced the watchdog.
         // Never retire during delivery, or let a late callback use new aliases.
         auto delivery = dxgi_delivery_;
         std::unique_lock gate(delivery->mutex, std::try_to_lock);
         if (!gate || (!fallback_requested && last_capture_progress_tick_.load() != last_progress) ||
-            dxgi->RequestedFallback() != fallback || paused_.load()) return;
-        delivery->committed = false;
+            cur_dxgi->RequestedFallback() != fallback || paused_.load()) return;
+        delivery->committed.store(false, std::memory_order_release);
         dxgi_delivery_.reset();
         stalled = std::move(impl_);
+      } else if (cur_wgc && wgc_delivery_) {
+        auto delivery = wgc_delivery_;
+        std::unique_lock gate(delivery->mutex, std::try_to_lock);
+        const auto latest = (std::max)(
+            last_capture_progress_tick_.load(std::memory_order_relaxed),
+            last_backend_delivery_tick_.load(std::memory_order_relaxed));
+        if (!gate || latest != last_progress || paused_.load()) return;
+        delivery->committed.store(false, std::memory_order_release);
+        wgc_delivery_.reset();
+        stalled = std::move(impl_);
+        stalled_is_wgc = true;
       }
     }
     LOG_WARN("Windows capturer: advancing from {} to the next capture backend "
@@ -1920,8 +2147,12 @@ void ScreenCapturerWin::CheckCaptureProgress(ULONGLONG now) {
     if (privacy_) privacy_->CaptureDisplayLost();
     last_capture_retry_tick_ = now;
     if (stalled) {
-      RetireDxgi(std::move(stalled), false);
-    } else {
+      if (stalled_is_wgc) {
+        RetireWgc(std::move(stalled), false);
+      } else {
+        RetireDxgi(std::move(stalled), false);
+      }
+    } else if (impl_) {
       impl_->Stop();
     }
     // Exhausting the sequence starts a fresh ordered recovery cycle.

@@ -241,6 +241,15 @@ int ConfigCenter::Load(LoadMode mode) {
   direct_start_bitrate_bps_ = ReadStartingBitrate(
       *ini_, section_, "direct_start_bitrate_bps", kDefaultDirectStartBitrateBps,
       &ini_->invalid_start_bitrates);
+  // 一次性将旧版遗留的低直连起步码率（如 2.5 Mbps / 8 Mbps）无损迁移至 16 Mbps，
+  // 避免 2.5K@60fps 局域网/P2P 直连首屏因起步预算过低长期排队丢帧。
+  if (!ini_->GetBoolValue(section_, "direct_start_bitrate_migrated_v2", false)) {
+    if (direct_start_bitrate_bps_ < kDefaultDirectStartBitrateBps) {
+      direct_start_bitrate_bps_ = kDefaultDirectStartBitrateBps;
+    }
+    ini_->SetBoolValue(section_, "direct_start_bitrate_migrated_v2", true);
+    persist_config_migration = true;
+  }
   relay_start_bitrate_bps_ = ReadStartingBitrate(
       *ini_, section_, "relay_start_bitrate_bps", kDefaultRelayStartBitrateBps,
       &ini_->invalid_start_bitrates);
@@ -524,6 +533,7 @@ int ConfigCenter::Save() {
                     static_cast<long>(video_encode_format_));
   ini_->SetLongValue(section_, "turn_mode", static_cast<long>(turn_mode_));
   ini_->SetLongValue(section_, "direct_start_bitrate_bps", direct_start_bitrate_bps_);
+  ini_->SetBoolValue(section_, "direct_start_bitrate_migrated_v2", true);
   ini_->SetLongValue(section_, "relay_start_bitrate_bps", relay_start_bitrate_bps_);
   ini_->SetBoolValue(section_, "disable_receiver_padding_probing",
                     disable_receiver_padding_probing_);
@@ -612,6 +622,7 @@ std::string ConfigCenter::ExportSharedHostConfig(std::optional<bool> ip_only,
   host.SetLongValue(section_, "signal_server_port", signal_server_port_);
   host.SetLongValue(section_, "turn_mode", static_cast<long>(turn_mode_));
   host.SetLongValue(section_, "direct_start_bitrate_bps", direct_start_bitrate_bps_);
+  host.SetBoolValue(section_, "direct_start_bitrate_migrated_v2", true);
   host.SetLongValue(section_, "relay_start_bitrate_bps", relay_start_bitrate_bps_);
   host.SetBoolValue(section_, "disable_receiver_padding_probing",
                     disable_receiver_padding_probing_);
@@ -662,8 +673,12 @@ int ConfigCenter::ApplySharedHostConfig(const std::string& contents, bool* save_
       host.GetBoolValue(section_, "nvenc_single_pass", desktop_realtime_rate_control_.load()));
   const auto format = VideoFormatFromSetting(host.GetLongValue(
       section_, "video_encode_format", static_cast<long>(video_encode_format_)));
-  const int direct_bps = ReadStartingBitrate(
+  int direct_bps = ReadStartingBitrate(
       host, section_, "direct_start_bitrate_bps", kDefaultDirectStartBitrateBps);
+  if (!host.GetBoolValue(section_, "direct_start_bitrate_migrated_v2", false) &&
+      direct_bps < kDefaultDirectStartBitrateBps) {
+    direct_bps = kDefaultDirectStartBitrateBps;
+  }
   const int relay_bps = ReadStartingBitrate(
       host, section_, "relay_start_bitrate_bps", kDefaultRelayStartBitrateBps);
   const bool disable_receiver_padding_probing = host.GetBoolValue(
@@ -694,6 +709,7 @@ int ConfigCenter::ApplySharedHostConfig(const std::string& contents, bool* save_
                    {"turn_mode", std::to_string(turn)}, {"video_encode_format", std::to_string(static_cast<int>(*format))},
                    {"desktop_realtime_rate_control", realtime_rc ? "true" : "false"},
                    {"direct_start_bitrate_bps", std::to_string(direct_bps)},
+                   {"direct_start_bitrate_migrated_v2", "true"},
                    {"relay_start_bitrate_bps", std::to_string(relay_bps)},
                    {"disable_receiver_padding_probing",
                     disable_receiver_padding_probing ? "true" : "false"},
